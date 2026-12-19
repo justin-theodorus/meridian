@@ -1,0 +1,65 @@
+name: CI
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  python:
+    name: Python (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - name: Build the native module and install the package
+        run: uv sync --locked
+      - name: Lint
+        run: uv run --locked ruff check
+      - name: Format
+        run: uv run --locked ruff format --check
+      - name: Native module stub is up to date
+        run: |
+          uv run --locked python -m nanobind.stubgen -q -m meridian._core -o src/meridian/_core.pyi
+          git diff --exit-code src/meridian/_core.pyi
+      - name: Type check
+        run: uv run --locked mypy
+      - name: Tests
+        run: uv run --locked pytest
+
+  cpp:
+    name: C++ (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - name: Configure, build with warnings as errors, and test
+        run: uv run --locked --only-group cpp cmake --workflow --preset dev
+
+  data-guard:
+    name: No market data in git
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Only data/README.md may be tracked under data/
+        run: |
+          tracked="$(git ls-files data | grep -vx 'data/README.md' || true)"
+          if [ -n "$tracked" ]; then
+            echo "Market data must not be committed:"
+            echo "$tracked"
+            exit 1
+          fi
