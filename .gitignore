@@ -1,0 +1,23 @@
+# Market data never goes in git: Tape segments, vendor downloads, anything under data/.
+/data/*
+!/data/README.md
+*.tape
+*.csv.gz
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.mypy_cache/
+.pytest_cache/
+.ruff_cache/
+
+# Build output
+/build/
+*.so
+*.dylib
+
+# Editors and OS
+.DS_Store
+.idea/
+.vscode/
