@@ -1,6 +1,7 @@
-#include "meridian/core.hpp"
-
+// Python.h (via nanobind) must precede any standard header.
 #include <nanobind/nanobind.h>
+
+#include "meridian/core.hpp"
 
 namespace nb = nanobind;
 
