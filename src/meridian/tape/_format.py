@@ -25,6 +25,10 @@ _MIN_I64 = -(2**63)
 _MAX_I64 = 2**63 - 1
 
 
+class TapeCorruptError(Exception):
+    """The Tape breaks its structure somewhere a torn tail cannot explain."""
+
+
 @dataclass(frozen=True, slots=True)
 class TapeRecord:
     offset: int
