@@ -1,0 +1,4 @@
+add_library(meridian_core STATIC src/core.cpp)
+target_include_directories(meridian_core PUBLIC include)
+target_link_libraries(meridian_core PRIVATE meridian_warnings)
+set_target_properties(meridian_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
