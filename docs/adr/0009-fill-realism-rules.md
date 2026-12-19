@@ -1,0 +1,3 @@
+# Fill realism: proportional queue model and Consumed liquidity
+
+Recorded L2 data cannot say whether a cancel at our price was ahead of us or behind, and it never learns that our own orders took liquidity. The Simulator therefore uses a proportional Queue model by default (pessimistic is selectable and every result names its model), fills a resting order in full when the market trades through its price, and holds Consumed liquidity back from Market liquidity until the Tape next updates that level, taking the smaller of the Tape size and what is left. Without the last rule, a strategy could fill against the same recorded size repeatedly, which is the main way candle and naive L2 backtests overstate returns.

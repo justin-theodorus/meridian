@@ -1,0 +1,3 @@
+# Accounts on an external Venue are funded only by the Venue, and Venue resets are booked, not reconciled away
+
+An Account routed to the Binance testnet can only hold what the testnet grants it, so it never receives Cash movements or FX conversions, and SGD and IDR exist only in Simulator-routed Accounts. This keeps Reconciliation strict: every Asset in an external Account must match the Venue exactly. When the testnet resets, a Journal entry closes the old balances against the Funding account and opens the new Venue grant, open Orders become CANCELED with reason "venue reset", and a new Reconciliation period starts. Without this, the first unannounced reset would report drift that no bug caused.
