@@ -14,6 +14,9 @@ target_compile_options(meridian_warnings INTERFACE
   -Wall -Wextra -Wpedantic -Wconversion -Wsign-conversion -Wshadow
   $<$<BOOL:${MERIDIAN_WERROR}>:-Werror>)
 
+# Inflates compressed Tape segments and checks record CRCs.
+find_package(ZLIB REQUIRED)
+
 add_subdirectory(cpp)
 
 if(SKBUILD)

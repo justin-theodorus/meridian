@@ -1,4 +1,9 @@
-add_library(meridian_core STATIC src/core.cpp)
-target_include_directories(meridian_core PUBLIC include)
-target_link_libraries(meridian_core PRIVATE meridian_warnings)
+add_library(meridian_core STATIC
+  src/core.cpp
+  src/tape/format.cpp
+  src/tape/reader.cpp
+  src/tape/segment_streams.cpp
+  src/tape/segments.cpp)
+target_include_directories(meridian_core PUBLIC include PRIVATE src)
+target_link_libraries(meridian_core PRIVATE meridian_warnings ZLIB::ZLIB)
 set_target_properties(meridian_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
