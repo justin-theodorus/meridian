@@ -1,0 +1,72 @@
+"""The Ledger's internal read API. Its only caller is the gateway, which decides who may read what.
+
+It has no authentication, so never publish its port.
+"""
+
+from collections.abc import AsyncIterator, Iterator
+from contextlib import asynccontextmanager
+from typing import Annotated, cast
+from uuid import UUID
+
+import psycopg
+from fastapi import APIRouter, Depends, FastAPI, Request
+from psycopg.rows import DictRow, dict_row
+from psycopg_pool import ConnectionPool
+
+from meridian.bus import Connection
+from meridian.environment import required_env
+from meridian.ledger._scope import refuse_role_that_escapes_isolation
+from meridian.ledger.books import AssetBalance, Position, read_balances, read_positions
+
+# Shorter than the gateway waits for an answer.
+CONNECTION_TIMEOUT_SECONDS = 3.0
+
+router = APIRouter(prefix="/accounts/{account_id}")
+
+
+def create_app(database_url: str | None = None) -> FastAPI:
+    """Build the read API, on MERIDIAN_LEDGER_DATABASE_URL unless a database is given."""
+    pool = ConnectionPool(
+        database_url or required_env("MERIDIAN_LEDGER_DATABASE_URL"),
+        connection_class=psycopg.Connection[DictRow],
+        kwargs={"row_factory": dict_row},
+        check=ConnectionPool.check_connection,
+        timeout=CONNECTION_TIMEOUT_SECONDS,
+        open=False,
+    )
+
+    @asynccontextmanager
+    async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+        with pool:
+            pool.wait()
+            with pool.connection() as connection:
+                refuse_role_that_escapes_isolation(connection)
+            yield
+
+    app = FastAPI(title="Meridian Ledger", lifespan=lifespan)
+    app.state.pool = pool
+    app.include_router(router)
+    app.add_api_route("/healthz", _health, include_in_schema=False)
+    return app
+
+
+def _connection(request: Request) -> Iterator[Connection]:
+    with cast(ConnectionPool[Connection], request.app.state.pool).connection() as connection:
+        yield connection
+
+
+Books = Annotated[Connection, Depends(_connection)]
+
+
+@router.get("/balances")
+def get_balances(account_id: UUID, books: Books) -> list[AssetBalance]:
+    return read_balances(books, account_id)
+
+
+@router.get("/positions")
+def get_positions(account_id: UUID, books: Books) -> list[Position]:
+    return read_positions(books, account_id)
+
+
+async def _health() -> dict[str, str]:
+    return {"status": "ok"}
