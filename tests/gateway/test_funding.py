@@ -117,16 +117,16 @@ def test_repeated_key_gets_the_original_answer_and_books_nothing_more(trader: Tr
 
 
 def test_repeated_key_with_another_request_is_refused(trader: Trader) -> None:
-    move(trader, "key")
-    convert(trader, "other key", from_amount="1")
+    assert move(trader, "key").status_code == 201
+    assert convert(trader, "other-key", from_amount="1").status_code == 201
 
     refusals = [
         move(trader, "key", amount="100"),
         move(trader, "key", asset="USD"),
         move(trader, "key", kind="withdrawal"),
         convert(trader, "key"),
-        convert(trader, "other key", from_amount="1", rate="0.7"),
-        move(trader, "other key"),
+        convert(trader, "other-key", from_amount="1", rate="0.7"),
+        move(trader, "other-key"),
     ]
 
     assert [each.status_code for each in refusals] == [409] * len(refusals)
