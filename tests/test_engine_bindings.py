@@ -9,11 +9,14 @@ import pytest
 from meridian.engine import (
     BookSnapshot,
     BookUpdate,
+    CancelOrder,
+    CancelRejected,
     Command,
     Engine,
     Event,
     FillId,
     OrderAccepted,
+    OrderCanceled,
     OrderFilled,
     PriceLevel,
     Side,
@@ -55,11 +58,16 @@ def _parse_trade(offset: str, symbol: str, aggressor: str, price: str, size: str
     return Command(int(offset), trade)
 
 
+def _parse_cancel(offset: str, symbol: str, order_id: str) -> Command:
+    return Command(int(offset), CancelOrder(symbol=symbol, order_id=int(order_id)))
+
+
 COMMAND_PARSERS: dict[str, Callable[..., Command]] = {
     "submit": _parse_submit,
     "snapshot": _parse_snapshot,
     "update": _parse_update,
     "trade": _parse_trade,
+    "cancel": _parse_cancel,
 }
 
 
@@ -82,6 +90,10 @@ def _format_event(event: Event) -> str:
             )
         case TopOfBookChanged():
             return f"top {event.symbol} {_format_best(event.bid)} {_format_best(event.ask)}"
+        case OrderCanceled():
+            return f"canceled {event.order_id} {event.symbol} {event.remaining}"
+        case CancelRejected():
+            return f"cancel_rejected {event.order_id} {event.symbol}"
 
 
 def test_python_gets_the_events_and_output_hash_cpp_gets_for_the_same_commands() -> None:

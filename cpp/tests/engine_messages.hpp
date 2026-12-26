@@ -26,6 +26,19 @@ inline Command submit(std::uint64_t offset, Side side, std::int64_t price, std::
     return {offset, SubmitOrder{symbol, side, Price{price}, Quantity{quantity}}};
 }
 
+inline Command cancel(std::uint64_t offset, std::uint64_t order, const std::string& symbol = kBtc) {
+    return {offset, CancelOrder{symbol, OrderId{order}}};
+}
+
+inline Event canceled(std::uint64_t order, std::int64_t remaining,
+                      const std::string& symbol = kBtc) {
+    return OrderCanceled{OrderId{order}, symbol, Quantity{remaining}};
+}
+
+inline Event cancel_rejected(std::uint64_t order, const std::string& symbol = kBtc) {
+    return CancelRejected{OrderId{order}, symbol};
+}
+
 inline Event accepted(std::uint64_t order, Side side, std::int64_t price, std::int64_t quantity,
                       const std::string& symbol = kBtc) {
     return OrderAccepted{OrderId{order}, symbol, side, Price{price}, Quantity{quantity}};

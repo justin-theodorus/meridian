@@ -12,6 +12,8 @@ namespace {
 constexpr std::uint8_t kAcceptedTag = 1;
 constexpr std::uint8_t kFilledTag = 2;
 constexpr std::uint8_t kTopOfBookTag = 3;
+constexpr std::uint8_t kCanceledTag = 4;
+constexpr std::uint8_t kCancelRejectedTag = 5;
 
 class EventEncoder {
 public:
@@ -44,6 +46,20 @@ public:
         add(event.bid);
         add(event.ask);
     }
+    void operator()(const OrderCanceled& event) noexcept {
+        add(kCanceledTag);
+        add(event.order_id.tape_offset);
+        add(event.symbol);
+        add(event.remaining.units);
+    }
+
+    void operator()(const CancelRejected& event) noexcept {
+        add(kCancelRejectedTag);
+        add(event.order_id.tape_offset);
+        add(event.symbol);
+    }
+
+    [[nodiscard]] std::uint64_t hash() const noexcept { return hash_; }
 
 private:
     template <std::integral Integer>

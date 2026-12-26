@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <iterator>
 #include <string>
+#include <variant>
 
 namespace meridian::engine {
 namespace {
@@ -167,6 +168,21 @@ std::optional<PriceLevel> best_market_level(const Levels& levels, Side side) {
     return std::nullopt;
 }
 
+// Returns what the order had left.
+template <typename Levels>
+Quantity remove_order(Levels& levels, Price price, OrderId order_id) {
+    const auto position = levels.find(price);
+    auto& level = position->second;
+    const auto order = std::ranges::find_if(
+        level.orders, [order_id](const auto& resting) { return resting.id == order_id; });
+    const Quantity remaining = order->remaining;
+    level.orders.erase(order);
+    if (level.empty()) {
+        levels.erase(position);
+    }
+    return remaining;
+}
+
 }  // namespace
 
 void Book::Level::set_market_size(Quantity size) {
@@ -188,11 +204,26 @@ void Book::submit(OrderId order_id, const SubmitOrder& order, std::vector<Event>
     FillWriter fills(order_id.tape_offset, order.symbol, events);
     const Quantity remaining =
         is_buy ? match(order_id, order, asks_, fills) : match(order_id, order, bids_, fills);
+    forget_filled(events);
     if (remaining.units == 0) {
         return;
     }
+    resting_.emplace(order_id.tape_offset, RestingAt{order.side, order.price});
     auto& level = is_buy ? bids_[order.price] : asks_[order.price];
     level.orders.push_back({order_id, remaining, level.market_size});
+}
+
+void Book::cancel(const CancelOrder& cancel, std::vector<Event>& events) {
+    const auto found = resting_.find(cancel.order_id.tape_offset);
+    if (found == resting_.end()) {
+        events.emplace_back(CancelRejected{cancel.order_id, cancel.symbol});
+        return;
+    }
+    const auto [side, price] = found->second;
+    resting_.erase(found);
+    const Quantity remaining = side == Side::Buy ? remove_order(bids_, price, cancel.order_id)
+                                                 : remove_order(asks_, price, cancel.order_id);
+    events.emplace_back(OrderCanceled{cancel.order_id, cancel.symbol, remaining});
 }
 
 void Book::apply(const BookSnapshot& snapshot, std::vector<Event>& events) {
@@ -231,6 +262,16 @@ void Book::apply(std::uint64_t tape_offset, const Trade& trade, std::vector<Even
         fill_at_trade_price(bids_, Side::Buy, trade, fills);
     } else {
         fill_at_trade_price(asks_, Side::Sell, trade, fills);
+    }
+    forget_filled(events);
+}
+
+void Book::forget_filled(const std::vector<Event>& events) {
+    for (const auto& event : events) {
+        const auto* fill = std::get_if<OrderFilled>(&event);
+        if (fill != nullptr && fill->remaining.units == 0) {
+            resting_.erase(fill->order_id.tape_offset);
+        }
     }
 }
 
