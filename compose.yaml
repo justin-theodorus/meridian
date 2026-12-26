@@ -10,6 +10,7 @@ x-gateway-image: &gateway-image
 services:
   gateway-db:
     image: postgres:17-alpine
+    restart: unless-stopped
     environment:
       POSTGRES_DB: gateway
       POSTGRES_USER: gateway_owner
@@ -35,6 +36,7 @@ services:
 
   gateway:
     <<: *gateway-image
+    restart: unless-stopped
     environment:
       MERIDIAN_GATEWAY_DATABASE_URL: postgresql://gateway_app:${GATEWAY_APP_PASSWORD}@gateway-db/gateway
       MERIDIAN_GATEWAY_COOKIE_SECURE: ${GATEWAY_COOKIE_SECURE:-true}

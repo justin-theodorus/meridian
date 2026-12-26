@@ -1,9 +1,11 @@
 from collections.abc import Callable
 
 import psycopg
+import pytest
 from fastapi.testclient import TestClient
 
 from meridian.gateway import GatewaySettings, create_app
+from meridian.gateway._credentials import SignInThrottle, TooManySignInsError
 
 from .conftest import PASSWORD, GatewayDatabaseUrls
 
@@ -96,3 +98,64 @@ def test_session_token_is_stored_only_as_a_hash(
 
     assert row is not None
     assert token.encode() not in row[0]
+
+
+def test_repeated_wrong_passwords_block_that_username_only(
+    create_user: Callable[..., None], new_client: Callable[[], TestClient]
+) -> None:
+    create_user("justin")
+    create_user("someone")
+    client = new_client()
+    guess = {"username": "justin", "password": "wrong"}
+
+    guesses = [client.post("/v1/sessions", json=guess).status_code for _ in range(11)]
+
+    assert guesses == [401] * 10 + [429]
+    correct = {"username": "justin", "password": PASSWORD}
+    assert client.post("/v1/sessions", json=correct).status_code == 429
+    other = {"username": "someone", "password": PASSWORD}
+    assert client.post("/v1/sessions", json=other).status_code == 201
+
+
+def test_blocked_username_can_try_again_in_the_next_window() -> None:
+    now = 0.0
+    throttle = SignInThrottle(clock=lambda: now)
+    for _ in range(10):
+        throttle.begin("justin")
+    with pytest.raises(TooManySignInsError):
+        throttle.begin("justin")
+
+    now = 60.0
+
+    throttle.begin("justin")
+
+
+def test_successful_sign_in_resets_the_count() -> None:
+    throttle = SignInThrottle()
+    for _ in range(25):
+        throttle.begin("justin")
+        throttle.succeeded("justin")
+
+
+def test_refused_sign_in_body_does_not_echo_the_password(
+    new_client: Callable[[], TestClient],
+) -> None:
+    response = new_client().post("/v1/sessions", json={"password": PASSWORD})
+
+    assert response.status_code == 422
+    assert response.json()["detail"][0]["loc"] == ["body", "username"]
+    assert PASSWORD not in response.text
+
+
+def test_password_that_is_not_valid_unicode_is_just_wrong(
+    create_user: Callable[..., None], new_client: Callable[[], TestClient]
+) -> None:
+    create_user("justin")
+
+    response = new_client().post(
+        "/v1/sessions",
+        content=b'{"username": "justin", "password": "\\ud800"}',
+        headers={"Content-Type": "application/json"},
+    )
+
+    assert response.status_code == 401

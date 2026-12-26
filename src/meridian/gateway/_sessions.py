@@ -7,7 +7,9 @@ from pydantic import BaseModel, ConfigDict, Field, SecretStr
 
 from meridian.gateway._credentials import (
     MAX_PASSWORD_LENGTH,
+    USERNAME_PATTERN,
     PasswordVerifier,
+    SignInThrottle,
     hash_token,
     new_token,
 )
@@ -15,8 +17,6 @@ from meridian.gateway._dependencies import SESSION_COOKIE, Database, SessionToke
 from meridian.gateway.settings import GatewaySettings
 
 SESSION_LIFETIME = timedelta(hours=12)
-# Longer than any stored username, whose format only the CLI needs to enforce.
-MAX_USERNAME_INPUT_LENGTH = 100
 
 router = APIRouter(prefix="/v1/sessions", tags=["sessions"])
 
@@ -29,7 +29,7 @@ class Role(StrEnum):
 class SignIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    username: Annotated[str, Field(max_length=MAX_USERNAME_INPUT_LENGTH, pattern=r"^[^\x00]*$")]
+    username: Annotated[str, Field(pattern=USERNAME_PATTERN)]
     password: Annotated[SecretStr, Field(max_length=MAX_PASSWORD_LENGTH)]
 
 
@@ -46,6 +46,10 @@ def _password_verifier(request: Request) -> PasswordVerifier:
     return cast(PasswordVerifier, request.app.state.password_verifier)
 
 
+def _throttle(request: Request) -> SignInThrottle:
+    return cast(SignInThrottle, request.app.state.sign_in_throttle)
+
+
 @router.post("", status_code=status.HTTP_201_CREATED)
 async def sign_in(
     body: SignIn,
@@ -53,7 +57,9 @@ async def sign_in(
     database: Database,
     settings: Annotated[GatewaySettings, Depends(_settings)],
     verifier: Annotated[PasswordVerifier, Depends(_password_verifier)],
+    throttle: Annotated[SignInThrottle, Depends(_throttle)],
 ) -> SignedIn:
+    throttle.begin(body.username)
     async with database.transaction() as connection:
         cursor = await connection.execute(
             "SELECT id, username, role, password_hash FROM users WHERE username = %s",
@@ -66,6 +72,7 @@ async def sign_in(
     )
     if user is None or not is_correct:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Wrong username or password")
+    throttle.succeeded(body.username)
 
     token = new_token()
     async with database.transaction() as connection:

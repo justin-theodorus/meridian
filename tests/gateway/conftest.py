@@ -132,9 +132,16 @@ def create_user(
 def new_client(database: GatewayDatabaseUrls) -> Iterator[Callable[[], TestClient]]:
     """Make HTTP clients of one running gateway, each with its own cookie jar."""
     app = create_app(GatewaySettings(database_url=database.app))
-    with TestClient(app):
-        # Over https because the session cookie is Secure.
-        yield lambda: TestClient(app, base_url="https://gateway.test")
+    with TestClient(app) as running:
+
+        def new() -> TestClient:
+            # Over https because the session cookie is Secure.
+            client = TestClient(app, base_url="https://gateway.test")
+            # Requests must run on the event loop that the connection pool was opened on.
+            client.portal = running.portal
+            return client
+
+        yield new
 
 
 @pytest.fixture
