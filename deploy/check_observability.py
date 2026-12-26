@@ -25,6 +25,12 @@ SCRAPED = {
     *("gateway", "gateway-relay", "ledger", "ledger-api", "simulator"),
     *("redpanda", "tempo", "prometheus"),
 }
+MEASURED = (
+    'meridian_order_to_ack_seconds_count{venue="simulator"}',
+    'meridian_outbox_publish_delay_seconds_count{topic="fills"}',
+    'meridian_event_processing_seconds_count{consumer="ledger"}',
+    'http_server_request_duration_seconds_count{job="gateway"}',
+)
 ORDER_PATH = [
     ("gateway", "POST /v1/accounts/{account_id}/orders"),
     ("gateway", "record FillReported"),
@@ -45,13 +51,14 @@ class Grafana:
         with urlopen(request, timeout=10) as response:
             return json.load(response)
 
-    def status_without_sign_in(self, path: str) -> int:
+    def read_without_sign_in(self, path: str) -> str:
         try:
+            # Follows Grafana's redirect to its sign-in page.
             with urlopen(f"{self._url}{path}", timeout=10) as response:
-                status: int = response.status
-                return status
+                body: bytes = response.read()
         except HTTPError as error:
-            return error.code
+            body = error.read()
+        return body.decode(errors="replace")
 
     def query(self, expression: str) -> list[dict[str, Any]]:
         answer = self.get("/api/datasources/proxy/uid/prometheus/api/v1/query", query=expression)
@@ -59,15 +66,21 @@ class Grafana:
         return series
 
     def order_traces(self, order_id: str) -> list[dict[str, Any]]:
-        """Every trace that names the Order."""
+        """Every trace that names the Order, found the way the Orders dashboard does."""
+        [panel] = read_dashboard("orders")["panels"]
+        [target] = panel["targets"]
         found = self.get(
             "/api/datasources/proxy/uid/tempo/api/search",
-            q=f'{{span.meridian.order_id="{order_id}"}}',
+            q=target["query"].replace("$order_id", order_id),
         )
         return [
             self.get(f"/api/datasources/proxy/uid/tempo/api/traces/{quote(each['traceID'])}")
             for each in found.get("traces") or []
         ]
+
+
+def read_dashboard(name: str) -> Any:
+    return json.loads((DASHBOARDS / f"{name}.json").read_text())
 
 
 def wait_until(is_true: Callable[[], bool], what: str) -> None:
@@ -113,12 +126,19 @@ def check_stack(grafana: Grafana, order_id: str) -> None:
         lambda: any(ORDER_PATH in paths(trace) for trace in grafana.order_traces(order_id)),
         "one trace spans the Order from its submit to the Ledger",
     )
-    boards = {path.stem: json.loads(path.read_text()) for path in DASHBOARDS.glob("*.json")}
+    boards = {path.stem: read_dashboard(path.stem) for path in DASHBOARDS.glob("*.json")}
     uids = {board["uid"] for board in boards.values()}
     wait_until(
         lambda: uids <= {each["uid"] for each in grafana.get("/api/search", type="dash-db")},
         "the dashboards are provisioned",
     )
+
+    # The series exist from zero, so having data does not yet mean that anything was measured.
+    for measured in MEASURED:
+        wait_until(
+            partial(lambda name: bool(grafana.query(f"sum({name}) > 0")), measured),
+            f"{measured} has counted something",
+        )
 
     def has_data(expression: str) -> bool:
         return bool(grafana.query(expression))
@@ -130,10 +150,10 @@ def check_stack(grafana: Grafana, order_id: str) -> None:
                 partial(has_data, expression),
                 f"'{panel['title']}' {target['refId']} has data",
             )
-    for path, expected in (("/metrics", 404), ("/api/search", 401)):
-        status = grafana.status_without_sign_in(path)
-        if status != expected:
-            sys.exit(f"observability: Grafana answered {path} without a sign-in with {status}")
+    if "# TYPE" in grafana.read_without_sign_in("/metrics"):
+        sys.exit("observability: Grafana serves its metrics without a sign-in")
+    if boards["services"]["uid"] in grafana.read_without_sign_in("/api/search"):
+        sys.exit("observability: Grafana lists its dashboards without a sign-in")
 
 
 def check_no_secrets(grafana: Grafana, order_id: str, secrets: list[str]) -> None:
