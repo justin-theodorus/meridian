@@ -28,6 +28,9 @@ class SimulatorFeed:
             lambda: self._normalizer.on_snapshot(symbol, raw, receive_ts_ns), receive_ts_ns
         )
 
+    def on_disconnect(self) -> None:
+        self._simulator.suspend_books()
+
     def symbols_to_resync(self) -> tuple[str, ...]:
         return tuple(s for s in self._symbols if self._normalizer.ready_for_snapshot(s))
 

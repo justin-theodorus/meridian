@@ -79,6 +79,7 @@ class FakeBinance:
     """Status and headers for the next snapshot requests, before they succeed again."""
     is_ticking: bool = True
     """Without ticks, only what the test sends reaches the stream."""
+    is_refusing_streams: bool = False
     port: int = 0
     _connections: set[ServerConnection] = field(default_factory=set)
 
@@ -128,6 +129,8 @@ class FakeBinance:
         url = urlsplit(request.path)
         query = parse_qs(url.query)
         if url.path == "/stream":
+            if self.is_refusing_streams:
+                return connection.respond(503, "")
             self.streams_requested += query["streams"][0].split("/")
             return None
         if url.path != "/api/v3/depth":

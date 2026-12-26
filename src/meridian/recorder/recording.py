@@ -68,6 +68,9 @@ class Recording:
         """Symbols whose book needs a REST snapshot, and can use one now."""
         return tuple(s for s in self._symbols if self._normalizer.ready_for_snapshot(s))
 
+    def on_disconnect(self) -> None:
+        """Nothing to record: what was missed shows as a Gap in the next update."""
+
     def sync_if_due(self) -> None:
         self._writer.sync_if_due()
 

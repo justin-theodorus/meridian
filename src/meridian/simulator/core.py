@@ -17,8 +17,15 @@ from typing import Never, Self
 from uuid import UUID
 
 from meridian.engine import LiveEngine, OrderCanceled, OrderFilled
-from meridian.marketdata import BookSnapshot, Gap, MarketEvent, Side, encode_market_record
-from meridian.recorder.recording import exclusive_tape
+from meridian.marketdata import (
+    BookSnapshot,
+    BookUpdate,
+    Gap,
+    MarketEvent,
+    Side,
+    encode_market_record,
+)
+from meridian.recorder import exclusive_tape
 from meridian.simulator.messages import (
     CancelUpdate,
     FillUpdate,
@@ -160,10 +167,15 @@ class Simulator:
         for event in events:
             record_type, payload = encode_market_record(event)
             self._append(receive_ts_ns, record_type, payload)
-            if isinstance(event, BookSnapshot):
+            # The normalizer only passes on an update that follows the book.
+            if isinstance(event, BookSnapshot | BookUpdate):
                 self._synced_symbols.add(event.symbol)
             elif isinstance(event, Gap):
                 self._synced_symbols.discard(event.symbol)
+
+    def suspend_books(self) -> None:
+        """Take no orders until each book is known to be current again."""
+        self._synced_symbols.clear()
 
     # The Venue interface
 
@@ -190,8 +202,10 @@ class Simulator:
 
     async def look_up(self, key: OrderKey) -> SimulatedOrder | str:
         """Return the order, or the lookup ID that placing it now takes."""
-        await self._committed()
+        self._raise_if_failed()
         if key in self._orders:
+            # A submit may have placed it a moment ago, with its commit still to come.
+            await self._committed()
             return self._orders[key]
         self._lookup_ids[key] = secrets.token_hex(8)
         return self._lookup_ids[key]
@@ -258,7 +272,7 @@ class Simulator:
             offset = self._writer.append(timestamp_ns, record_type, payload)
         except OSError as error:
             self._fail(error)
-            raise
+            raise SimulatorStoppedError from error
         if not self._unmatched:
             asyncio.get_running_loop().call_soon(self._commit)
         self._unmatched.append((offset, timestamp_ns, int(record_type), payload))

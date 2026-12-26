@@ -1,6 +1,7 @@
 """The live Simulator through its Venue interface, fed by a fake Binance on localhost."""
 
 import asyncio
+import contextlib
 import errno
 import os
 import signal
@@ -17,6 +18,7 @@ from fake_binance import FakeBinance, depth_update, trade
 from simulator_session import (
     ALICE,
     BOB,
+    TIMEOUT_SECONDS,
     Session,
     config_for,
     fills,
@@ -37,6 +39,9 @@ from meridian.gateway.venue import (
     VenueOrderRef,
     VenueRejectedError,
 )
+from meridian.marketdata import BookSnapshot
+from meridian.marketdata import Side as MarketSide
+from meridian.simulator.core import ConflictError, Simulator
 from meridian.simulator.service import SimulatorConfig, serve
 from meridian.simulator.tape_codec import SubmitCommand, decode_order_command
 from meridian.tape import read_tape
@@ -55,6 +60,12 @@ def tape_submits(tape: Path) -> dict[str, int]:
 
 def summary(fill: FillReported) -> tuple[str, str, str]:
     return fill.ref.venue_client_order_id, f"{fill.price:f}", f"{fill.quantity.normalize():f}"
+
+
+async def submit_until_refused(session: Session) -> None:
+    for n in range(1000):
+        await session.venue.submit(limit(ALICE, f"until-refused-{n}", Side.BUY, "50"))
+        await asyncio.sleep(0.005)
 
 
 def run(scenario: Callable[[], Coroutine[None, None, None]]) -> None:
@@ -291,10 +302,60 @@ def test_orders_are_rejected_while_the_book_is_out_of_sync(tmp_path: Path) -> No
             eth = replace(limit(ALICE, "eth", Side.BUY, "50"), symbol=Symbol.ETHUSDT)
             await session.venue.submit(eth)
 
-    async def submit_until_refused(session: Session) -> None:
-        for n in range(1000):
-            await session.venue.submit(limit(ALICE, f"gap-{n}", Side.BUY, "50"))
-            await asyncio.sleep(0.005)
+    run(scenario)
+
+
+def test_orders_are_rejected_while_binance_is_unreachable(tmp_path: Path) -> None:
+    async def scenario() -> None:
+        async with running(tmp_path / "tape") as session:
+            session.binance.is_refusing_streams = True
+            session.binance.disconnect()
+            with pytest.raises(VenueRejectedError, match="no current book for BTCUSDT"):
+                await submit_until_refused(session)
+
+            session.binance.is_refusing_streams = False
+            session.binance.streams_requested.clear()
+            async with asyncio.timeout(TIMEOUT_SECONDS):
+                while not session.binance.streams_requested:
+                    await asyncio.sleep(0.01)
+                # The next update follows the last one, so the book was right all along.
+                order = limit(ALICE, "back", Side.BUY, "50")
+                session.binance.send(depth_update("BTCUSDT", 102, 102))
+                await session.submit_once_synced(order)
+
+    run(scenario)
+
+
+def test_a_lookup_never_confirms_an_order_that_is_not_on_disk(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    command = SubmitCommand(ALICE, "order", "BTCUSDT", MarketSide.BUY, 5_000_000_000, 100_000_000)
+    synced: list[int] = []
+    fsync = os.fsync
+
+    def record_fsync(fd: int) -> None:
+        fsync(fd)
+        synced.append(fd)
+
+    async def scenario() -> None:
+        with Simulator.open(tmp_path / "tape", ["BTCUSDT"]) as simulator:
+            simulator.append_market([BookSnapshot("BTCUSDT", 0, 1, ())], 0)
+            await asyncio.sleep(0.01)
+            monkeypatch.setattr(os, "fsync", record_fsync)
+            synced.clear()
+
+            async def look_up() -> tuple[object, int]:
+                found = await simulator.look_up((ALICE, "order"))
+                return found, len(synced)
+
+            # Every order of arrival: before the submit, in the same turn and after it.
+            before = asyncio.create_task(look_up())
+            submit = asyncio.create_task(simulator.submit(command))
+            after = asyncio.create_task(look_up())
+            for found, fsyncs in (await before, await after):
+                assert fsyncs > 0 or isinstance(found, str)
+            with contextlib.suppress(ConflictError):  # The first lookup may have shut it out.
+                await submit
 
     run(scenario)
 

@@ -45,6 +45,9 @@ class FeedReceiver(Protocol):
     def symbols_to_resync(self) -> tuple[str, ...]:
         """Symbols whose book needs a REST snapshot, and can use one now."""
 
+    def on_disconnect(self) -> None:
+        """The stream was lost, and whatever is sent until it is back never arrives."""
+
 
 @dataclass(frozen=True, slots=True)
 class RecorderConfig:
@@ -115,14 +118,14 @@ async def follow_feed(config: RecorderConfig, receiver: FeedReceiver) -> None:
 async def _stream(
     config: RecorderConfig, receiver: FeedReceiver, resync_needed: asyncio.Event
 ) -> None:
-    async with aclosing(_messages(config)) as messages:
+    async with aclosing(_messages(config, receiver)) as messages:
         async for raw in messages:
             receiver.on_message(raw, time.time_ns())
             if receiver.symbols_to_resync():
                 resync_needed.set()
 
 
-async def _messages(config: RecorderConfig) -> AsyncGenerator[bytes]:
+async def _messages(config: RecorderConfig, receiver: FeedReceiver) -> AsyncGenerator[bytes]:
     """Yield stream messages forever, reconnecting with backoff whenever the connection fails."""
     backoff = Backoff(config.initial_backoff_seconds, config.max_backoff_seconds)
     while True:
@@ -140,6 +143,7 @@ async def _messages(config: RecorderConfig) -> AsyncGenerator[bytes]:
             raise
         except (OSError, WebSocketException) as error:
             reason = str(error) or type(error).__name__
+        receiver.on_disconnect()
         if time.monotonic() - started >= config.stable_connection_seconds:
             backoff.reset()
         delay = backoff.next_delay()

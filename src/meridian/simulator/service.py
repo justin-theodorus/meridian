@@ -7,8 +7,7 @@ from typing import Self
 
 import uvicorn
 
-from meridian.recorder import RecorderConfig
-from meridian.recorder.service import follow_feed
+from meridian.recorder import RecorderConfig, follow_feed
 from meridian.simulator.api import create_app
 from meridian.simulator.core import Simulator
 from meridian.simulator.feed import SimulatorFeed
