@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <string>
 #include <variant>
+#include <vector>
 
 namespace meridian::engine {
 
@@ -43,11 +44,40 @@ struct SubmitOrder {
     Quantity quantity;
 };
 
+// Market liquidity at one price.
+struct PriceLevel {
+    Side side;
+    Price price;
+    // The absolute size resting there; zero removes the level.
+    Quantity size;
+};
+
+// The whole of a symbol's Market liquidity, replacing whatever was known before.
+struct BookSnapshot {
+    std::string symbol;
+    std::vector<PriceLevel> levels;
+};
+
+// The levels of a symbol's Market liquidity that changed.
+struct BookUpdate {
+    std::string symbol;
+    std::vector<PriceLevel> levels;
+};
+
+// A trade the Venue reported. It moves Queue estimates; the size it took leaves Market liquidity
+// with the next update of that price.
+struct Trade {
+    std::string symbol;
+    Side aggressor;
+    Price price;
+    Quantity size;
+};
+
 // Every command needs its own, increasing Tape offset. A caller that mixes a recorded Tape with
 // orders that are not on it, as a Backtest does, numbers the merged stream itself.
 struct Command {
     std::uint64_t tape_offset;
-    std::variant<SubmitOrder> action;
+    std::variant<SubmitOrder, BookSnapshot, BookUpdate, Trade> action;
 };
 
 struct OrderAccepted {
@@ -60,7 +90,8 @@ struct OrderAccepted {
 };
 
 // One order's side of a match. A match between two Participant orders emits one per order, each
-// with its own ID, because the two may belong to different Accounts.
+// with its own ID, because the two may belong to different Accounts. A match against Market
+// liquidity emits only the Participant order's.
 struct OrderFilled {
     FillId fill_id;
     OrderId order_id;
