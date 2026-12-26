@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <ostream>
@@ -19,6 +20,16 @@ struct Record {
 
 // Lets GoogleTest print mismatched records readably.
 void PrintTo(const Record& record, std::ostream* out);
+
+// Appends an integer in the little-endian order every Tape layout uses.
+template <typename T>
+void append_le(std::string& out, T value) {
+    auto bits = static_cast<std::uint64_t>(value);
+    for (std::size_t i = 0; i < sizeof(T); ++i) {
+        out.push_back(static_cast<char>(bits & 0xFFU));
+        bits >>= 8U;
+    }
+}
 
 // Encodes a record in the documented on-disk layout, independently of the reader under test.
 [[nodiscard]] std::string encode(const Record& record);

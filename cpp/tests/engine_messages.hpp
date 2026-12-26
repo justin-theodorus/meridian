@@ -12,6 +12,14 @@ namespace meridian::engine::testing {
 inline const std::string kBtc = "BTCUSDT";
 inline const std::string kEth = "ETHUSDT";
 
+inline PriceLevel bid(std::int64_t price, std::int64_t size) {
+    return {Side::Buy, Price{price}, Quantity{size}};
+}
+
+inline PriceLevel ask(std::int64_t price, std::int64_t size) {
+    return {Side::Sell, Price{price}, Quantity{size}};
+}
+
 inline Command submit(std::uint64_t offset, Side side, std::int64_t price, std::int64_t quantity,
                       const std::string& symbol = kBtc) {
     return {offset, SubmitOrder{symbol, side, Price{price}, Quantity{quantity}}};

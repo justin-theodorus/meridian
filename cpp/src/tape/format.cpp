@@ -2,6 +2,8 @@
 
 #include <zlib.h>
 
+#include "little_endian.hpp"
+
 namespace meridian::tape {
 namespace {
 
@@ -10,15 +12,6 @@ constexpr std::size_t kCrcEnd = 8;
 constexpr std::size_t kOffsetStart = 8;
 constexpr std::size_t kTimestampStart = 16;
 constexpr std::size_t kTypeStart = 24;
-
-template <typename T>
-T read_le(const HeaderBytes& bytes, std::size_t start) noexcept {
-    std::uint64_t value = 0;
-    for (std::size_t i = sizeof(T); i-- > 0;) {
-        value = (value << 8U) | std::to_integer<std::uint64_t>(bytes[start + i]);
-    }
-    return static_cast<T>(value);
-}
 
 uLong crc_update(uLong crc, std::span<const std::byte> bytes) noexcept {
     // A null buffer, as an empty vector may give, makes crc32 return its initial value instead.

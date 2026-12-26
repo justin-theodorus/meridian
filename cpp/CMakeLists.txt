@@ -2,7 +2,9 @@ add_library(meridian_core STATIC
   src/core.cpp
   src/engine/book.cpp
   src/engine/engine.cpp
+  src/engine/market_records.cpp
   src/engine/output_hash.cpp
+  src/engine/replay.cpp
   src/tape/format.cpp
   src/tape/reader.cpp
   src/tape/segment_streams.cpp
