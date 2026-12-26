@@ -155,6 +155,7 @@ def test_a_run_does_not_see_what_an_earlier_run_left_in_its_process(
         ({"order_quantity": "12"}, {}, "order_quantity needs a list of values"),
         ({"order_quantity": [1]}, {"order_quantity": 2}, "order_quantity is both"),
         ({"order_quantity": [1, 0]}, {}, "must be positive"),
+        ({"timer_interval_ns": [SECOND, 0]}, {}, "timer_interval_ns must be positive"),
         ({"unknown": [1]}, {}, "unknown"),
         ({"order_quantity": [Decimal(1)]}, {}, "not JSON serializable"),
     ],
@@ -191,6 +192,19 @@ def test_the_command_prints_the_runs_side_by_side(
         (line,) = [line for line in lines if f"order_quantity={quantity} " in line]
         assert row["output_hash"] in line
         assert str(row["pnl"]) in line
+
+
+def test_the_command_passes_every_option_to_the_runs(tape: Path, tmp_path: Path) -> None:
+    options = ["--from", "2", "--until", "50", "--queue-model", "pessimistic"]
+    options += ["--maker-fee", "0.001", "--taker-fee", "0.002", "--latency-ms", "500"]
+    command = [str(tape), "--symbol", BTC, *options]
+
+    sweep = ["--sweep", '{"order_quantity": [5000000]}', "--processes", "1"]
+    assert main([*command, "--out", str(tmp_path / "sweep"), *sweep]) == 0
+    params = ["--params", '{"order_quantity": 5000000}']
+    assert main([*command, "--out", str(tmp_path / "single"), *params]) == 0
+
+    assert_same_files(tmp_path / "sweep" / "1", tmp_path / "single")
 
 
 @pytest.mark.parametrize(

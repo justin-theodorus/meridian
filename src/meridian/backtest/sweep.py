@@ -18,6 +18,7 @@ from meridian.backtest.runner import (
     DEFAULT_SAMPLE_INTERVAL_NS,
     NO_FEES,
     TapePosition,
+    check_timer_interval,
     run_backtest,
 )
 from meridian.engine import FeeRates, QueueModel
@@ -30,7 +31,7 @@ class InvalidSweepError(ValueError):
 
 
 @dataclass(frozen=True, slots=True)
-class _Run:
+class _RunSpec:
     """What a process needs to do one run. Everything in it can be pickled."""
 
     strategy: str
@@ -80,22 +81,18 @@ def run_sweep(
     """
     if processes is not None and processes < 1:
         raise ValueError("processes must be at least 1")
-    swept = _combinations(grid, params or {})
-    combinations = [{**(params or {}), **values} for values in swept]
+    shared = params or {}
+    swept = _combinations(grid, shared)
+    combinations = [{**shared, **values} for values in swept]
     for combination in combinations:
-        try:
-            # Its TypeError would otherwise come from the process, or after the last run.
-            json.dumps(combination)
-            load_strategy(strategy, combination)
-        except (TypeError, ValueError) as error:
-            raise InvalidSweepError(str(error)) from error
+        _check_combination(strategy, combination)
     if directory.exists():
         raise FileExistsError(f"{directory} already exists")
 
     digits = len(str(len(combinations)))
     names = [f"{number:0{digits}}" for number in range(1, len(combinations) + 1)]
-    runs = [
-        _Run(
+    specs = [
+        _RunSpec(
             strategy=strategy,
             params=combination,
             tape=Path(tape),
@@ -111,14 +108,7 @@ def run_sweep(
         )
         for name, combination in zip(names, combinations, strict=True)
     ]
-    # polars does not survive a fork. A process does one run only, because a strategy may keep
-    # state in its class or module that would change the next run.
-    with ProcessPoolExecutor(
-        max_workers=min(processes or os.process_cpu_count() or 1, len(runs)),
-        mp_context=multiprocessing.get_context("spawn"),
-        max_tasks_per_child=1,
-    ) as pool:
-        summaries = list(pool.map(_run, runs))
+    summaries = _run_all(specs, processes or os.process_cpu_count() or 1)
     table = pl.concat([summary_frame(summary) for summary in summaries]).select(
         pl.Series("run", names),
         # A summary has the parameters of dataclass strategies only.
@@ -142,17 +132,37 @@ def _combinations(
     return [dict(zip(grid, values, strict=True)) for values in itertools.product(*grid.values())]
 
 
-def _run(run: _Run) -> BacktestSummary:
+def _check_combination(strategy: str, params: Mapping[str, Any]) -> None:
+    try:
+        # Its TypeError would otherwise come from the process, or after the last run.
+        json.dumps(params)
+        check_timer_interval(load_strategy(strategy, params))
+    except (TypeError, ValueError) as error:
+        raise InvalidSweepError(str(error)) from error
+
+
+def _run_all(specs: Sequence[_RunSpec], processes: int) -> list[BacktestSummary]:
+    # polars does not survive a fork. A process does one run only, because a strategy may keep
+    # state in its class or module that would change the next run.
+    with ProcessPoolExecutor(
+        max_workers=min(processes, len(specs)),
+        mp_context=multiprocessing.get_context("spawn"),
+        max_tasks_per_child=1,
+    ) as pool:
+        return list(pool.map(_run, specs))
+
+
+def _run(spec: _RunSpec) -> BacktestSummary:
     result = run_backtest(
-        load_strategy(run.strategy, run.params),
-        run.tape,
-        run.symbols,
-        start=run.start,
-        until=run.until,
-        queue_model=run.queue_model,
-        fee_rates=FeeRates(maker=run.maker_fee_rate, taker=run.taker_fee_rate),
-        latency_ns=run.latency_ns,
-        sample_interval_ns=run.sample_interval_ns,
+        load_strategy(spec.strategy, spec.params),
+        spec.tape,
+        spec.symbols,
+        start=spec.start,
+        until=spec.until,
+        queue_model=spec.queue_model,
+        fee_rates=FeeRates(maker=spec.maker_fee_rate, taker=spec.taker_fee_rate),
+        latency_ns=spec.latency_ns,
+        sample_interval_ns=spec.sample_interval_ns,
     )
-    result.write(run.directory)
+    result.write(spec.directory)
     return result.summary
