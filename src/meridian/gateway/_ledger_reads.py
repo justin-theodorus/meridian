@@ -6,14 +6,13 @@ from typing import Annotated, cast
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Request
-from psycopg.rows import class_row
 from pydantic import BaseModel
 
 from meridian.gateway._dependencies import Caller, Database
+from meridian.gateway._exposure import read_exposures
 from meridian.gateway._ledger_client import LedgerClient
-from meridian.gateway._order_status import FINAL_STATUSES
 from meridian.gateway.database import Connection
-from meridian.gateway.venue import Side, Symbol
+from meridian.gateway.venue import Symbol
 from meridian.ledger import Amount, AssetBalance, Position
 
 router = APIRouter(prefix="/v1/accounts/{account_id}", tags=["ledger"])
@@ -34,11 +33,6 @@ class AccountPosition(BaseModel):
     """From the Ledger, so it can lag behind the Exposure's position for a moment."""
     average_cost: Amount | None
     exposure: Exposure
-
-
-@dataclass(frozen=True, slots=True)
-class _SymbolExposure(Exposure):
-    symbol: str
 
 
 _NO_EXPOSURE = Exposure(Decimal(0), Decimal(0), Decimal(0))
@@ -86,26 +80,9 @@ def _join(symbol: str, position: Position | None, exposure: Exposure) -> Account
 
 
 async def _read_exposures(connection: Connection, account_id: UUID) -> dict[str, Exposure]:
-    """Worked out from the Account's Orders, whose filled quantities change with every fill."""
-    cursor = connection.cursor(row_factory=class_row(_SymbolExposure))
-    await cursor.execute(
-        """
-        SELECT symbol,
-               sum(CASE side WHEN %(buy)s THEN filled_quantity ELSE -filled_quantity END)
-                   AS position_quantity,
-               coalesce(sum(open_quantity) FILTER (WHERE side = %(buy)s), 0) AS open_buy_quantity,
-               coalesce(sum(open_quantity) FILTER (WHERE side = %(sell)s), 0) AS open_sell_quantity
-        FROM (SELECT symbol, side, filled_quantity,
-                     CASE WHEN status = ANY(%(final)s) THEN 0 ELSE quantity - filled_quantity END
-                         AS open_quantity
-              FROM orders WHERE account_id = %(account_id)s) AS own
-        WHERE open_quantity > 0 OR filled_quantity > 0 GROUP BY symbol
-        """,
-        {
-            "account_id": account_id,
-            "buy": Side.BUY.value,
-            "sell": Side.SELL.value,
-            "final": [status.value for status in FINAL_STATUSES],
-        },
-    )
-    return {row.symbol: row for row in await cursor.fetchall()}
+    return {
+        each.symbol.value: Exposure(each.position_qty, each.open_buy_qty, each.open_sell_qty)
+        for each in await read_exposures(connection, account_id)
+        # A symbol whose every Order was rejected has a row too.
+        if each.last_fill_price is not None or each.open_buy_qty or each.open_sell_qty
+    }

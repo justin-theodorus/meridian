@@ -1,5 +1,4 @@
 import hashlib
-import re
 from datetime import datetime
 from decimal import Decimal
 from typing import Annotated, Self, cast
@@ -19,20 +18,20 @@ from fastapi import (
 from psycopg.rows import class_row
 from pydantic import (
     BaseModel,
-    BeforeValidator,
     ConfigDict,
-    Field,
-    PlainSerializer,
-    WithJsonSchema,
     model_validator,
 )
 
+from meridian.gateway._amounts import Amount, PositiveAmount
 from meridian.gateway._dependencies import Caller, Database
+from meridian.gateway._exposure import lock_exposure, save_exposure
 from meridian.gateway._order_router import OrderRouter
 from meridian.gateway._order_status import OrderStatus, check_transition
 from meridian.gateway._outbox import record_order_change
 from meridian.gateway._rate_limit import SubmitLimiter
+from meridian.gateway._risk import ProposedOrder, find_breach
 from meridian.gateway.database import AccountNotFoundError, Connection
+from meridian.gateway.marks import MarkSource
 from meridian.gateway.venue import (
     OrderType,
     Side,
@@ -46,28 +45,9 @@ from meridian.gateway.venue import (
 DEFAULT_PAGE = 100
 MAX_PAGE = 500
 
-# Fits the database's numeric(18, 8) and the engine's 64-bit count of 1e-8 units.
-_DECIMAL_PATTERN = r"^[0-9]{1,10}(\.[0-9]{1,8})?$"
-
 router = APIRouter(prefix="/v1/accounts/{account_id}/orders", tags=["orders"])
 
 
-def _parse_decimal(value: object) -> Decimal:
-    # A JSON number would already have been rounded to a binary float.
-    if not isinstance(value, str) or not re.fullmatch(_DECIMAL_PATTERN, value):
-        raise ValueError("must be a string with at most 10 whole and 8 decimal digits")
-    return Decimal(value)
-
-
-Amount = Annotated[
-    Decimal, PlainSerializer(lambda value: format(value.normalize(), "f"), return_type=str)
-]
-PositiveAmount = Annotated[
-    Amount,
-    BeforeValidator(_parse_decimal),
-    Field(gt=0),
-    WithJsonSchema({"type": "string", "pattern": _DECIMAL_PATTERN}),
-]
 IdempotencyKey = Annotated[
     str,
     Header(
@@ -135,7 +115,12 @@ def _submit_limiter(request: Request) -> SubmitLimiter:
     return cast(SubmitLimiter, request.app.state.submit_limiter)
 
 
+def _mark_source(request: Request) -> MarkSource:
+    return cast(MarkSource, request.app.state.mark_source)
+
+
 Router = Annotated[OrderRouter, Depends(_order_router)]
+Marks = Annotated[MarkSource, Depends(_mark_source)]
 
 
 @router.post("", status_code=status.HTTP_201_CREATED, response_model=Order)
@@ -147,9 +132,12 @@ async def submit_order(
     database: Database,
     order_router: Router,
     submit_limiter: Annotated[SubmitLimiter, Depends(_submit_limiter)],
+    marks: Marks,
     background: BackgroundTasks,
 ) -> Response:
     """Save the Order as PENDING_SEND, answer, then send it to the Account's Venue.
+
+    An Order that would break a risk limit is saved as REJECTED with a reason, and never sent.
 
     The answer is stored with the Order, so a retry gets it back unchanged even when the Order has
     moved on since. List the Orders to see the current status.
@@ -159,27 +147,30 @@ async def submit_order(
     """
     async with database.account_transaction(caller, account_id) as connection:
         venue, now = await _venue_and_time(connection, account_id)
-        order = _pending_order(body, now)
+        # Held until commit, so that concurrent Orders are checked one after another.
+        exposure = await lock_exposure(connection, account_id, body.symbol)
+        breach = await find_breach(
+            connection,
+            account_id,
+            exposure,
+            marks,
+            ProposedOrder(body.side, body.price, body.quantity),
+            now,
+        )
+        order = _new_order(body, now, breach)
         answer = order.model_dump_json()
         if not await _insert(connection, account_id, idempotency_key, body, order, answer):
             return await _original_answer(connection, account_id, idempotency_key, body)
         # Raising rolls the insert back, so the Idempotency key stays unused.
         order_router.require_connected(venue)
         submit_limiter.count(account_id)
+        if breach is None:
+            opened = exposure.with_opened(order.side, order.quantity)
+            await save_exposure(connection, account_id, opened)
         await record_order_change(connection, account_id, order.id)
-    background.add_task(
-        order_router.send,
-        venue,
-        VenueOrder(
-            ref=_venue_ref(account_id, order.id),
-            symbol=order.symbol,
-            side=order.side,
-            type=order.type,
-            time_in_force=order.time_in_force,
-            price=order.price,
-            quantity=order.quantity,
-        ),
-    )
+    if breach is not None:
+        return _json(answer, status.HTTP_201_CREATED)
+    background.add_task(order_router.send, venue, _venue_order(account_id, order))
     return _json(answer, status.HTTP_201_CREATED)
 
 
@@ -264,6 +255,18 @@ def _venue_ref(account_id: UUID, order_id: UUID) -> VenueOrderRef:
     return VenueOrderRef(account_id=account_id, venue_client_order_id=str(order_id))
 
 
+def _venue_order(account_id: UUID, order: Order) -> VenueOrder:
+    return VenueOrder(
+        ref=_venue_ref(account_id, order.id),
+        symbol=order.symbol,
+        side=order.side,
+        type=order.type,
+        time_in_force=order.time_in_force,
+        price=order.price,
+        quantity=order.quantity,
+    )
+
+
 def _json(content: str, status_code: int) -> Response:
     return Response(content, status_code, media_type="application/json")
 
@@ -278,7 +281,7 @@ async def _venue_and_time(connection: Connection, account_id: UUID) -> tuple[Ven
     return Venue(row["venue"]), row["now"]
 
 
-def _pending_order(body: NewOrder, now: datetime) -> Order:
+def _new_order(body: NewOrder, now: datetime, breach: str | None) -> Order:
     return Order(
         id=uuid4(),
         symbol=body.symbol,
@@ -288,8 +291,8 @@ def _pending_order(body: NewOrder, now: datetime) -> Order:
         price=body.price,
         quantity=body.quantity,
         filled_quantity=Decimal(0),
-        status=OrderStatus.PENDING_SEND,
-        reason=None,
+        status=OrderStatus.PENDING_SEND if breach is None else OrderStatus.REJECTED,
+        reason=breach,
         created_at=now,
         updated_at=now,
     )
@@ -308,13 +311,13 @@ async def _insert(
         """
         INSERT INTO orders (
             id, account_id, venue_client_order_id, idempotency_key, request_hash, response_status,
-            response_body, symbol, side, type, time_in_force, price, quantity, status, created_at,
-            updated_at)
+            response_body, symbol, side, type, time_in_force, price, quantity, status, reason,
+            acknowledged_at, created_at, updated_at)
         VALUES (
             %(id)s, %(account_id)s, %(venue_client_order_id)s, %(idempotency_key)s,
             %(request_hash)s, %(response_status)s, %(response_body)s, %(symbol)s, %(side)s,
-            %(type)s, %(time_in_force)s, %(price)s, %(quantity)s, %(status)s, %(created_at)s,
-            %(updated_at)s)
+            %(type)s, %(time_in_force)s, %(price)s, %(quantity)s, %(status)s, %(reason)s,
+            %(acknowledged_at)s, %(created_at)s, %(updated_at)s)
         ON CONFLICT (account_id, idempotency_key) DO NOTHING
         """,
         {
@@ -332,6 +335,9 @@ async def _insert(
             "price": order.price,
             "quantity": order.quantity,
             "status": order.status.value,
+            "reason": order.reason,
+            # A rejected Order is never sent, so nothing about it is left to find out.
+            "acknowledged_at": order.created_at if order.status is OrderStatus.REJECTED else None,
             "created_at": order.created_at,
             "updated_at": order.updated_at,
         },

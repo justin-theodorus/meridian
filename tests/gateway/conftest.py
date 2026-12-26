@@ -16,6 +16,7 @@ from meridian.gateway.cli import main
 from meridian.gateway.venue import Venue
 
 from .fake_binance import FakeBinance
+from .fake_marks import FakeMarks
 from .fake_venue import FakeVenue
 from .trader import Trader
 
@@ -80,6 +81,12 @@ def fake_venue() -> FakeVenue:
 
 
 @pytest.fixture
+def fake_marks() -> FakeMarks:
+    """The Mids of `new_client`'s gateway. It has none until a test sets one."""
+    return FakeMarks()
+
+
+@pytest.fixture
 def fake_binance() -> Iterator[FakeBinance]:
     """The Binance testnet that `start_gateway`'s gateway checks Venue credentials against."""
     with FakeBinance() as server:
@@ -98,7 +105,10 @@ def gateway_settings(database: GatewayDatabaseUrls) -> GatewaySettings:
 
 @pytest.fixture
 def start_gateway(
-    gateway_settings: GatewaySettings, fake_venue: FakeVenue, fake_binance: FakeBinance
+    gateway_settings: GatewaySettings,
+    fake_venue: FakeVenue,
+    fake_binance: FakeBinance,
+    fake_marks: FakeMarks,
 ) -> Callable[[], AbstractContextManager[Callable[[], TestClient]]]:
     """Run a gateway for the length of a `with`, giving what makes its HTTP clients.
 
@@ -111,6 +121,7 @@ def start_gateway(
             gateway_settings,
             {Venue.SIMULATOR: fake_venue},
             binance_testnet=BinanceTestnet(fake_binance.url),
+            mark_source=fake_marks,
         )
         try:
             with TestClient(app) as running:

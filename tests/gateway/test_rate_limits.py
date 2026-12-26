@@ -129,6 +129,14 @@ def test_refused_submit_leaves_its_key_unused(
     assert response.status_code == 201
 
 
+def test_orders_rejected_by_a_risk_limit_count_towards_the_limit(trader: Trader) -> None:
+    trader.set_limits(max_order_notional="1")
+    for _ in range(SUBMITS):
+        assert trader.submit().json()["status"] == "REJECTED"
+
+    assert trader.submit().status_code == 429
+
+
 def test_invalid_order_does_not_count_towards_the_limit(trader: Trader) -> None:
     for _ in range(SUBMITS + 1):
         assert trader.submit({**LIMIT_BUY, "quantity": "0"}).status_code == 422

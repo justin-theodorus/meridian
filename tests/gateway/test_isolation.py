@@ -12,6 +12,12 @@ from meridian.gateway import GatewaySettings, create_app
 
 from .conftest import MASTER_KEY, GatewayDatabaseUrls
 
+NO_LIMITS = {
+    "max_position": {"BTCUSDT": None, "ETHUSDT": None},
+    "max_order_notional": None,
+    "daily_loss_limit": None,
+}
+
 
 @pytest.fixture
 def alice(signed_in: Callable[[str], TestClient]) -> TestClient:
@@ -40,6 +46,8 @@ def test_user_cannot_reach_another_users_account_through_the_api(
         bob.get(f"{account}/api-keys"),
         bob.post(f"{account}/api-keys"),
         bob.delete(f"{account}/api-keys/{key_id}"),
+        bob.get(f"{account}/limits"),
+        bob.put(f"{account}/limits", json=NO_LIMITS),
     ]
 
     assert [response.status_code for response in responses] == [404] * len(responses)
@@ -149,7 +157,16 @@ def test_every_account_scoped_table_has_row_level_security(
             ).fetchall()
         )
 
-    expected = {"accounts", "api_keys", "orders", "fills", "outbox", "venue_grants"}
+    expected = {
+        "accounts",
+        "api_keys",
+        "orders",
+        "fills",
+        "outbox",
+        "venue_grants",
+        "exposures",
+        "risk_limits",
+    }
     assert expected <= tables.keys()
     assert all(tables.values()), tables
 

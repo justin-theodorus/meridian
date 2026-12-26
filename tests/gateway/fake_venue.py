@@ -107,7 +107,13 @@ class FakeVenue:
         self._running_portal().call(self._may_acknowledge.set)
 
     def fill(
-        self, ref: VenueOrderRef, quantity: str, *, price: str = "60000", fill_id: str | None = None
+        self,
+        ref: VenueOrderRef,
+        quantity: str,
+        *,
+        price: str = "60000",
+        fill_id: str | None = None,
+        filled_at: datetime | None = None,
     ) -> str:
         venue_fill_id = fill_id or f"fill-{next(self._fill_ids)}"
         remaining = self._open_quantities.pop(ref, Decimal(0)) - Decimal(quantity)
@@ -121,7 +127,7 @@ class FakeVenue:
                 quantity=Decimal(quantity),
                 fee=Decimal("0.01"),
                 fee_asset="USDT",
-                filled_at=datetime.now(UTC),
+                filled_at=filled_at or datetime.now(UTC),
             )
         )
         return venue_fill_id
