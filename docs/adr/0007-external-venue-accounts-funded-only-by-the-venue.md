@@ -8,4 +8,6 @@ The testnet announces no reset and does not promise the same balances each time,
 
 The new Venue grant is what the Account holds when the reset is detected, as it is when an Account is created. Fills between the reset and its detection are therefore part of the grant and not of the position. The reset event follows them on the `fills` topic, so the Ledger closes them with the old balances. Orders placed since the reset stay open.
 
+An Order whose submit got no answer may have been wiped too, even after it filled. So send recovery does not send it again while there may have been a reset, and the reset cancels it once its submit can no longer arrive.
+
 A reset that takes nothing from Meridian, because the Account has no open Order and no fill since its last grant, is not detected. It matters only if the testnet then grants other amounts.

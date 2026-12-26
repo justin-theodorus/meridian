@@ -112,9 +112,9 @@ class ResetReported:
     balances: Mapping[str, Decimal]
     """What the Account holds now, which includes any fills since the reset."""
     lost: frozenset[VenueOrderRef]
-    """The open Orders that the Venue held and no longer has."""
+    """The open Orders that were wiped, or whose submit never arrived."""
     kept: frozenset[VenueOrderRef]
-    """The other open Orders: placed since the reset, or not known to be placed."""
+    """The other open Orders: placed since the reset, or still on their way."""
     previous_grant: UUID
     fill_count: int
 

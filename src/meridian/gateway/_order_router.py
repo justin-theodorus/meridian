@@ -239,10 +239,10 @@ class OrderRouter:
                 return
             for exposure in await lock_exposures(connection, account_id):
                 await save_exposure(connection, account_id, exposure.after_venue_reset())
+            grant_id = await save_grant(connection, account_id, reset.balances)
             lost = [(ref, order) for ref, order in open_orders.items() if ref in reset.lost]
             for ref, order in lost:
                 await _save(connection, ref, order, OrderStatus.CANCELED, reason=RESET_REASON)
-            grant_id = await save_grant(connection, account_id, reset.balances)
             await record_venue_reset(connection, account_id, grant_id)
         logger.warning(
             "Account %s: recorded a Venue reset of %s, which canceled %d open Orders",

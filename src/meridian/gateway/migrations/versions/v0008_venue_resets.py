@@ -1,4 +1,4 @@
-"""Lets the gateway find the Accounts that a Venue reset would take something from."""
+"""Lets the gateway find Venue resets: which Accounts to look at, and what they traded since."""
 
 from alembic import op
 
@@ -9,6 +9,11 @@ down_revision = "0007"
 def upgrade() -> None:
     op.execute(
         """
+        -- Says which fills came after a Venue grant. The Venue's own filled_at cannot, because its
+        -- clock differs. Fills from before this column all came after the only grant there was.
+        ALTER TABLE fills ADD COLUMN recorded_at timestamptz NOT NULL DEFAULT now();
+        CREATE INDEX ON fills (account_id, recorded_at);
+
         -- Runs as the owner for the reason given at accounts_with_unacknowledged_orders().
         CREATE FUNCTION accounts_with_placed_orders()
             RETURNS TABLE (account_id uuid, venue text)

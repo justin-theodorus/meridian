@@ -80,15 +80,18 @@ class BinanceRoute:
 
     async def has_order(self, order: VenueOrder) -> bool:
         credentials = await self._accounts.credentials(order.ref.account_id)
-        # A submit this gateway did not make was made before it started.
-        sent_at = self._unsettled.get(order.ref, self._started_at)
-        wait = sent_at + SETTLE_SECONDS - time.monotonic()
+        wait = self._settles_at(order.ref) - time.monotonic()
         if await self._is_placed(credentials, order):
             return True
-        if wait <= 0:
-            return False
-        await asyncio.sleep(wait)
-        return await self._is_placed(credentials, order)
+        if wait > 0:
+            await asyncio.sleep(wait)
+            if await self._is_placed(credentials, order):
+                return True
+        # A Venue reset would have wiped the Order too, even one that was filled.
+        oldest = await self._accounts.oldest_placed_order(order.ref.account_id)
+        if oldest is not None and not await self._is_placed(credentials, oldest):
+            raise VenueUnavailableError("there may have been a Venue reset")
+        return False
 
     async def cancel(self, ref: VenueOrderRef, symbol: Symbol) -> None:
         credentials = await self._accounts.credentials(ref.account_id)
@@ -134,13 +137,17 @@ class BinanceRoute:
             await asyncio.sleep(RESET_CHECK_SECONDS)
             try:
                 accounts = await self._accounts.with_placed_orders(Venue.BINANCE_TESTNET)
-                await asyncio.gather(*(self._report_reset(each, updates) for each in accounts))
+                # One by one, because a reset hits every Account, and submits share the rate limit.
+                for account_id in accounts:
+                    await self._report_reset(account_id, updates)
             except Exception:
                 logger.exception("Looking for Venue resets failed; will look again")
 
     async def _report_reset(self, account_id: UUID, updates: asyncio.Queue[VenueUpdate]) -> None:
         try:
-            reset = await find_reset(self._testnet, self._accounts, account_id)
+            reset = await find_reset(
+                self._testnet, self._accounts, account_id, is_settled=self._is_settled
+            )
         except (VenueUnavailableError, RequestRefusedError, CredentialsRefusedError) as error:
             logger.warning(
                 "Account %s: could not look for a Venue reset (%s)", account_id, repr(error)
@@ -150,6 +157,14 @@ class BinanceRoute:
         else:
             if reset is not None:
                 updates.put_nowait(reset)
+
+    def _settles_at(self, ref: VenueOrderRef) -> float:
+        """When a submit that is not known to have arrived can no longer do so."""
+        # A submit this gateway did not make was made before it started.
+        return self._unsettled.get(ref, self._started_at) + SETTLE_SECONDS
+
+    def _is_settled(self, ref: VenueOrderRef) -> bool:
+        return time.monotonic() >= self._settles_at(ref)
 
     async def _is_placed(self, credentials: VenueCredentials, order: VenueOrder) -> bool:
         ref = order.ref

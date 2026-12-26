@@ -105,9 +105,11 @@ class AccountReader:
                 f"""
                 SELECT {VENUE_ORDER_COLUMNS} FROM orders
                 WHERE account_id = %(account_id)s AND acknowledged_at IS NOT NULL
-                  AND ({_OPEN} OR (filled_quantity > 0 AND created_at > (
-                        SELECT max(granted_at) FROM venue_grants
-                        WHERE account_id = %(account_id)s)))
+                  AND ({_OPEN} OR id IN (
+                        SELECT order_id FROM fills
+                        WHERE account_id = %(account_id)s AND recorded_at > (
+                            SELECT max(granted_at) FROM venue_grants
+                            WHERE account_id = %(account_id)s)))
                 ORDER BY created_at, id LIMIT 1
                 """,
                 {"account_id": account_id},
@@ -115,7 +117,7 @@ class AccountReader:
             row = await cursor.fetchone()
         return None if row is None else venue_order(account_id, row)
 
-    async def record(self, account_id: UUID) -> AccountRecord:
+    async def read_record(self, account_id: UUID) -> AccountRecord:
         async with self._database.transaction(account_id=account_id) as connection:
             # Counted first: a fill recorded while the rest is read then shows up as a new one.
             cursor = await connection.execute(
@@ -146,7 +148,7 @@ class AccountReader:
                 SELECT o.symbol, o.side, f.fee_asset, sum(f.quantity) AS quantity,
                        sum(f.price * f.quantity) AS paid, sum(f.fee) AS fee
                 FROM fills f JOIN orders o ON o.id = f.order_id
-                WHERE f.account_id = %s AND o.created_at > %s
+                WHERE f.account_id = %s AND f.recorded_at > %s
                 GROUP BY o.symbol, o.side, f.fee_asset
                 """,
                 (account_id, grant["granted_at"]),

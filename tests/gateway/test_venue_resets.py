@@ -4,6 +4,7 @@ import asyncio
 import time
 from collections.abc import Callable
 from typing import Any
+from uuid import UUID
 
 import pytest
 
@@ -155,19 +156,100 @@ def test_order_placed_since_the_reset_stays_open(
     assert exposure(database, kept) == ("1", "0", "0")
 
 
-def test_order_never_known_to_be_placed_is_left_to_send_recovery(
+def test_reset_with_many_open_orders_paces_its_lookups(
+    run_gateway: RunGateway,
+    fake_binance: FakeBinance,
+    database: GatewayDatabaseUrls,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("meridian.gateway._reset_detection.LOOKUPS_PER_SECOND", 2)
+    monkeypatch.setattr("meridian.gateway._binance_route.RESET_CHECK_SECONDS", 1)
+    with run_gateway() as trader:
+        refs = [place(trader, fake_binance) for _ in range(5)]
+        fake_binance.reset()
+        started = time.monotonic()
+        wait_for_reset(database)
+
+        assert time.monotonic() - started > 4  # Three batches in each of the two looks.
+        assert {trader.order(ref)["reason"] for ref in refs} == {"venue reset"}
+
+
+def test_order_that_may_have_been_wiped_before_its_acknowledgement_is_not_sent_again(
     run_gateway: RunGateway, fake_binance: FakeBinance, database: GatewayDatabaseUrls
 ) -> None:
+    with run_gateway() as trader:
+        wait_for(trader, place(trader, fake_binance), "ACCEPTED")
+        fake_binance.next_order_answer = (500, b"")
+        fake_binance.is_next_order_placed = False
+        unknown = trader.place()
+    fake_binance.reset()
+    submits = len(fake_binance.submits)
+
+    with run_gateway() as trader:
+        wait_for_reset(database)
+        assert trader.progress(unknown) == ("CANCELED", "0")
+        assert trader.order(unknown)["reason"] == "venue reset"
+        time.sleep(0.3)  # Send recovery tries again every 10 ms.
+    assert len(fake_binance.submits) == submits
+    assert exposure(database, unknown) == ("0", "0", "0")
+
+
+def test_submit_that_can_still_arrive_delays_the_reset(
+    run_gateway: RunGateway,
+    fake_binance: FakeBinance,
+    database: GatewayDatabaseUrls,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("meridian.gateway._binance_route.SETTLE_SECONDS", 1)
     with run_gateway() as trader:
         place(trader, fake_binance)
         fake_binance.next_order_answer = (500, b"")
         fake_binance.is_next_order_placed = False
-        unsent = trader.place()
+        started = time.monotonic()
+        late = trader.place()
         fake_binance.reset()
+        time.sleep(0.5)
+        assert resets(database) == []
+        fake_binance.place_late(fake_binance.submits[-1])
 
         wait_for_reset(database)
-        assert trader.progress(unsent) == ("PENDING_SEND", "0")
-    assert exposure(database, unsent) == ("0", "1.5", "0")
+        assert time.monotonic() - started < 5
+        wait_for(trader, late, "ACCEPTED")
+    assert exposure(database, late) == ("0", "1.5", "0")
+
+
+def test_reset_that_wipes_an_order_kept_by_the_one_before_is_detected(
+    run_gateway: RunGateway,
+    fake_binance: FakeBinance,
+    database: GatewayDatabaseUrls,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("meridian.gateway._binance_route.RESET_CHECK_SECONDS", 0.5)
+    with run_gateway() as trader:
+        place(trader, fake_binance)
+        fake_binance.reset()
+        kept = place(trader, fake_binance)
+        wait_for_reset(database)
+        fake_binance.fill(kept.venue_client_order_id, "1.5")
+        wait_for(trader, kept, "FILLED")
+        assert exposure(database, kept) == ("1.5", "0", "0")
+
+        fake_binance.reset()
+        wait_for_reset(database, 2)
+    assert exposure(database, kept) == ("0", "0", "0")
+
+
+def test_reset_waits_for_the_new_grant(
+    run_gateway: RunGateway, fake_binance: FakeBinance, database: GatewayDatabaseUrls
+) -> None:
+    with run_gateway() as trader:
+        place(trader, fake_binance)
+        fake_binance.reset(USDT="0")
+        look_several_times(fake_binance)
+        assert resets(database) == []
+
+        fake_binance.hold(USDT="10000")
+        assert wait_for_reset(database)["balances"] == {"USDT": "10000"}
 
 
 def test_no_reset_is_seen_in_lookups_that_lag(
@@ -176,6 +258,7 @@ def test_no_reset_is_seen_in_lookups_that_lag(
     fake_binance.hold(BTC="1", USDT="10000")
     with run_gateway() as trader:
         ref = place(trader, fake_binance)
+        wait_for(trader, ref, "ACCEPTED")
         fake_binance.missed_lookups = 2  # The whole first look, but not the second.
         look_several_times(fake_binance)
 
@@ -231,13 +314,13 @@ def test_fill_recorded_while_the_reset_was_looked_into_is_announced_before_it(
     reports: list[ResetReported] = []
 
     async def find_then_fill(
-        testnet: BinanceTestnet, accounts: AccountReader, account_id: Any
+        testnet: BinanceTestnet, accounts: AccountReader, account_id: UUID, **options: Any
     ) -> ResetReported | None:
-        report = await find_reset(testnet, accounts, account_id)
+        report = await find_reset(testnet, accounts, account_id, **options)
         if report is not None:
             if not reports:
                 fake_binance.fill(kept[0].venue_client_order_id, "0.5")
-                while (await accounts.record(account_id)).fill_count == report.fill_count:
+                while (await accounts.read_record(account_id)).fill_count == report.fill_count:
                     await asyncio.sleep(0.01)
                 fake_binance.hold(BTC="1.5", USDT="7000")
             reports.append(report)
