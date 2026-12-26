@@ -22,7 +22,7 @@ Side = Literal["BUY", "SELL"]
 class Topic(StrEnum):
     ORDERS = "orders"
     FILLS = "fills"
-    """Fills, Venue grants and Venue resets: all a Venue does to an Account's balances, so in one order."""
+    """All a Venue does to an Account's balances, in one order: fills, Venue grants and resets."""
 
 
 class _Event(BaseModel):

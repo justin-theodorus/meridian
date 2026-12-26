@@ -18,8 +18,11 @@ def held(ledger: LedgerService, account_id: UUID) -> list[BusEvent]:
 def test_reset_and_all_that_follows_it_are_held_back_once_and_in_order(
     ledger: LedgerService, account_id: UUID
 ) -> None:
-    before = [grant(account_id, USDT="10000"), fill(account_id, "BUY", "0.1", "60000")]
-    since = [
+    before: list[BusEvent] = [
+        grant(account_id, USDT="10000"),
+        fill(account_id, "BUY", "0.1", "60000"),
+    ]
+    since: list[BusEvent] = [
         reset(account_id, USDT="10000"),
         fill(account_id, "BUY", "0.5", "50000", fee="0.00012", fee_asset="BNB"),
         reset(account_id, USDT="12000", BTC="1"),

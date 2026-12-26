@@ -3,7 +3,7 @@
 The Simulator, the Binance testnet and the tests' fake Venue each implement `VenueAdapter`.
 """
 
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
 from decimal import Decimal
@@ -98,7 +98,30 @@ class ExpiryReported:
     ref: VenueOrderRef
 
 
-type VenueUpdate = AcceptanceReported | FillReported | CancelReported | ExpiryReported
+@dataclass(frozen=True, slots=True)
+class ResetReported:
+    """A Venue reset: the Venue wiped the Account and gave it a new Venue grant.
+
+    It is recorded only if nothing moved on while the Venue was asked, that is, if `previous_grant`
+    is still the latest, `fill_count` fills are still all there are, and every open Order is in
+    `lost` or `kept`. Otherwise `balances` could hold a fill that is yet to be recorded, or lack one
+    that already is. The adapter then reports it again.
+    """
+
+    account_id: UUID
+    balances: Mapping[str, Decimal]
+    """What the Account holds now, which includes any fills since the reset."""
+    lost: frozenset[VenueOrderRef]
+    """The open Orders that the Venue held and no longer has."""
+    kept: frozenset[VenueOrderRef]
+    """The other open Orders: placed since the reset, or not known to be placed."""
+    previous_grant: UUID
+    fill_count: int
+
+
+type VenueUpdate = (
+    AcceptanceReported | FillReported | CancelReported | ExpiryReported | ResetReported
+)
 
 
 class VenueRejectedError(Exception):

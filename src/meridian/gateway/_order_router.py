@@ -2,7 +2,7 @@
 
 import asyncio
 import logging
-from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
+from collections.abc import AsyncIterator, Awaitable, Callable, Collection, Mapping
 from contextlib import aclosing, asynccontextmanager
 from dataclasses import dataclass
 from decimal import Decimal
@@ -10,21 +10,24 @@ from functools import partial
 from uuid import UUID
 
 import psycopg
+from psycopg.rows import DictRow
 
 from meridian.gateway._account_reader import VENUE_ORDER_COLUMNS, venue_order
-from meridian.gateway._exposure import lock_exposure, save_exposure
+from meridian.gateway._exposure import lock_exposure, lock_exposures, save_exposure
 from meridian.gateway._order_status import (
     FINAL_STATUSES,
     OrderStatus,
     check_transition,
 )
-from meridian.gateway._outbox import record_new_fill, record_order_change
+from meridian.gateway._outbox import record_new_fill, record_order_change, record_venue_reset
+from meridian.gateway._venue_grants import save_grant
 from meridian.gateway.database import Connection, GatewayDatabase
 from meridian.gateway.venue import (
     AcceptanceReported,
     CancelReported,
     ExpiryReported,
     FillReported,
+    ResetReported,
     Side,
     Symbol,
     Venue,
@@ -37,6 +40,7 @@ from meridian.gateway.venue import (
 
 RETRY_SECONDS = 1.0
 VENUE_TIMEOUT_SECONDS = 10.0
+RESET_REASON = "venue reset"
 
 logger = logging.getLogger(__name__)
 
@@ -204,6 +208,9 @@ class OrderRouter:
         if isinstance(update, AcceptanceReported):
             await self._record_acceptance(venue, update.ref)
             return
+        if isinstance(update, ResetReported):
+            await self._record_reset(venue, update)
+            return
         async with self._database.transaction(account_id=update.ref.account_id) as connection:
             order = await _lock_order(connection, update.ref)
             if order is None:
@@ -218,6 +225,31 @@ class OrderRouter:
                     )
                 case ExpiryReported():
                     await _record_end(connection, update.ref, order, OrderStatus.EXPIRED)
+
+    async def _record_reset(self, venue: Venue, reset: ResetReported) -> None:
+        account_id = reset.account_id
+        async with self._database.transaction(account_id=account_id) as connection:
+            open_orders = await _lock_open_orders(connection, account_id)
+            if not await _is_current(connection, reset, open_orders.keys()):
+                logger.warning(
+                    "Account %s: moved on while its Venue reset was looked into; waiting for the "
+                    "next report",
+                    account_id,
+                )
+                return
+            for exposure in await lock_exposures(connection, account_id):
+                await save_exposure(connection, account_id, exposure.after_venue_reset())
+            lost = [(ref, order) for ref, order in open_orders.items() if ref in reset.lost]
+            for ref, order in lost:
+                await _save(connection, ref, order, OrderStatus.CANCELED, reason=RESET_REASON)
+            grant_id = await save_grant(connection, account_id, reset.balances)
+            await record_venue_reset(connection, account_id, grant_id)
+        logger.warning(
+            "Account %s: recorded a Venue reset of %s, which canceled %d open Orders",
+            account_id,
+            venue,
+            len(lost),
+        )
 
     async def _record_acceptance(self, venue: Venue, ref: VenueOrderRef) -> None:
         async with self._database.transaction(account_id=ref.account_id) as connection:
@@ -254,19 +286,60 @@ async def _read_unacknowledged(connection: Connection, account_id: UUID) -> list
     return [venue_order(account_id, row) for row in await cursor.fetchall()]
 
 
-async def _lock_order(connection: Connection, ref: VenueOrderRef) -> _OrderState | None:
+_STATE_COLUMNS = """id, symbol, side, status, quantity, filled_quantity,
+    acknowledged_at IS NOT NULL AS is_acknowledged"""
+
+
+async def _lock_open_orders(
+    connection: Connection, account_id: UUID
+) -> dict[VenueOrderRef, _OrderState]:
+    cursor = await connection.execute(
+        f"""
+        SELECT venue_client_order_id, {_STATE_COLUMNS} FROM orders
+        WHERE account_id = %s AND NOT status = ANY(%s) ORDER BY created_at, id FOR UPDATE
+        """,
+        (account_id, [status.value for status in FINAL_STATUSES]),
+    )
+    return {
+        VenueOrderRef(account_id, row["venue_client_order_id"]): _order_state(row)
+        for row in await cursor.fetchall()
+    }
+
+
+async def _is_current(
+    connection: Connection, reset: ResetReported, open_orders: Collection[VenueOrderRef]
+) -> bool:
+    """Whether the Account is still as it was when the Venue was asked."""
     cursor = await connection.execute(
         """
-        SELECT id, symbol, side, status, quantity, filled_quantity,
-               acknowledged_at IS NOT NULL AS is_acknowledged
-        FROM orders
+        SELECT (SELECT id FROM venue_grants WHERE account_id = %(account_id)s
+                ORDER BY granted_at DESC LIMIT 1) AS latest_grant,
+               (SELECT count(*) FROM fills WHERE account_id = %(account_id)s) AS fill_count
+        """,
+        {"account_id": reset.account_id},
+    )
+    now = await cursor.fetchone()
+    return (
+        now is not None
+        and now["latest_grant"] == reset.previous_grant
+        and now["fill_count"] == reset.fill_count
+        and reset.lost | reset.kept >= set(open_orders)
+    )
+
+
+async def _lock_order(connection: Connection, ref: VenueOrderRef) -> _OrderState | None:
+    cursor = await connection.execute(
+        f"""
+        SELECT {_STATE_COLUMNS} FROM orders
         WHERE venue_client_order_id = %s AND account_id = %s FOR UPDATE
         """,
         (ref.venue_client_order_id, ref.account_id),
     )
     row = await cursor.fetchone()
-    if row is None:
-        return None
+    return None if row is None else _order_state(row)
+
+
+def _order_state(row: DictRow) -> _OrderState:
     return _OrderState(
         id=row["id"],
         symbol=Symbol(row["symbol"]),

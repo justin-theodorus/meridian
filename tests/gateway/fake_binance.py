@@ -94,6 +94,8 @@ class FakeBinance(ThreadingHTTPServer):
         """How many of the coming trade history requests lag behind the orders."""
         self.stale_lookups = 0
         """How many of the coming order lookups miss what happened since the order was placed."""
+        self.missed_lookups = 0
+        """How many of the coming order lookups answer that there is no such order."""
         self.requests = 0
         self.submits: list[dict[str, str]] = []
         self.orders: list[BinanceOrder] = []
@@ -206,10 +208,19 @@ class FakeBinance(ThreadingHTTPServer):
             self.orders.append(order)
             self._report(order, "NEW")
 
-    def reset(self) -> None:
-        """Wipe everything but the API keys, and count IDs from the start again."""
-        self.orders.clear()
-        self._order_ids, self._trade_ids = count(1), count(1)
+    def reset(self, **balances: str) -> None:
+        """Wipe everything but the API keys, grant `balances` and count IDs from the start again."""
+        with self._lock:
+            self.orders.clear()
+            self._order_ids, self._trade_ids = count(1), count(1)
+            self.hold(**(balances or {"BTC": "1", "USDT": "10000"}))
+
+    def hold(self, *, locked_usdt: str = "0", **free: str) -> None:
+        """Set the balances, which orders do not change here."""
+        self.balances = [
+            {"asset": asset, "free": amount, "locked": locked_usdt if asset == "USDT" else "0"}
+            for asset, amount in free.items()
+        ]
 
     # The API, called by the gateway.
 
@@ -292,6 +303,9 @@ class FakeBinance(ThreadingHTTPServer):
         return scripted or _ok({"symbol": order.symbol, "orderId": order.order_id})
 
     def _query(self, api_key: str, parameters: Mapping[str, str]) -> Answer:
+        if self.missed_lookups:
+            self.missed_lookups -= 1
+            return _error(400, -2013, "Order does not exist.")
         for order in self._of(api_key, parameters)[::-1]:
             if order.client_order_id == parameters["origClientOrderId"]:
                 stale = {}
