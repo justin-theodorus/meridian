@@ -642,6 +642,33 @@ TEST(MixedBook, ReplaysTheSameCommandsToTheSameEventsAndHash) {
     }
 }
 
+TEST(ConsumedLiquidity, IsTakenBeforeAnOrderBehindItAlsoOnceTheLevelHasGrown) {
+    Engine engine;
+    engine.process(snapshot(1, {ask(100, 10)}));
+    engine.process(submit(2, Side::Sell, 100, 5));
+    engine.process(submit(3, Side::Buy, 100, 6));
+    engine.process(update(4, {ask(100, 20)}));
+
+    // 4 of the 10 ahead of the resting order are left, and what joined since is behind it.
+    EXPECT_THAT(process(engine, submit(5, Side::Buy, 100, 5)),
+                ElementsAre(accepted(5, Side::Buy, 100, 5),
+                            filled({5, 0}, 5, Side::Buy, {100, 4, 1}),
+                            filled({5, 1}, 5, Side::Buy, {100, 1, 0}),
+                            filled({5, 2}, 2, Side::Sell, {100, 1, 4})));
+}
+
+TEST(PessimisticQueueModel, FreesANewerOrderWhenTheOlderOneIsCanceled) {
+    Engine engine(QueueModel::Pessimistic);
+    engine.process(snapshot(1, {bid(100, 100)}));
+    engine.process(submit(2, Side::Buy, 100, 5));
+    engine.process(update(3, {bid(100, 5)}));
+    engine.process(submit(4, Side::Buy, 100, 5));
+    engine.process(cancel(5, 2));
+
+    EXPECT_THAT(process(engine, trade(6, Side::Sell, 100, 7)),
+                ElementsAre(filled({6, 0}, 4, Side::Buy, {100, 2, 3})));
+}
+
 class EitherQueueModel : public ::testing::TestWithParam<QueueModel> {};
 
 INSTANTIATE_TEST_SUITE_P(MixedBook, EitherQueueModel,

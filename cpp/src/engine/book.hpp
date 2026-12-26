@@ -31,8 +31,8 @@ private:
     struct RestingOrder {
         OrderId id;
         Quantity remaining;
-        // Never decreases from one order to the next at a price, because a newer order joins behind
-        // everything there. Can exceed the level's size under the pessimistic Queue model.
+        // Under the pessimistic Queue model it can exceed the level's size, and so be larger than a
+        // newer order's.
         Quantity queue_estimate;
     };
 
@@ -47,11 +47,10 @@ private:
         // market_size less the trades since, so the update that shows those trades is not mistaken
         // for cancels.
         Quantity untraded{};
-        // The part of market_size that incoming orders can still take. What is held back sits at
-        // the front of the queue, where they take from.
+        // The part of market_size that incoming orders can still take.
         Quantity available{};
-        // Whether an order has taken Market liquidity since the Tape last showed the level.
-        bool is_consumed = false;
+        // What they took from the front of the queue since the Tape last showed the level.
+        Quantity consumed{};
         // Oldest first.
         std::list<RestingOrder> orders;
 
@@ -59,7 +58,6 @@ private:
         // What incoming orders can take before they reach an order with this Queue estimate.
         [[nodiscard]] Quantity available_ahead_of(Quantity queue_estimate) const;
         void consume(Quantity quantity);
-        void join_queue(OrderId order_id, Quantity remaining);
         [[nodiscard]] bool empty() const;
     };
 

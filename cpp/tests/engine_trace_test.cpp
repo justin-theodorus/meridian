@@ -138,7 +138,7 @@ public:
     void operator()(const OrderAccepted& event) const {
         out_ << "accepted " << event.order_id.tape_offset << ' ' << event.symbol << ' '
             << name(event.side) << ' ' << event.price.units << ' ' << event.quantity.units << ' '
-             << name(event.queue_model) << '\n';
+            << name(event.queue_model) << '\n';
     }
 
     void operator()(const OrderFilled& event) const {

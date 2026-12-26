@@ -113,8 +113,8 @@ def test_python_gets_the_events_and_output_hash_cpp_gets_for_the_same_commands()
 
 
 def test_the_queue_model_is_chosen_per_engine() -> None:
-    def fills(engine: Engine) -> list[int]:
-        """What a trade of 5 fills after half of the 10 ahead of the order were canceled."""
+    def run(engine: Engine) -> tuple[QueueModel, list[int]]:
+        """What a trade of 6 fills after half of the 10 ahead of the order were canceled."""
 
         def level(size: int) -> list[PriceLevel]:
             return [PriceLevel(side=Side.BUY, price=100, size=size)]
@@ -122,17 +122,14 @@ def test_the_queue_model_is_chosen_per_engine() -> None:
         engine.process(Command(1, BookSnapshot(symbol="BTCUSDT", levels=level(10))))
         (accepted,) = engine.process(_submit(2, Side.BUY, 100, 5))
         assert isinstance(accepted, OrderAccepted)
-        models.append(accepted.queue_model)
         engine.process(Command(3, BookUpdate(symbol="BTCUSDT", levels=level(5))))
         trade = Trade(symbol="BTCUSDT", aggressor=Side.SELL, price=100, size=6)
         events = engine.process(Command(4, trade))
-        return [event.quantity for event in events if isinstance(event, OrderFilled)]
+        fills = [event.quantity for event in events if isinstance(event, OrderFilled)]
+        return accepted.queue_model, fills
 
-    models: list[QueueModel] = []
-
-    assert fills(Engine()) == [1]
-    assert fills(Engine(QueueModel.PESSIMISTIC)) == []
-    assert models == [QueueModel.PROPORTIONAL, QueueModel.PESSIMISTIC]
+    assert run(Engine()) == (QueueModel.PROPORTIONAL, [1])
+    assert run(Engine(QueueModel.PESSIMISTIC)) == (QueueModel.PESSIMISTIC, [])
 
 
 def test_a_batch_stays_readable_after_later_commands_and_the_engine_are_gone() -> None:

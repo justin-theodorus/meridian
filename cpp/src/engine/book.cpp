@@ -16,6 +16,10 @@ Side opposite(Side side) {
     return side == Side::Buy ? Side::Sell : Side::Buy;
 }
 
+Quantity operator+(Quantity left, Quantity right) {
+    return {left.units + right.units};
+}
+
 Quantity operator-(Quantity left, Quantity right) {
     return {left.units - right.units};
 }
@@ -137,10 +141,14 @@ void fill_at_trade_price(Levels& levels, Side side, const Trade& trade, FillWrit
     level.untraded = level.untraded - std::min(level.untraded, trade.size);
 
     Quantity unfilled = trade.size;
+    // The largest estimate so far, because an order also waits for the queue ahead of older ones.
+    Quantity queue_ahead{};
     for (auto resting = level.orders.begin(); resting != level.orders.end();) {
-        const Quantity queue_taken = std::min(resting->queue_estimate, unfilled);
-        const Quantity quantity = std::min(resting->remaining, unfilled - queue_taken);
-        resting->queue_estimate = resting->queue_estimate - queue_taken;
+        queue_ahead = std::max(queue_ahead, resting->queue_estimate);
+        const Quantity quantity =
+            std::min(resting->remaining, unfilled - std::min(queue_ahead, unfilled));
+        resting->queue_estimate =
+            resting->queue_estimate - std::min(resting->queue_estimate, unfilled);
         if (quantity.units > 0) {
             unfilled = unfilled - quantity;
             resting->remaining = resting->remaining - quantity;
@@ -191,25 +199,18 @@ void Book::Level::set_market_size(Quantity size, QueueModel queue_model) {
     }
     market_size = size;
     untraded = size;
-    available = is_consumed ? std::min(size, available) : size;
-    is_consumed = false;
+    available = consumed.units > 0 ? std::min(size, available) : size;
+    consumed = Quantity{0};
 }
 
 Quantity Book::Level::available_ahead_of(Quantity queue_estimate) const {
-    const Quantity held_back = market_size - available;
-    return std::max(std::min(queue_estimate, market_size) - held_back, Quantity{0});
+    const Quantity ahead = std::max(queue_estimate - consumed, Quantity{0});
+    return std::min(ahead, available);
 }
 
 void Book::Level::consume(Quantity quantity) {
     available = available - quantity;
-    is_consumed = true;
-}
-
-void Book::Level::join_queue(OrderId order_id, Quantity remaining) {
-    // The order before it can have an estimate above the level's size, and stays ahead of it.
-    const Quantity queue_estimate =
-        orders.empty() ? market_size : std::max(market_size, orders.back().queue_estimate);
-    orders.push_back({order_id, remaining, queue_estimate});
+    consumed = consumed + quantity;
 }
 
 bool Book::Level::empty() const {
@@ -227,7 +228,7 @@ void Book::submit(OrderId order_id, const SubmitOrder& order, std::vector<Event>
     }
     resting_.emplace(order_id.tape_offset, RestingAt{order.side, order.price});
     auto& level = is_buy ? bids_[order.price] : asks_[order.price];
-    level.join_queue(order_id, remaining);
+    level.orders.push_back({order_id, remaining, level.market_size});
 }
 
 void Book::cancel(const CancelOrder& cancel, std::vector<Event>& events) {
