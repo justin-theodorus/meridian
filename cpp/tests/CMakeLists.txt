@@ -9,6 +9,10 @@ FetchContent_MakeAvailable(googletest)
 
 include(GoogleTest)
 
-add_executable(meridian_tests core_test.cpp tape_files.cpp tape_reader_test.cpp)
+add_executable(meridian_tests
+  core_test.cpp
+  engine_test.cpp
+  tape_files.cpp
+  tape_reader_test.cpp)
 target_link_libraries(meridian_tests PRIVATE meridian_core meridian_warnings ZLIB::ZLIB GTest::gmock GTest::gtest_main)
 gtest_discover_tests(meridian_tests)

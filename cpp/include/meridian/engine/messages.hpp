@@ -1,0 +1,76 @@
+#pragma once
+
+#include <compare>
+#include <cstdint>
+#include <string>
+#include <variant>
+
+namespace meridian::engine {
+
+// Prices and quantities are fixed-point integers in units of 1e-8, the finest step Binance quotes,
+// so matching never rounds.
+struct Price {
+    std::int64_t units;
+    friend auto operator<=>(const Price&, const Price&) = default;
+};
+
+struct Quantity {
+    std::int64_t units;
+    friend auto operator<=>(const Quantity&, const Quantity&) = default;
+};
+
+enum class Side : std::uint8_t { Buy, Sell };
+
+// A Participant order is identified by the Tape offset of the command that submitted it.
+struct OrderId {
+    std::uint64_t tape_offset;
+    friend auto operator<=>(const OrderId&, const OrderId&) = default;
+};
+
+// Stable across replays, so a fill re-emitted during recovery carries the ID it had before.
+struct FillId {
+    std::uint64_t tape_offset;
+    // Position among the fills the same command caused.
+    std::uint32_t index;
+    friend auto operator<=>(const FillId&, const FillId&) = default;
+};
+
+// A limit order that rests until filled (GTC).
+struct SubmitOrder {
+    std::string symbol;
+    Side side;
+    Price price;
+    Quantity quantity;
+};
+
+struct Command {
+    std::uint64_t tape_offset;
+    std::variant<SubmitOrder> action;
+};
+
+struct OrderAccepted {
+    OrderId order_id;
+    std::string symbol;
+    Side side;
+    Price price;
+    Quantity quantity;
+    friend bool operator==(const OrderAccepted&, const OrderAccepted&) = default;
+};
+
+// One order's side of a match. A match between two Participant orders emits one per order, each
+// with its own ID, because the two may belong to different Accounts.
+struct OrderFilled {
+    FillId fill_id;
+    OrderId order_id;
+    std::string symbol;
+    Side side;
+    Price price;
+    Quantity quantity;
+    // What the order still has open after this fill; zero once it is complete.
+    Quantity remaining;
+    friend bool operator==(const OrderFilled&, const OrderFilled&) = default;
+};
+
+using Event = std::variant<OrderAccepted, OrderFilled>;
+
+}  // namespace meridian::engine
