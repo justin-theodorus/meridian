@@ -1,3 +1,4 @@
+# Only what the images build from, so local data and credentials never enter a build context.
 *
 !CMakeLists.txt
 !LICENSE
