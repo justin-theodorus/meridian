@@ -4,6 +4,12 @@
 #   docker run -d --name recorder --restart unless-stopped -v tape:/data meridian-recorder
 #
 # MERIDIAN_SYMBOLS, MERIDIAN_STREAM_URL and MERIDIAN_REST_URL override what it records and from where.
+#
+# With MERIDIAN_METRICS_PORT set it serves Prometheus metrics there, without authentication. Publish
+# that port on a private address only, such as `-e MERIDIAN_METRICS_PORT=9464 -p 10.0.0.5:9464:9464`,
+# and give the address to the stack's Prometheus (deploy/prometheus/targets/README.md).
+#
+# A Tape's coverage report: docker exec recorder /app/.venv/bin/python -m meridian.coverage /data/tape
 
 FROM python:3.13-slim AS build
 COPY --from=ghcr.io/astral-sh/uv:0.11.21 /uv /bin/
