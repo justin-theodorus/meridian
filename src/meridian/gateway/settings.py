@@ -3,16 +3,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Self
 
-
-class MissingSettingError(Exception):
-    pass
-
-
-def required_env(name: str) -> str:
-    value = os.environ.get(name)
-    if not value:
-        raise MissingSettingError(f"{name} is not set")
-    return value
+from meridian.environment import required_env
 
 
 def _key_from_env(name: str) -> bytes:

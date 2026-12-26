@@ -10,6 +10,7 @@ __pycache__/
 .venv/
 .mypy_cache/
 .pytest_cache/
+.hypothesis/
 .ruff_cache/
 
 # Build output

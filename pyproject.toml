@@ -18,24 +18,27 @@ meridian-gateway = "meridian.gateway.cli:main"
 backtest = ["polars>=2.2"]
 cpp = ["cmake>=3.27", "ninja>=1.11"]
 bus = ["confluent-kafka>=2.16", "psycopg[binary]>=3.3", "pydantic>=2.12"]
+migrations = ["alembic>=1.20", "psycopg[binary]>=3.3", "sqlalchemy>=2.1"]
 gateway = [
   { include-group = "bus" },
-  "alembic>=1.20",
+  { include-group = "migrations" },
   "argon2-cffi>=25.1",
   "cryptography>=51.0.1",
   "fastapi>=0.168",
   "httpx>=0.29.0",
   "psycopg[binary,pool]>=3.3",
-  "sqlalchemy>=2.1",
   "uvicorn>=0.58",
 ]
+ledger = [{ include-group = "bus" }, { include-group = "migrations" }]
 recorder = ["httpx>=0.29.0", "websockets>=17.4"]
 dev = [
   { include-group = "backtest" },
   { include-group = "cpp" },
   { include-group = "gateway" },
+  { include-group = "ledger" },
   { include-group = "recorder" },
   "httpx2>=2.18",
+  "hypothesis>=6.100",
   "mypy>=1.15",
   "nanobind>=2.4",
   "pytest>=8.3",

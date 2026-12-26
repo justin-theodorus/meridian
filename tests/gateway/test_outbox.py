@@ -1,13 +1,9 @@
 """Order and fill events, from the transaction that makes the change to a consumer of the bus."""
 
 import json
-import os
-import subprocess
 import sys
-import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
 from enum import StrEnum
 from pathlib import Path
 from typing import Any, get_args
@@ -17,6 +13,7 @@ import psycopg
 import pytest
 from confluent_kafka import OFFSET_BEGINNING, Consumer, TopicPartition
 from fastapi.testclient import TestClient
+from processes import TIMEOUT_SECONDS, running, until
 from pydantic import ValidationError
 
 from meridian.bus import FillEvent, OrderEvent, VenueGrantEvent, decode_event
@@ -29,15 +26,6 @@ from .fake_binance import BINANCE_ACCOUNT
 from .fake_venue import FakeVenue
 from .saved_events import outbox, query
 from .trader import MARKET_SELL, Trader
-
-BUS_TIMEOUT_SECONDS = 60
-
-
-def until(condition: Callable[[], bool], what: str) -> None:
-    deadline = time.monotonic() + BUS_TIMEOUT_SECONDS
-    while not condition():
-        assert time.monotonic() < deadline, f"timed out waiting until {what}"
-        time.sleep(0.05)
 
 
 def statuses(database: GatewayDatabaseUrls) -> list[tuple[str, str]]:
@@ -64,7 +52,7 @@ def messages(bus: str, topic: str, account_id: str) -> list[tuple[int, dict[str,
         consumer.assign(partitions)
         found = []
         for _ in range(remaining):
-            message = consumer.poll(BUS_TIMEOUT_SECONDS)
+            message = consumer.poll(TIMEOUT_SECONDS)
             assert message is not None, "the bus did not deliver what it holds"
             assert message.error() is None, message.error()
             partition, key, value = message.partition(), message.key(), message.value()
@@ -75,16 +63,6 @@ def messages(bus: str, topic: str, account_id: str) -> list[tuple[int, dict[str,
         return found
     finally:
         consumer.close()
-
-
-@contextmanager
-def running(*command: str | Path, **environment: str) -> Iterator[subprocess.Popen[bytes]]:
-    process = subprocess.Popen(command, env={**os.environ, **environment})
-    try:
-        yield process
-    finally:
-        process.kill()
-        process.wait()
 
 
 @pytest.fixture
@@ -331,7 +309,7 @@ def test_relay_stops_cleanly_when_asked(
     with relay() as process:
         until(lambda: unpublished(database) == 0, "the outbox is published")
         process.terminate()
-        assert process.wait(BUS_TIMEOUT_SECONDS) == 0
+        assert process.wait(TIMEOUT_SECONDS) == 0
 
 
 def test_relay_killed_mid_publish_redelivers_and_a_consumer_counts_each_event_once(
@@ -410,7 +388,7 @@ def test_consumer_whose_handler_fails_gets_the_event_again(
     )
 
     with running(*consumer) as process:
-        assert process.wait(BUS_TIMEOUT_SECONDS) != 0
+        assert process.wait(TIMEOUT_SECONDS) != 0
     [fill] = outbox(database, "fills")
     processed = "SELECT * FROM processed_events WHERE event_id = %s"
     assert query(consumer_database, processed, fill["event_id"]) == []

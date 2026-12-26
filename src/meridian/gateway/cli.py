@@ -10,6 +10,7 @@ from collections.abc import Sequence
 
 import psycopg
 
+from meridian.environment import MissingSettingError, required_env
 from meridian.gateway._credentials import (
     MAX_PASSWORD_LENGTH,
     MIN_PASSWORD_LENGTH,
@@ -18,8 +19,7 @@ from meridian.gateway._credentials import (
 )
 from meridian.gateway._relay import relay_outbox
 from meridian.gateway._sessions import Role
-from meridian.gateway.migrations import upgrade_to_head
-from meridian.gateway.settings import MissingSettingError, required_env
+from meridian.postgres import upgrade_to_head
 
 
 class CommandError(Exception):
@@ -48,7 +48,9 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     try:
         if arguments.command == "migrate":
-            upgrade_to_head(required_env("MERIDIAN_GATEWAY_OWNER_DATABASE_URL"))
+            upgrade_to_head(
+                required_env("MERIDIAN_GATEWAY_OWNER_DATABASE_URL"), "meridian.gateway:migrations"
+            )
             print("The gateway database is up to date")
         elif arguments.command == "relay":
             relay()
