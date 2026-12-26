@@ -18,7 +18,7 @@ from .service import LedgerService, fill
 def record(ledger_api: str, account_id: UUID, what: str, **body: Any) -> httpx.Response:
     return httpx.post(
         f"{ledger_api}/accounts/{account_id}/{what}",
-        json={"event_id": str(uuid4()), "created_by": "test", **body},
+        json={"event_id": str(uuid4()), "created_by": "test"} | body,
     )
 
 
@@ -156,3 +156,40 @@ def test_every_traded_asset_can_be_funded() -> None:
     assert {asset for pair in ASSETS.values() for asset in pair} <= set(
         get_args(FundingAsset.__value__)
     )
+
+
+def test_entry_names_who_recorded_it_and_the_request_it_came_from(
+    ledger: LedgerService, ledger_api: str, account_id: UUID
+) -> None:
+    creators = [f"user:{uuid4()}", f"user:{uuid4()}"]
+    event_ids = [str(uuid4()), str(uuid4())]
+    deposit = {"kind": "deposit", "amount": "10", "asset": "SGD"}
+    conversion = {"from_asset": "SGD", "from_amount": "1", "to_asset": "USD", "rate": "0.75"}
+    for what, body, creator, event_id in zip(
+        ("cash-movements", "fx-conversions"),
+        (deposit, conversion),
+        creators,
+        event_ids,
+        strict=True,
+    ):
+        booked = record(ledger_api, account_id, what, **body, created_by=creator, event_id=event_id)
+        assert booked.status_code == 200, booked.text
+
+    recorded = ledger.query(
+        """
+        SELECT created_by, source_event_id::text FROM journal_entries
+        WHERE owner_account_id = %s ORDER BY id
+        """,
+        account_id,
+    )
+    assert recorded == list(zip(creators, event_ids, strict=True))
+
+
+@pytest.mark.parametrize("creator", ["", "  "])
+def test_cash_movement_without_a_creator_is_refused(
+    creator: str, ledger: LedgerService, ledger_api: str, account_id: UUID
+) -> None:
+    body = {"kind": "deposit", "amount": "10", "asset": "SGD", "created_by": creator}
+
+    assert record(ledger_api, account_id, "cash-movements", **body).status_code == 422
+    assert ledger.entry_count(account_id) == 0

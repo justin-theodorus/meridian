@@ -33,7 +33,8 @@ class _NewRecord(BaseModel):
 
     event_id: UUID
     """The same on every retry, and unique across Accounts."""
-    created_by: str
+    created_by: str = Field(pattern=r"\S")
+    """Who asked for it, such as `user:<User ID>`."""
 
 
 class NewCashMovement(_NewRecord):
