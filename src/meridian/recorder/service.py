@@ -11,6 +11,7 @@ from contextlib import aclosing
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Self
+from urllib.parse import urlsplit
 
 import httpx
 from websockets.asyncio.client import connect
@@ -29,6 +30,8 @@ DEFAULT_SYMBOLS = ("BTCUSDT", "ETHUSDT")
 _SNAPSHOT_LEVELS = 5000
 _REST_TIMEOUT_SECONDS = 10
 _SYNC_CHECK_SECONDS = 0.1
+# Well inside the 10 seconds Docker gives a stopping container, even when the peer is gone.
+_CLOSE_TIMEOUT_SECONDS = 1
 
 
 @dataclass(frozen=True, slots=True)
@@ -59,8 +62,8 @@ class RecorderConfig:
         return cls(
             tape_directory=tape_directory,
             symbols=symbols,
-            stream_url=env.get("MERIDIAN_STREAM_URL", DEFAULT_STREAM_URL),
-            rest_url=env.get("MERIDIAN_REST_URL", DEFAULT_REST_URL),
+            stream_url=_url(env, "MERIDIAN_STREAM_URL", DEFAULT_STREAM_URL, ("ws", "wss")),
+            rest_url=_url(env, "MERIDIAN_REST_URL", DEFAULT_REST_URL, ("http", "https")),
         )
 
     @property
@@ -71,6 +74,14 @@ class RecorderConfig:
             for stream in ("depth@100ms", "trade")
         )
         return f"{self.stream_url}/stream?streams={streams}"
+
+
+def _url(env: Mapping[str, str], name: str, default: str, schemes: tuple[str, ...]) -> str:
+    value = env.get(name, default)
+    url = urlsplit(value)
+    if url.scheme not in schemes or not url.hostname:
+        raise ValueError(f"{name} must be a {' or '.join(schemes)} URL, got {value!r}")
+    return value
 
 
 async def record(config: RecorderConfig) -> None:
@@ -99,7 +110,9 @@ async def _messages(config: RecorderConfig) -> AsyncGenerator[bytes]:
     while True:
         started = time.monotonic()
         try:
-            async with connect(config.streams_url) as connection:
+            async with connect(
+                config.streams_url, close_timeout=_CLOSE_TIMEOUT_SECONDS
+            ) as connection:
                 logger.info("Stream connected to %s", config.streams_url)
                 while True:
                     async with asyncio.timeout(config.silence_timeout_seconds):

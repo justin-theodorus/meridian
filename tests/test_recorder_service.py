@@ -85,6 +85,25 @@ def test_silent_connection_is_replaced(tmp_path: Path) -> None:
     asyncio.run(scenario())
 
 
+def test_stopping_does_not_wait_for_a_peer_that_stopped_responding(tmp_path: Path) -> None:
+    venue = FakeBinance()
+
+    async def scenario() -> float:
+        async with venue.running():
+            recorder = asyncio.create_task(record(config_for(venue, tmp_path)))
+            await until(lambda: all(count(tmp_path, BookUpdate, s) > 0 for s in SYMBOLS))
+            venue.stop_reading()
+            stopped_at = asyncio.get_running_loop().time()
+            recorder.cancel()
+            await asyncio.wait([recorder])
+            waited = asyncio.get_running_loop().time() - stopped_at
+            venue.disconnect()
+            return waited
+
+    # Docker kills a container 10 seconds after asking it to stop.
+    assert asyncio.run(scenario()) < 5
+
+
 def test_refused_snapshot_is_retried_no_sooner_than_binance_asks(tmp_path: Path) -> None:
     venue = FakeBinance(refuse_snapshots=[(429, {"Retry-After": "1"})])
 
@@ -188,7 +207,14 @@ def test_config_reads_the_environment_and_defaults_to_binance_market_data_hosts(
 
 
 @pytest.mark.parametrize(
-    "env", [{}, {"MERIDIAN_TAPE_DIR": "t", "MERIDIAN_SYMBOLS": "BTCUSDT,,ETH/USDT"}]
+    "env",
+    [
+        {},
+        {"MERIDIAN_TAPE_DIR": "t", "MERIDIAN_SYMBOLS": "BTCUSDT,,ETH/USDT"},
+        {"MERIDIAN_TAPE_DIR": "t", "MERIDIAN_REST_URL": "data-api.binance.vision"},
+        {"MERIDIAN_TAPE_DIR": "t", "MERIDIAN_REST_URL": "https://"},
+        {"MERIDIAN_TAPE_DIR": "t", "MERIDIAN_STREAM_URL": "https://data-stream.binance.vision"},
+    ],
 )
 def test_invalid_environment_is_refused(env: dict[str, str]) -> None:
     with pytest.raises(ValueError, match="MERIDIAN_"):

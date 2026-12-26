@@ -86,6 +86,11 @@ class FakeBinance:
         for connection in self._connections:
             connection.transport.abort()
 
+    def stop_reading(self) -> None:
+        """Stop answering on every connection, closing handshakes included, but keep them open."""
+        for connection in self._connections:
+            connection.transport.pause_reading()
+
     async def _handle(self, connection: ServerConnection) -> None:
         self._connections.add(connection)
         try:
