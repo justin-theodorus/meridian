@@ -79,6 +79,15 @@ void bind_live_engine(nb::module_& m) {
              "Everything that happened to orders since the last call, as (offset, timestamp_ns, "
              "event) with the offset and timestamp of the record that caused it.\n\n"
              "Raises the failure that stopped the engine, if one did.")
+        .def_prop_ro(
+            "progress",
+            [](const LiveEngine& self) {
+                const auto progress = self.progress();
+                return nb::make_tuple(progress.matched_to, progress.output_hash);
+            },
+            nb::sig("def progress(self) -> tuple[int, int]"),
+            "The Tape offset below which every record is matched, and the hash of every event "
+            "emitted so far.")
         .def("stop", &LiveEngine::stop, nb::call_guard<nb::gil_scoped_release>(),
              "Process what was pushed and end the thread. Safe to repeat.");
 }

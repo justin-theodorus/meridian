@@ -38,9 +38,14 @@ def depth_update(
 
 
 def trade(
-    symbol: str, trade_id: int, *, price: str = "100.50000000", size: str = "0.25000000"
+    symbol: str,
+    trade_id: int,
+    *,
+    price: str = "100.50000000",
+    size: str = "0.25000000",
+    is_sell: bool = True,
 ) -> str:
-    """A trade whose aggressor sold."""
+    """A trade whose aggressor sold, or bought."""
     return json.dumps(
         {
             "stream": f"{symbol.lower()}@trade",
@@ -52,7 +57,7 @@ def trade(
                 "p": price,
                 "q": size,
                 "T": 1_700_000_000_000,
-                "m": True,
+                "m": is_sell,
                 "M": True,
             },
         }

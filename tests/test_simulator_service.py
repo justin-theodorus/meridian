@@ -5,7 +5,6 @@ import contextlib
 import errno
 import os
 import signal
-import sys
 from collections.abc import Callable, Coroutine
 from dataclasses import replace
 from decimal import Decimal
@@ -24,6 +23,7 @@ from simulator_session import (
     fills,
     limit,
     running,
+    start_process,
     take,
     until_up,
 )
@@ -404,24 +404,11 @@ def test_a_restart_replays_the_tape_into_the_same_orders_and_fills(
 ) -> None:
     binance = FakeBinance(is_ticking=False)
 
-    async def start(config: SimulatorConfig) -> asyncio.subprocess.Process:
-        return await asyncio.create_subprocess_exec(
-            sys.executable,
-            "-m",
-            "meridian.simulator",
-            env={
-                "MERIDIAN_TAPE_DIR": str(config.feed.tape_directory),
-                "MERIDIAN_STREAM_URL": config.feed.stream_url,
-                "MERIDIAN_REST_URL": config.feed.rest_url,
-                "MERIDIAN_SIMULATOR_PORT": str(config.port),
-            },
-        )
-
     async def scenario() -> None:
         async with binance.running():
             config = config_for(binance, tmp_path / "tape")
             url = f"http://{config.host}:{config.port}"
-            process = await start(config)
+            process = await start_process(config)
             try:
                 async with SimulatorVenue(url) as venue, httpx.AsyncClient(base_url=url) as http:
                     session = Session(binance, venue, http)
@@ -446,7 +433,7 @@ def test_a_restart_replays_the_tape_into_the_same_orders_and_fills(
                     assert exit_code == (0 if stop == signal.SIGTERM else -signal.SIGKILL)
 
                     binance.streams_requested.clear()
-                    process = await start(config)
+                    process = await start_process(config)
                     await until_up(http)
                     assert await venue.has_order(sell)
                     assert Decimal((await session.state(sell.ref))["filled_quantity"]) == 1
@@ -491,6 +478,18 @@ def test_config_reads_the_environment() -> None:
     assert (config.host, config.port) == ("0.0.0.0", 9000)
     assert config.feed.symbols == ("BTCUSDT", "ETHUSDT")
     assert SimulatorConfig.from_env({"MERIDIAN_TAPE_DIR": "t"}).host == "127.0.0.1"
+    small = SimulatorConfig.from_env(
+        {"MERIDIAN_TAPE_DIR": "t", "MERIDIAN_SIMULATOR_SEGMENT_BYTES": "4096"}
+    )
+    assert small.segment_bytes == 4096
+
+
+@pytest.mark.parametrize("size", ["", "0", "-1", "8MB"])
+def test_an_invalid_segment_size_is_refused(size: str) -> None:
+    with pytest.raises(ValueError, match="MERIDIAN_SIMULATOR_SEGMENT_BYTES"):
+        SimulatorConfig.from_env(
+            {"MERIDIAN_TAPE_DIR": "t", "MERIDIAN_SIMULATOR_SEGMENT_BYTES": size}
+        )
 
 
 @pytest.mark.parametrize("port", ["", "0", "65536", "http"])

@@ -86,6 +86,17 @@ class UpdateBatch(BaseModel):
     any."""
 
 
+class Progress(BaseModel):
+    """How far the engine got through the Tape. Caught up once `matched_to` equals `tape_end`."""
+
+    tape_end: int
+    """The Tape offset the next record gets."""
+    matched_to: int
+    """Every record below this Tape offset is matched."""
+    output_hash: str
+    """Hash of every event up to there. A replay of the Tape to the same offset repeats it."""
+
+
 class Balances(BaseModel):
     """What an Account's fills added to and took from each Asset, so it can be below zero.
 
