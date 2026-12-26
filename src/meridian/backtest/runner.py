@@ -59,9 +59,9 @@ def run_backtest(
 ) -> BacktestResult:
     """Replay the symbols' records from `start` up to but excluding `until`.
 
-    The strategy sees each record after the engine has processed it, and its orders reach the
-    engine before the next one. P&L is sampled every `sample_interval_ns` of event time, marked
-    to the Mid, and added up over the symbols, which must therefore share one Quote asset.
+    The strategy sees each record after the engine has processed it, and without latency its orders
+    reach the engine before the next one. P&L is sampled every `sample_interval_ns` of event time,
+    marked to the Mid, and added up over the symbols, which must therefore share one Quote asset.
 
     While a symbol's book is out of sync the strategy still gets its trades, resting orders still
     fill from them, and new orders are refused: they would match liquidity from before the Gap.
@@ -138,7 +138,7 @@ class _Run:
         self._latency_ns = latency_ns
         # In order of arrival, because the latency never changes.
         self._in_flight: deque[_OrderInFlight] = deque()
-        self._delayed_count = 0
+        self._last_delayed_id = 0
         # What the strategy calls each open order that arrived late, by the engine's ID.
         self._delayed_ids: dict[int, int] = {}
         self._tracker = PnlTracker()
@@ -153,6 +153,7 @@ class _Run:
 
     def submit(self, *, symbol: str, side: Side, price: int, quantity: int) -> int | None:
         order = SubmitOrder(symbol=symbol, side=side, price=price, quantity=quantity)
+        # The engine's own rejection would come too late for an order with latency.
         if price <= 0 or quantity <= 0:
             raise ValueError("price and quantity must be positive")
         if not self._has_current_book(symbol):
@@ -160,10 +161,10 @@ class _Run:
             return None
         if self._latency_ns == 0:
             return self._match(order)
-        self._delayed_count += 1
+        self._last_delayed_id += 1
         arrival_ns = self._now_ns + self._latency_ns
-        self._in_flight.append(_OrderInFlight(self._delayed_count, arrival_ns, order))
-        return self._delayed_count
+        self._in_flight.append(_OrderInFlight(self._last_delayed_id, arrival_ns, order))
+        return self._last_delayed_id
 
     def replay_all(self, sample_interval_ns: int, timer_interval_ns: int | None) -> None:
         strategy, replay = self._strategy, self._replay
@@ -262,6 +263,8 @@ class _Run:
                 self._deliver_fills()
             else:
                 self._refused_orders += 1
+                self._strategy.on_refused(arrived.id, arrived.order, self)
+                self._deliver_fills()
 
     def _match(self, order: SubmitOrder, delayed_id: int | None = None) -> int:
         """Hand the order to the engine and return the engine's ID for it."""

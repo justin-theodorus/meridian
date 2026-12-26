@@ -8,6 +8,7 @@ from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
 
+from meridian.backtest._pnl import UNITS_PER_ONE
 from meridian.backtest.loading import REFERENCE_STRATEGY, load_strategy
 from meridian.backtest.results import BacktestResult
 from meridian.backtest.runner import EmptyTapeRangeError, TapePosition, run_backtest
@@ -97,7 +98,7 @@ def _tape_position(text: str) -> TapePosition:
 
 def _fee_rate(text: str) -> int:
     """The rate in units of 1e-8."""
-    return _whole_units(text, 8, "a rate from 0 to 1 with up to 8 decimals", largest=10**8)
+    return _whole_units(text, 8, "a rate from 0 to 1 with up to 8 decimals", largest=UNITS_PER_ONE)
 
 
 def _milliseconds(text: str) -> int:

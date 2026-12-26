@@ -6,7 +6,7 @@ The same class runs in a Backtest (`run_backtest`) and live as a Bot (`meridian.
 from dataclasses import dataclass
 from typing import Protocol
 
-from meridian.engine import OrderFilled, Side, TopOfBookChanged, Trade
+from meridian.engine import OrderFilled, Side, SubmitOrder, TopOfBookChanged, Trade
 
 type Tick = Trade | TopOfBookChanged
 
@@ -42,8 +42,7 @@ class Trading(Protocol):
         Fills arrive through `Strategy.on_fill`, always after the calling callback returns.
 
         In a Backtest with latency the order reaches the engine later, so the ID does not say that
-        it was taken. The strategy is not told of one that finds no current book on arrival; the
-        Backtest's summary counts it as refused.
+        it was taken. One that finds no current book on arrival goes to `Strategy.on_refused`.
         """
 
 
@@ -67,6 +66,12 @@ class Strategy:
 
         `fill.fee` is in the symbol's Quote asset. A Bot's is 0 when the Venue charged the fee in
         another Asset, because that has no exact value in the Quote asset.
+        """
+
+    def on_refused(self, order_id: int, order: SubmitOrder, trading: Trading) -> None:
+        """An order that `submit` gave an ID was refused on arrival, so it is not open.
+
+        Only a Backtest with latency calls this, because a Bot's `submit` waits for the answer.
         """
 
     def on_timer(self, trading: Trading) -> None:

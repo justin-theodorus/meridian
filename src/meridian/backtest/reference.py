@@ -4,7 +4,7 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 
 from meridian.backtest.strategy import Strategy, Tick, Trading
-from meridian.engine import OrderFilled, Side, TopOfBookChanged
+from meridian.engine import OrderFilled, Side, SubmitOrder, TopOfBookChanged
 
 
 @dataclass
@@ -37,6 +37,9 @@ class JoinBestPrices(Strategy):
     def on_fill(self, fill: OrderFilled, trading: Trading) -> None:
         self._open[fill.symbol, fill.side] -= fill.quantity
         self._position[fill.symbol] += fill.quantity if fill.side is Side.BUY else -fill.quantity
+
+    def on_refused(self, order_id: int, order: SubmitOrder, trading: Trading) -> None:
+        self._open[order.symbol, order.side] -= order.quantity
 
     def on_timer(self, trading: Trading) -> None:
         for symbol, best in self._best.items():

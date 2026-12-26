@@ -21,7 +21,15 @@ from meridian.backtest import (
     Trading,
     run_backtest,
 )
-from meridian.engine import FeeRates, OrderFilled, QueueModel, Side, TopOfBookChanged, Trade
+from meridian.engine import (
+    FeeRates,
+    OrderFilled,
+    QueueModel,
+    Side,
+    SubmitOrder,
+    TopOfBookChanged,
+    Trade,
+)
 from meridian.marketdata import MarketRecord
 from meridian.marketdata import Side as MarketSide
 
@@ -53,6 +61,7 @@ class Script(Strategy):
         self.returned: list[object] = []
         self.calls: list[tuple[str, int]] = []
         self.fills: list[OrderFilled] = []
+        self.refused: list[int] = []
 
     def on_tick(self, tick: Tick, trading: Trading) -> None:
         self.calls.append((type(tick).__name__, trading.now_ns))
@@ -64,6 +73,9 @@ class Script(Strategy):
     def on_fill(self, fill: OrderFilled, trading: Trading) -> None:
         self.calls.append(("fill", trading.now_ns))
         self.fills.append(fill)
+
+    def on_refused(self, order_id: int, order: SubmitOrder, trading: Trading) -> None:
+        self.refused.append(order_id)
 
     def on_timer(self, trading: Trading) -> None:
         self.calls.append(("timer", trading.now_ns))
@@ -569,8 +581,27 @@ def test_an_order_that_finds_no_current_book_on_arrival_is_refused(
     result = run_backtest(strategy, tape, [BTC], latency_ns=latency_ns)
 
     assert strategy.returned == [1]
+    assert strategy.refused == [1]
     assert strategy.fills == []
     assert (result.summary.orders, result.summary.refused_orders) == (0, 1)
+
+
+def test_the_reference_strategy_quotes_again_after_a_refusal_on_arrival(tmp_path: Path) -> None:
+    book = snapshot(bid("99", "5"), ask("101", "5"))
+    tape = write_market_tape(
+        tmp_path / "tape",
+        [
+            (0, book),
+            (15, gap()),
+            (25, book),
+            (45, trade(SELL, "98", "1")),
+        ],
+    )
+    strategy = JoinBestPrices(order_quantity=ONE, max_exposure=ONE, timer_interval_ns=10)
+
+    summary = run_backtest(strategy, tape, [BTC], latency_ns=9).summary
+
+    assert (summary.refused_orders, summary.orders, summary.fills) == (4, 2, 1)
 
 
 def test_the_output_hash_repeats_with_fees_and_latency(tmp_path: Path) -> None:
@@ -590,7 +621,7 @@ def test_the_output_hash_repeats_with_fees_and_latency(tmp_path: Path) -> None:
     first, second, from_split = run(tape), run(tape), run(split)
 
     assert first.summary.fills > 20
-    assert first.summary.fees > 0
+    assert first.trades["fee"].sum() == first.summary.fees > 0
     assert first.summary == second.summary == from_split.summary
     assert first.trades.equals(second.trades)
     assert first.pnl_curve.equals(from_split.pnl_curve)
