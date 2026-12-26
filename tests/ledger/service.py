@@ -67,6 +67,27 @@ def reset(account_id: UUID, **balances: str) -> VenueResetEvent:
     return VenueResetEvent.model_validate(opening.model_dump(exclude={"event_type"}))
 
 
+def periods(
+    ledger: "LedgerService", account_id: UUID
+) -> list[tuple[datetime, datetime | None, list[str]]]:
+    """Each Reconciliation period's start, end and Venue fill IDs, oldest first."""
+    rows = ledger.query(
+        """
+        SELECT started_at, ended_at, array(
+            SELECT venue_fill_id FROM journal_entries e
+            WHERE e.owner_account_id = p.owner_account_id AND e.kind = 'fill'
+              AND e.id > coalesce(p.follows_entry_id, 0)
+              AND e.id <= coalesce(p.next_follows_entry_id, e.id)
+            ORDER BY e.id)
+        FROM (SELECT *, lead(follows_entry_id) OVER (ORDER BY id) AS next_follows_entry_id
+              FROM reconciliation_periods WHERE owner_account_id = %s) p
+        ORDER BY id
+        """,
+        account_id,
+    )
+    return [(started_at, ended_at, fills) for started_at, ended_at, fills in rows]
+
+
 @dataclass(frozen=True)
 class LedgerDatabaseUrls:
     owner: str

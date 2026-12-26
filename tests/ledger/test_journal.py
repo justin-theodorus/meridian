@@ -12,7 +12,15 @@ from processes import TIMEOUT_SECONDS
 
 from meridian.ledger import CONSUMER_NAME
 
-from .service import LEDGER_COMMAND, LedgerDatabaseUrls, LedgerService, fill
+from .service import LEDGER_COMMAND, LedgerDatabaseUrls, LedgerService, fill, grant
+
+ACCOUNT_SCOPED_TABLES = (
+    "ledger_accounts",
+    "journal_entries",
+    "postings",
+    "positions",
+    "reconciliation_periods",
+)
 
 
 @pytest.fixture
@@ -120,7 +128,7 @@ def test_committed_entry_takes_no_more_postings(app: psycopg.Connection, account
         "DELETE FROM journal_entries",
         "UPDATE postings SET amount = amount * 2",
         "DELETE FROM postings",
-        "TRUNCATE journal_entries, postings",
+        "TRUNCATE journal_entries, postings CASCADE",
     ],
 )
 def test_history_cannot_be_changed_even_by_the_owner(
@@ -160,9 +168,10 @@ def test_one_accounts_rows_are_invisible_and_closed_to_another(
     ledger: LedgerService, app: psycopg.Connection, account_id: UUID
 ) -> None:
     other = uuid4()
-    ledger.book([fill(account_id, "BUY", "1", "100"), fill(other, "BUY", "1", "100")])
+    for each in (account_id, other):
+        ledger.book([grant(each, USDT="100"), fill(each, "BUY", "1", "100")])
 
-    for table in ("ledger_accounts", "journal_entries", "postings", "positions"):
+    for table in ACCOUNT_SCOPED_TABLES:
         rows = app.execute(f"SELECT DISTINCT owner_account_id FROM {table}".encode()).fetchall()
         assert rows == [(account_id,)], table
     assert ledger.positions(other).keys() == {"BTCUSDT"}
@@ -171,10 +180,10 @@ def test_one_accounts_rows_are_invisible_and_closed_to_another(
 
 
 def test_transaction_without_a_scope_sees_nothing(ledger: LedgerService, account_id: UUID) -> None:
-    ledger.book([fill(account_id, "BUY", "1", "100")])
+    ledger.book([grant(account_id, USDT="100"), fill(account_id, "BUY", "1", "100")])
 
     with closing(psycopg.connect(ledger.database.app)) as connection:
-        for table in ("ledger_accounts", "journal_entries", "postings", "positions"):
+        for table in ACCOUNT_SCOPED_TABLES:
             assert connection.execute(f"SELECT * FROM {table}".encode()).fetchall() == []
 
 

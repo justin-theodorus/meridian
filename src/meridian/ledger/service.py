@@ -3,8 +3,7 @@
 import psycopg
 
 from meridian.bus import IdempotentConsumer, Topic
-from meridian.ledger._held_events import book_or_hold
-from meridian.ledger._posting import CONSUMER_NAME
+from meridian.ledger._posting import CONSUMER_NAME, book_event
 from meridian.ledger._scope import refuse_role_that_escapes_isolation
 
 
@@ -15,7 +14,7 @@ def consume_events(database_url: str, bootstrap_servers: str) -> None:
     IdempotentConsumer(
         CONSUMER_NAME,
         [Topic.FILLS],
-        book_or_hold,
+        book_event,
         bootstrap_servers=bootstrap_servers,
         database_url=database_url,
     ).run()
