@@ -25,6 +25,7 @@ from meridian.gateway.venue import OrderType, Side, Symbol, TimeInForce, VenueRe
 from . import sample_consumer
 from .conftest import GatewayDatabaseUrls
 from .fake_venue import FakeVenue
+from .saved_events import outbox, query
 from .trader import MARKET_SELL, Trader
 
 BUS_TIMEOUT_SECONDS = 60
@@ -35,18 +36,6 @@ def until(condition: Callable[[], bool], what: str) -> None:
     while not condition():
         assert time.monotonic() < deadline, f"timed out waiting until {what}"
         time.sleep(0.05)
-
-
-def query(url: str, sql: str, *parameters: object) -> list[tuple[Any, ...]]:
-    with psycopg.connect(url) as connection:
-        return connection.execute(sql.encode(), parameters).fetchall()
-
-
-def outbox(database: GatewayDatabaseUrls, topic: str) -> list[dict[str, Any]]:
-    rows = query(
-        database.owner, "SELECT payload FROM outbox WHERE topic = %s ORDER BY position", topic
-    )
-    return [json.loads(payload) for (payload,) in rows]
 
 
 def statuses(database: GatewayDatabaseUrls) -> list[tuple[str, str]]:

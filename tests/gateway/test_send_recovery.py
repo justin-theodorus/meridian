@@ -13,6 +13,7 @@ from meridian.gateway.venue import VenueOrder, VenueOrderRef, VenueRejectedError
 from .conftest import PASSWORD, GatewayDatabaseUrls
 from .fake_venue import TIMEOUT_SECONDS, DuplicateOrderError, FakeVenue
 from .killed_gateway import KillPoint, submit_and_kill
+from .saved_events import outbox
 from .trader import Trader
 
 type RunGateway = Callable[..., AbstractContextManager[list[Trader]]]
@@ -269,3 +270,78 @@ def test_only_the_gateway_may_ask_which_accounts_need_recovery(
         pytest.raises(psycopg.errors.InsufficientPrivilege),
     ):
         connection.execute(query)
+
+
+def announced(database: GatewayDatabaseUrls, ref: VenueOrderRef) -> list[tuple[str, bool]]:
+    """Each event of the Order: its status, and whether the outcome of its send was known."""
+    return [
+        (event["status"], event["acknowledged_at"] is not None)
+        for event in outbox(database, "orders")
+        if event["order_id"] == ref.venue_client_order_id
+    ]
+
+
+def test_every_change_made_by_recovery_is_announced(
+    run_gateway: RunGateway, fake_venue: FakeVenue, database: GatewayDatabaseUrls
+) -> None:
+    with run_gateway() as [trader]:
+        held, held_and_canceled, resent, canceled = (
+            submit_and_lose(trader, fake_venue) for _ in range(4)
+        )
+        trader.cancel(held_and_canceled.ref)
+        trader.cancel(canceled.ref)
+    fake_venue.place(held)
+    fake_venue.place(held_and_canceled)
+
+    with run_gateway() as [trader]:
+        wait_for_status(trader, canceled.ref, "CANCELED")
+        wait_for_status(trader, resent.ref, "ACCEPTED")
+
+    unknown = ("PENDING_SEND", False)
+    assert announced(database, held.ref) == [unknown, ("ACCEPTED", True)]
+    assert announced(database, held_and_canceled.ref) == [
+        unknown,
+        ("PENDING_CANCEL", False),
+        ("PENDING_CANCEL", True),
+    ]
+    assert announced(database, resent.ref) == [unknown, ("ACCEPTED", True)]
+    assert announced(database, canceled.ref) == [
+        unknown,
+        ("PENDING_CANCEL", False),
+        ("CANCELED", True),
+    ]
+
+
+def test_resend_the_venue_refuses_is_announced(
+    run_gateway: RunGateway, fake_venue: FakeVenue, database: GatewayDatabaseUrls
+) -> None:
+    with run_gateway() as [trader]:
+        order = submit_and_lose(trader, fake_venue)
+    fake_venue.next_submit_error = VenueRejectedError("insufficient balance")
+
+    with run_gateway() as [trader]:
+        wait_for_status(trader, order.ref, "REJECTED")
+
+    assert announced(database, order.ref) == [("PENDING_SEND", False), ("REJECTED", True)]
+
+
+def test_recovery_saves_no_change_that_it_cannot_announce(
+    run_gateway: RunGateway, fake_venue: FakeVenue, database: GatewayDatabaseUrls
+) -> None:
+    with run_gateway() as [trader]:
+        order = submit_and_lose(trader, fake_venue)
+        trader.cancel(order.ref)
+    with psycopg.connect(database.owner) as connection:
+        connection.execute("REVOKE INSERT ON outbox FROM gateway_app")
+
+    with run_gateway() as [trader]:
+        deadline = time.monotonic() + TIMEOUT_SECONDS
+        while len(fake_venue.lookups) < 2:
+            assert time.monotonic() < deadline, "recovery did not try again"
+            time.sleep(0.01)
+        assert trader.progress(order.ref) == ("PENDING_CANCEL", "0")
+        with psycopg.connect(database.owner) as connection:
+            connection.execute("GRANT INSERT ON outbox TO gateway_app")
+        wait_for_status(trader, order.ref, "CANCELED")
+
+    assert announced(database, order.ref)[2:] == [("CANCELED", True)]

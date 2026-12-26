@@ -17,7 +17,7 @@ async def record_order_change(connection: Connection, account_id: UUID, order_id
     cursor = await connection.execute(
         """
         SELECT id AS order_id, account_id, symbol, side, type, time_in_force, price, quantity,
-               filled_quantity, status, reason, created_at, updated_at
+               filled_quantity, status, reason, acknowledged_at, created_at, updated_at
         FROM orders WHERE id = %s AND account_id = %s
         """,
         (order_id, account_id),

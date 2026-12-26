@@ -174,8 +174,8 @@ class OrderRouter:
             if is_acknowledged and order.status is OrderStatus.PENDING_SEND:
                 await _save(connection, ref, order, OrderStatus.ACCEPTED)
                 return OrderStatus.ACCEPTED
-            if is_acknowledged:
-                await _mark_acknowledged(connection, ref)
+            if is_acknowledged and not order.is_acknowledged:
+                await _mark_acknowledged(connection, ref, order)
             return order.status
 
     async def _reject(self, ref: VenueOrderRef, reason: str) -> None:
@@ -317,14 +317,15 @@ async def _record_end(
         await _save(connection, ref, order, status, reason=reason)
 
 
-async def _mark_acknowledged(connection: Connection, ref: VenueOrderRef) -> None:
+async def _mark_acknowledged(
+    connection: Connection, ref: VenueOrderRef, order: _OrderState
+) -> None:
     await connection.execute(
-        """
-        UPDATE orders SET acknowledged_at = coalesce(acknowledged_at, now())
-        WHERE venue_client_order_id = %s AND account_id = %s
-        """,
-        (ref.venue_client_order_id, ref.account_id),
+        "UPDATE orders SET acknowledged_at = now(), updated_at = now() "
+        "WHERE id = %s AND account_id = %s",
+        (order.id, ref.account_id),
     )
+    await record_order_change(connection, ref.account_id, order.id)
 
 
 async def _save(

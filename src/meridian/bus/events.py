@@ -54,6 +54,8 @@ class OrderEvent(_Event):
         "REJECTED",
     ]
     reason: str | None
+    acknowledged_at: datetime | None
+    """When the outcome of the send became known; None while the Venue may or may not hold it."""
     created_at: datetime
     updated_at: datetime
 
