@@ -11,7 +11,9 @@ from uuid import UUID
 
 import psycopg
 
+from meridian.gateway._exposure import lock_exposure, save_exposure
 from meridian.gateway._order_status import (
+    FINAL_STATUSES,
     OrderStatus,
     check_transition,
 )
@@ -46,6 +48,8 @@ class VenueNotConnectedError(Exception):
 @dataclass(frozen=True, slots=True)
 class _OrderState:
     id: UUID
+    symbol: Symbol
+    side: Side
     status: OrderStatus
     quantity: Decimal
     filled_quantity: Decimal
@@ -253,14 +257,25 @@ async def _read_unacknowledged(connection: Connection, account_id: UUID) -> list
 async def _lock_order(connection: Connection, ref: VenueOrderRef) -> _OrderState | None:
     cursor = await connection.execute(
         """
-        SELECT id, status, quantity, filled_quantity, acknowledged_at IS NOT NULL AS is_acknowledged
+        SELECT id, symbol, side, status, quantity, filled_quantity,
+               acknowledged_at IS NOT NULL AS is_acknowledged
         FROM orders
         WHERE venue_client_order_id = %s AND account_id = %s FOR UPDATE
         """,
         (ref.venue_client_order_id, ref.account_id),
     )
     row = await cursor.fetchone()
-    return None if row is None else _OrderState(**{**row, "status": OrderStatus(row["status"])})
+    if row is None:
+        return None
+    return _OrderState(
+        id=row["id"],
+        symbol=Symbol(row["symbol"]),
+        side=Side(row["side"]),
+        status=OrderStatus(row["status"]),
+        quantity=row["quantity"],
+        filled_quantity=row["filled_quantity"],
+        is_acknowledged=row["is_acknowledged"],
+    )
 
 
 async def _record_fill(
@@ -294,14 +309,13 @@ async def _record_fill(
         if await recorded.fetchone() is None:
             logger.error("Fill dropped, its ID belongs to another Order's fill: %s", fill)
         return
-    filled_quantity = order.filled_quantity + fill.quantity
-    if filled_quantity >= order.quantity:
+    if order.filled_quantity + fill.quantity >= order.quantity:
         target = OrderStatus.FILLED
     elif order.status is OrderStatus.PENDING_CANCEL:
         target = OrderStatus.PENDING_CANCEL
     else:
         target = OrderStatus.PARTIALLY_FILLED
-    await _save(connection, fill.ref, order, target, filled_quantity=filled_quantity)
+    await _save(connection, fill.ref, order, target, fill=fill)
     await record_new_fill(connection, fill.ref.account_id, new_fill["id"])
 
 
@@ -334,11 +348,12 @@ async def _save(
     order: _OrderState,
     status: OrderStatus,
     *,
-    filled_quantity: Decimal | None = None,
+    fill: FillReported | None = None,
     reason: str | None = None,
 ) -> None:
     """Move the Order on because of its Venue's answer, which also ends any recovery of its send."""
     check_transition(order.id, order.status, status)
+    await _update_exposure(connection, ref.account_id, order, status, fill)
     await connection.execute(
         """
         UPDATE orders SET status = %s, filled_quantity = %s, reason = %s, updated_at = now(),
@@ -347,10 +362,27 @@ async def _save(
         """,
         (
             status.value,
-            order.filled_quantity if filled_quantity is None else filled_quantity,
+            order.filled_quantity if fill is None else order.filled_quantity + fill.quantity,
             reason,
             order.id,
             ref.account_id,
         ),
     )
     await record_order_change(connection, ref.account_id, order.id)
+
+
+async def _update_exposure(
+    connection: Connection,
+    account_id: UUID,
+    order: _OrderState,
+    status: OrderStatus,
+    fill: FillReported | None,
+) -> None:
+    if fill is None and status not in FINAL_STATUSES:
+        return
+    exposure = await lock_exposure(connection, account_id, order.symbol)
+    if fill is not None:
+        updated = exposure.with_fill(order.side, fill.price, fill.quantity, fill.filled_at)
+    else:
+        updated = exposure.with_opened(order.side, order.filled_quantity - order.quantity)
+    await save_exposure(connection, account_id, updated)

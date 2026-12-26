@@ -5,7 +5,7 @@ from fastapi import FastAPI, Request, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
-from meridian.gateway import _accounts, _api_keys, _ledger_reads, _orders, _sessions
+from meridian.gateway import _accounts, _api_keys, _ledger_reads, _orders, _risk, _sessions
 from meridian.gateway._credentials import (
     FAILED_SIGN_INS_WINDOW_SECONDS,
     PasswordVerifier,
@@ -23,6 +23,7 @@ from meridian.gateway.binance_testnet import (
     VenueUnavailableError,
 )
 from meridian.gateway.database import AccountNotFoundError, GatewayDatabase
+from meridian.gateway.marks import MarkSource, NoMarks
 from meridian.gateway.settings import GatewaySettings
 from meridian.gateway.venue import Venue, VenueAdapter
 
@@ -31,11 +32,13 @@ def create_app(
     settings: GatewaySettings | None = None,
     venues: Mapping[Venue, VenueAdapter] | None = None,
     binance_testnet: BinanceTestnet | None = None,
+    mark_source: MarkSource | None = None,
 ) -> FastAPI:
     """Build the gateway, reading its settings from the environment unless they are given.
 
     Submits for an Account whose Venue has no adapter in `venues` are refused.
-    `binance_testnet` checks the Venue credentials of new Accounts.
+    `binance_testnet` checks the Venue credentials of new Accounts. `mark_source` gives the Mids
+    that risk limits are checked at.
     """
     settings = settings or GatewaySettings.from_env()
     database = GatewayDatabase(settings.database_url)
@@ -59,6 +62,7 @@ def create_app(
     app.state.ledger = ledger
     app.state.credential_vault = CredentialVault(settings.master_key)
     app.state.binance_testnet = binance_testnet or BinanceTestnet()
+    app.state.mark_source = mark_source or NoMarks()
     app.state.password_verifier = PasswordVerifier()
     app.state.sign_in_throttle = SignInThrottle()
     app.add_exception_handler(AccountNotFoundError, _account_not_found)
@@ -75,6 +79,7 @@ def create_app(
     app.include_router(_api_keys.router)
     app.include_router(_orders.router)
     app.include_router(_ledger_reads.router)
+    app.include_router(_risk.router)
     app.add_api_route("/healthz", _health, include_in_schema=False)
     return app
 

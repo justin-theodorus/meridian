@@ -28,6 +28,10 @@ class Trader:
     def orders_url(self) -> str:
         return f"/v1/accounts/{self.account_id}/orders"
 
+    @property
+    def limits_url(self) -> str:
+        return f"/v1/accounts/{self.account_id}/limits"
+
     def submit(self, body: dict[str, Any] | None = None, *, key: str | None = None) -> Response:
         return self.client.post(
             self.orders_url,
@@ -40,6 +44,23 @@ class Trader:
         response = self.submit(body)
         assert response.status_code == 201, response.text
         return self.ref(response.json()["id"])
+
+    def set_limits(
+        self,
+        *,
+        max_position: dict[str, str] | None = None,
+        max_order_notional: str | None = None,
+        daily_loss_limit: str | None = None,
+    ) -> None:
+        response = self.client.put(
+            self.limits_url,
+            json={
+                "max_position": {"BTCUSDT": None, "ETHUSDT": None, **(max_position or {})},
+                "max_order_notional": max_order_notional,
+                "daily_loss_limit": daily_loss_limit,
+            },
+        )
+        assert response.status_code == 200, response.text
 
     def ref(self, order_id: str) -> VenueOrderRef:
         return VenueOrderRef(UUID(self.account_id), order_id)
