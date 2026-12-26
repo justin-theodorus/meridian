@@ -847,6 +847,12 @@ recorder = [
     { name = "httpx" },
     { name = "websockets" },
 ]
+simulator = [
+    { name = "fastapi" },
+    { name = "httpx" },
+    { name = "uvicorn" },
+    { name = "websockets" },
+]
 
 [package.metadata]
 
@@ -911,6 +917,12 @@ migrations = [
 ]
 recorder = [
     { name = "httpx", specifier = ">=0.29.0" },
+    { name = "websockets", specifier = ">=17.4" },
+]
+simulator = [
+    { name = "fastapi", specifier = ">=0.168" },
+    { name = "httpx", specifier = ">=0.29.0" },
+    { name = "uvicorn", specifier = ">=0.58" },
     { name = "websockets", specifier = ">=17.4" },
 ]
 

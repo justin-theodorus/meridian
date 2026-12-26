@@ -124,6 +124,11 @@ void bind_commands(nb::module_& m) {
         .def(nb::init<std::string, Side, Price, Quantity>(), nb::kw_only(), nb::arg("symbol"),
              nb::arg("side"), nb::arg("price"), nb::arg("quantity"));
 
+    bind_struct(m, "CancelOrder", "Takes what is left of a resting order out of the book.",
+                Field{"symbol", &CancelOrder::symbol}, Field{"order_id", &CancelOrder::order_id})
+        .def(nb::init<std::string, OrderId>(), nb::kw_only(), nb::arg("symbol"),
+             nb::arg("order_id"));
+
     bind_struct(m, "PriceLevel",
                 "Market liquidity at one price. size is the absolute size resting there; zero "
                 "removes the level. Price and size are in units of 1e-8.",
@@ -184,6 +189,18 @@ void bind_events(nb::module_& m) {
                 "side without Market liquidity is None.",
                 Field{"symbol", &TopOfBookChanged::symbol}, Field{"bid", &TopOfBookChanged::bid},
                 Field{"ask", &TopOfBookChanged::ask});
+
+    bind_struct(m, "OrderCanceled",
+                "An order left the book on request. remaining is what was still open.",
+                Field{"order_id", &OrderCanceled::order_id},
+                Field{"symbol", &OrderCanceled::symbol},
+                Field{"remaining", &OrderCanceled::remaining});
+
+    bind_struct(m, "CancelRejected",
+                "The order to cancel is not open: it filled first, was canceled before or never "
+                "existed.",
+                Field{"order_id", &CancelRejected::order_id},
+                Field{"symbol", &CancelRejected::symbol});
 
     nb::class_<EventBatch>(m, "EventBatch", nb::is_final(),
                            "The events one command caused, in order. Each becomes a Python object "

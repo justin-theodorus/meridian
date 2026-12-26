@@ -42,7 +42,7 @@ class Recording:
     @contextmanager
     def open(cls, directory: Path, symbols: Collection[str]) -> Iterator[Self]:
         """Open the Tape for recording, holding it against a second recorder until closed."""
-        with _exclusive(directory), TapeWriter(directory) as writer:
+        with exclusive_tape(directory), TapeWriter(directory) as writer:
             recording = cls(writer, symbols)
             resume_after = last_received_venue_sequences(directory, symbols)
             recording._normalizer = BinanceNormalizer(resume_after)
@@ -67,6 +67,9 @@ class Recording:
     def symbols_to_resync(self) -> tuple[str, ...]:
         """Symbols whose book needs a REST snapshot, and can use one now."""
         return tuple(s for s in self._symbols if self._normalizer.ready_for_snapshot(s))
+
+    def on_disconnect(self) -> None:
+        """Nothing to record: what was missed shows as a Gap in the next update."""
 
     def sync_if_due(self) -> None:
         self._writer.sync_if_due()
@@ -140,14 +143,14 @@ def _last_received(record: MarketRecord) -> tuple[str, int] | None:
 
 
 @contextmanager
-def _exclusive(directory: Path) -> Iterator[None]:
+def exclusive_tape(directory: Path) -> Iterator[None]:
     """Hold a lock file beside the Tape; two writers on one Tape would corrupt it."""
     fd = os.open(directory.with_name(f"{directory.name}.lock"), os.O_RDWR | os.O_CREAT, 0o644)
     try:
         try:
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError as error:
-            raise RuntimeError(f"another recorder is writing to {directory}") from error
+            raise RuntimeError(f"another process is writing to {directory}") from error
         yield
     finally:
         os.close(fd)

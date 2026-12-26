@@ -17,6 +17,8 @@ target_compile_options(meridian_warnings INTERFACE
 
 # Inflates compressed Tape segments and checks record CRCs.
 find_package(ZLIB REQUIRED)
+# The live engine runs on its own thread.
+find_package(Threads REQUIRED)
 
 add_subdirectory(cpp)
 

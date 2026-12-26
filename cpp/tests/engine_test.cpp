@@ -53,6 +53,35 @@ TEST(Engine, FillsBothOrdersWhenPricesMeet) {
                             filled({2, 1}, 1, Side::Sell, {100, 5, 0})));
 }
 
+TEST(Engine, CanceledOrderNoLongerFills) {
+    Engine engine;
+    engine.process(submit(1, Side::Sell, 100, 5));
+    engine.process(submit(2, Side::Sell, 100, 5));
+    engine.process(submit(3, Side::Buy, 100, 2));
+
+    EXPECT_THAT(process(engine, cancel(4, 1)), ElementsAre(canceled(1, 3)));
+    EXPECT_THAT(process(engine, submit(5, Side::Buy, 100, 5)),
+                ElementsAre(accepted(5, Side::Buy, 100, 5),
+                            filled({5, 0}, 5, Side::Buy, {100, 5, 0}),
+                            filled({5, 1}, 2, Side::Sell, {100, 5, 0})));
+}
+
+TEST(Engine, RejectsTheCancelOfAnOrderThatIsNotOpen) {
+    Engine engine;
+    engine.process(submit(1, Side::Sell, 100, 5));
+    engine.process(submit(2, Side::Buy, 100, 5));
+    engine.process(submit(3, Side::Buy, 100, 5));
+    engine.process(cancel(4, 3));
+
+    // Filled while resting, filled on arrival, canceled already, never submitted, another symbol's.
+    EXPECT_THAT(process(engine, cancel(5, 1)), ElementsAre(cancel_rejected(1)));
+    EXPECT_THAT(process(engine, cancel(6, 2)), ElementsAre(cancel_rejected(2)));
+    EXPECT_THAT(process(engine, cancel(7, 3)), ElementsAre(cancel_rejected(3)));
+    EXPECT_THAT(process(engine, cancel(8, 99)), ElementsAre(cancel_rejected(99)));
+    engine.process(submit(9, Side::Buy, 100, 5));
+    EXPECT_THAT(process(engine, cancel(10, 9, kEth)), ElementsAre(cancel_rejected(9, kEth)));
+}
+
 TEST(Engine, FillsACrossingBuyAtTheRestingPrice) {
     Engine engine;
     engine.process(submit(1, Side::Sell, 100, 5));

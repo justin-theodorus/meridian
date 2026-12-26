@@ -52,6 +52,19 @@ class SubmitOrder:
 
     def __repr__(self) -> str: ...
 
+class CancelOrder:
+    """Takes what is left of a resting order out of the book."""
+
+    def __init__(self, *, symbol: str, order_id: int) -> None: ...
+
+    @property
+    def symbol(self) -> str: ...
+
+    @property
+    def order_id(self) -> int: ...
+
+    def __repr__(self) -> str: ...
+
 class PriceLevel:
     """
     Market liquidity at one price. size is the absolute size resting there; zero removes the level. Price and size are in units of 1e-8.
@@ -126,13 +139,13 @@ class Trade:
 class Command:
     """One engine input. Every command needs its own, increasing Tape offset."""
 
-    def __init__(self, tape_offset: int, action: SubmitOrder | BookSnapshot | BookUpdate | Trade) -> None: ...
+    def __init__(self, tape_offset: int, action: SubmitOrder | BookSnapshot | BookUpdate | Trade | CancelOrder) -> None: ...
 
     @property
     def tape_offset(self) -> int: ...
 
     @property
-    def action(self) -> SubmitOrder | BookSnapshot | BookUpdate | Trade: ...
+    def action(self) -> SubmitOrder | BookSnapshot | BookUpdate | Trade | CancelOrder: ...
 
     def __repr__(self) -> str: ...
 
@@ -231,6 +244,41 @@ class TopOfBookChanged:
 
     def __hash__(self) -> int: ...
 
+class OrderCanceled:
+    """An order left the book on request. remaining is what was still open."""
+
+    @property
+    def order_id(self) -> int: ...
+
+    @property
+    def symbol(self) -> str: ...
+
+    @property
+    def remaining(self) -> int: ...
+
+    def __repr__(self) -> str: ...
+
+    def __eq__(self, other: object, /) -> bool: ...
+
+    def __hash__(self) -> int: ...
+
+class CancelRejected:
+    """
+    The order to cancel is not open: it filled first, was canceled before or never existed.
+    """
+
+    @property
+    def order_id(self) -> int: ...
+
+    @property
+    def symbol(self) -> str: ...
+
+    def __repr__(self) -> str: ...
+
+    def __eq__(self, other: object, /) -> bool: ...
+
+    def __hash__(self) -> int: ...
+
 class EventBatch:
     """
     The events one command caused, in order. Each becomes a Python object only when it is read.
@@ -238,9 +286,9 @@ class EventBatch:
 
     def __len__(self) -> int: ...
 
-    def __getitem__(self, index: int) -> OrderAccepted | OrderFilled | TopOfBookChanged: ...
+    def __getitem__(self, index: int) -> OrderAccepted | OrderFilled | TopOfBookChanged | OrderCanceled | CancelRejected: ...
 
-    def __iter__(self) -> Iterator[OrderAccepted | OrderFilled | TopOfBookChanged]: ...
+    def __iter__(self) -> Iterator[OrderAccepted | OrderFilled | TopOfBookChanged | OrderCanceled | CancelRejected]: ...
 
 class LockstepUpdate:
     """What one Tape record did that the strategy has to react to."""
@@ -340,3 +388,36 @@ class Engine:
     @property
     def output_hash(self) -> int:
         """Hash of every event emitted so far, in order. Equal on every platform."""
+
+class LiveEngine:
+    """
+    The live Simulator's engine on its own thread, fed Tape records through a lock-free ring.
+
+    Starts by replaying the Tape in directory, which repeats every event it ever emitted. Append each record to the Tape before pushing it. Call it from one thread.
+    """
+
+    def __init__(self, directory: str | os.PathLike[str], wake_fd: int) -> None:
+        """
+        wake_fd is a non-blocking file descriptor that gets a byte whenever take_events has something new. Keep it open until stop() returns.
+        """
+
+    @property
+    def recovered_orders(self) -> list[tuple[int, int, bytes]]:
+        """
+        The order commands found on the Tape, as (offset, record_type, payload).
+        """
+
+    def push(self, offset: int, timestamp_ns: int, record_type: int, payload: bytes) -> None:
+        """
+        Hand over the record after the last one on the Tape, waiting while the ring is full.
+        """
+
+    def take_events(self) -> list[tuple[int, int, OrderAccepted | OrderFilled | OrderCanceled | CancelRejected]]:
+        """
+        Everything that happened to orders since the last call, as (offset, timestamp_ns, event) with the offset and timestamp of the record that caused it.
+
+        Raises the failure that stopped the engine, if one did.
+        """
+
+    def stop(self) -> None:
+        """Process what was pushed and end the thread. Safe to repeat."""

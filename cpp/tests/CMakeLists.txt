@@ -15,6 +15,7 @@ add_executable(meridian_tests
   engine_replay_test.cpp
   engine_test.cpp
   engine_trace_test.cpp
+  live_engine_test.cpp
   spsc_queue_test.cpp
   tape_files.cpp
   tape_reader_test.cpp)

@@ -44,6 +44,10 @@ struct Engine::State {
     void apply(std::uint64_t offset, const Trade& trade) {
         books[trade.symbol].apply(offset, trade, events);
     }
+
+    void apply(std::uint64_t, const CancelOrder& cancel) {
+        books[cancel.symbol].cancel(cancel, events);
+    }
 };
 
 namespace {
@@ -84,6 +88,9 @@ void check(const Trade& trade) {
         throw std::invalid_argument("Trade size must be positive");
     }
 }
+
+// An order that is not open is an answer to give, not a command to refuse.
+void check(const CancelOrder&) {}
 
 }  // namespace
 

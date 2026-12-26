@@ -6,13 +6,17 @@ Prices and quantities are integers in units of 1e-8, and order IDs are Tape offs
 from meridian._core import (
     BookSnapshot,
     BookUpdate,
+    CancelOrder,
+    CancelRejected,
     Command,
     Engine,
     EventBatch,
     FillId,
+    LiveEngine,
     LockstepReplay,
     LockstepUpdate,
     OrderAccepted,
+    OrderCanceled,
     OrderFilled,
     PriceLevel,
     Side,
@@ -21,19 +25,23 @@ from meridian._core import (
     Trade,
 )
 
-type Event = OrderAccepted | OrderFilled | TopOfBookChanged
+type Event = OrderAccepted | OrderFilled | TopOfBookChanged | OrderCanceled | CancelRejected
 
 __all__ = [
     "BookSnapshot",
     "BookUpdate",
+    "CancelOrder",
+    "CancelRejected",
     "Command",
     "Engine",
     "Event",
     "EventBatch",
     "FillId",
+    "LiveEngine",
     "LockstepReplay",
     "LockstepUpdate",
     "OrderAccepted",
+    "OrderCanceled",
     "OrderFilled",
     "PriceLevel",
     "Side",

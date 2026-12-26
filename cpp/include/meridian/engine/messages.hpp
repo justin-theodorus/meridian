@@ -45,6 +45,12 @@ struct SubmitOrder {
     Quantity quantity;
 };
 
+// Takes what is left of a resting order out of the book.
+struct CancelOrder {
+    std::string symbol;
+    OrderId order_id;
+};
+
 // Market liquidity at one price.
 struct PriceLevel {
     Side side;
@@ -79,7 +85,7 @@ struct Trade {
 // orders that are not on it, as a Backtest does, numbers the merged stream itself.
 struct Command {
     std::uint64_t tape_offset;
-    std::variant<SubmitOrder, BookSnapshot, BookUpdate, Trade> action;
+    std::variant<SubmitOrder, BookSnapshot, BookUpdate, Trade, CancelOrder> action;
 };
 
 struct OrderAccepted {
@@ -115,6 +121,22 @@ struct TopOfBookChanged {
     friend bool operator==(const TopOfBookChanged&, const TopOfBookChanged&) = default;
 };
 
-using Event = std::variant<OrderAccepted, OrderFilled, TopOfBookChanged>;
+struct OrderCanceled {
+    OrderId order_id;
+    std::string symbol;
+    // What was still open.
+    Quantity remaining;
+    friend bool operator==(const OrderCanceled&, const OrderCanceled&) = default;
+};
+
+// The order to cancel is not open: it filled first, was canceled before or never existed.
+struct CancelRejected {
+    OrderId order_id;
+    std::string symbol;
+    friend bool operator==(const CancelRejected&, const CancelRejected&) = default;
+};
+
+using Event =
+    std::variant<OrderAccepted, OrderFilled, TopOfBookChanged, OrderCanceled, CancelRejected>;
 
 }  // namespace meridian::engine

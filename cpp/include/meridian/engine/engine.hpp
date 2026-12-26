@@ -27,6 +27,8 @@ public:
     // order is taken before that order. Each match emits the incoming order's fill, followed by the
     // resting order's when it was a Participant order, both at the resting price.
     //
+    // A cancel emits a canceled event, or a rejection when the order is not open.
+    //
     // A resting order starts with a Queue estimate of the Market liquidity at its price. A market
     // event moves it and can fill the order, always at the order's own price:
     // - A trade at the price that took the order's side lowers the estimate, and only what the

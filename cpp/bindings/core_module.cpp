@@ -93,4 +93,5 @@ NB_MODULE(_core, m) {
         .def("__next__", &next_record);
 
     meridian::bindings::bind_engine(m);
+    meridian::bindings::bind_live_engine(m);
 }

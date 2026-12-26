@@ -1,0 +1,139 @@
+#include "meridian/engine/live_engine.hpp"
+
+#include <cstddef>
+#include <iterator>
+#include <optional>
+#include <span>
+#include <stdexcept>
+#include <utility>
+#include <variant>
+
+#include "engine/market_records.hpp"
+#include "engine/order_records.hpp"
+
+namespace meridian::engine {
+namespace {
+
+// Several seconds of the busiest market data.
+constexpr std::size_t kRingCapacity = 16'384;
+
+std::optional<Command> decode(const tape::TapeRecordView& record) {
+    if (is_order_record(record)) {
+        return decode_order_command(record);
+    }
+    const auto market_record = view_market_record(record);
+    return market_record ? decode_command(*market_record) : std::nullopt;
+}
+
+bool is_about_an_order(const Event& event) {
+    return std::visit([](const auto& kind) { return requires { kind.order_id; }; }, event);
+}
+
+}  // namespace
+
+LiveEngine::LiveEngine(const std::filesystem::path& directory, std::function<void()> on_events)
+    : ring_(kRingCapacity), on_events_(std::move(on_events)) {
+    auto reader = tape::TapeReader::from_start(directory);
+    while (const auto record = reader.next()) {
+        process(*record);
+        if (is_order_record(*record)) {
+            recovered_orders_.push_back(
+                {record->offset, record->timestamp_ns, record->record_type,
+                 {reinterpret_cast<const char*>(record->payload.data()), record->payload.size()}});
+        }
+    }
+    thread_ = std::thread([this] { run(); });
+}
+
+LiveEngine::~LiveEngine() {
+    stop();
+}
+
+void LiveEngine::push(LiveRecord record) {
+    while (!ring_.try_push(std::move(record))) {
+        if (has_failed_.load(std::memory_order_acquire)) {
+            break;
+        }
+        std::this_thread::yield();
+    }
+    if (has_failed_.load(std::memory_order_acquire) || !thread_.joinable()) {
+        throw std::runtime_error("The engine has stopped");
+    }
+    wake();
+}
+
+std::vector<OrderEvent> LiveEngine::take_events() {
+    const std::scoped_lock lock(mutex_);
+    if (failure_) {
+        std::rethrow_exception(failure_);
+    }
+    return std::exchange(events_, {});
+}
+
+void LiveEngine::stop() {
+    if (!thread_.joinable()) {
+        return;
+    }
+    is_stopping_.store(true, std::memory_order_release);
+    wake();
+    thread_.join();
+}
+
+void LiveEngine::wake() {
+    wake_ups_.fetch_add(1, std::memory_order_release);
+    wake_ups_.notify_one();
+}
+
+void LiveEngine::run() {
+    try {
+        while (true) {
+            // Both are read before looking at the ring, so that a push in between is never missed.
+            const auto seen = wake_ups_.load(std::memory_order_acquire);
+            const bool is_stopping = is_stopping_.load(std::memory_order_acquire);
+            if (const auto record = ring_.try_pop()) {
+                const bool has_events =
+                    process({.offset = record->tape_offset,
+                             .timestamp_ns = record->timestamp_ns,
+                             .record_type = record->record_type,
+                             .crc32 = 0,  // Already checked, or never read from disk.
+                             .payload = std::as_bytes(std::span(record->payload))});
+                if (has_events) {
+                    on_events_();
+                }
+            } else if (is_stopping) {
+                return;
+            } else {
+                wake_ups_.wait(seen, std::memory_order_acquire);
+            }
+        }
+    } catch (...) {
+        {
+            const std::scoped_lock lock(mutex_);
+            failure_ = std::current_exception();
+        }
+        has_failed_.store(true, std::memory_order_release);
+        on_events_();
+    }
+}
+
+bool LiveEngine::process(const tape::TapeRecordView& record) {
+    const auto command = decode(record);
+    if (!command) {
+        return false;
+    }
+    std::vector<OrderEvent> events;
+    for (const auto& event : engine_.process(*command)) {
+        if (is_about_an_order(event)) {
+            events.push_back({record.offset, record.timestamp_ns, event});
+        }
+    }
+    if (events.empty()) {
+        return false;
+    }
+    const std::scoped_lock lock(mutex_);
+    events_.insert(events_.end(), std::make_move_iterator(events.begin()),
+                   std::make_move_iterator(events.end()));
+    return true;
+}
+
+}  // namespace meridian::engine

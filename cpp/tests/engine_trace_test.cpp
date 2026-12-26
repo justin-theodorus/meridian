@@ -51,6 +51,7 @@ std::vector<Command> trace_commands() {
     };
 
     std::vector<Command> commands;
+    std::vector<CancelOrder> submits;
     std::uint64_t offset = 0;
     for (std::uint64_t i = 0; i < kCommandCount; ++i) {
         offset += 1 + static_cast<std::uint64_t>(pick(3));
@@ -64,10 +65,16 @@ std::vector<Command> trace_commands() {
             const auto side = pick_side();
             const Price price{100 + pick(10)};
             const Quantity quantity{1 + pick(20)};
-            if (kind < 11) {
+            if (kind == 11 && !submits.empty()) {
+                // Mostly the newest submit, which is the likeliest to be open still.
+                const auto age = static_cast<std::size_t>(pick(3)) % submits.size();
+                const auto& target = submits[submits.size() - 1 - age];
+                commands.push_back({offset, CancelOrder{target.symbol, target.order_id}});
+            } else if (kind < 11) {
                 commands.push_back({offset, Trade{symbol, side, price, quantity}});
             } else {
                 commands.push_back({offset, SubmitOrder{symbol, side, price, quantity}});
+                submits.push_back({symbol, OrderId{offset}});
             }
         }
     }
@@ -108,6 +115,20 @@ public:
     void operator()(const Trade& trade) const {
         out_ << "trade " << command_offset_ << ' ' << trade.symbol << ' ' << name(trade.aggressor)
             << ' ' << trade.price.units << ' ' << trade.size.units << '\n';
+    }
+
+    void operator()(const CancelOrder& cancel) const {
+        out_ << "cancel " << command_offset_ << ' ' << cancel.symbol << ' '
+             << cancel.order_id.tape_offset << '\n';
+    }
+
+    void operator()(const OrderCanceled& event) const {
+        out_ << "canceled " << event.order_id.tape_offset << ' ' << event.symbol << ' '
+             << event.remaining.units << '\n';
+    }
+
+    void operator()(const CancelRejected& event) const {
+        out_ << "cancel_rejected " << event.order_id.tape_offset << ' ' << event.symbol << '\n';
     }
 
     void operator()(const OrderAccepted& event) const {
