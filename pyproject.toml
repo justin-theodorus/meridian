@@ -9,7 +9,10 @@ description = "Personal trading desk: Tape recorder, C++20 Simulator, execution 
 license = "MIT"
 license-files = ["LICENSE"]
 requires-python = ">=3.13"
-dependencies = []
+dependencies = [
+    "httpx>=0.29.0",
+    "websockets>=17.4",
+]
 
 [project.scripts]
 meridian-gateway = "meridian.gateway.cli:main"
@@ -51,6 +54,7 @@ cache-keys = [
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["tests"]
 addopts = ["--import-mode=importlib", "--strict-markers"]
 
 [tool.ruff]
