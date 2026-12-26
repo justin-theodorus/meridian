@@ -9,6 +9,7 @@ from decimal import Decimal
 from uuid import UUID
 
 from meridian.gateway._account_reader import AccountReader
+from meridian.gateway._metrics import VENUE_STREAM_FAILURES
 from meridian.gateway._reset_detection import find_reset
 from meridian.gateway.binance_testnet import (
     RECEIVE_WINDOW_SECONDS,
@@ -233,10 +234,12 @@ class BinanceRoute:
                 await self._follow_stream(account_id, updates)
                 logger.info("Account %s: its testnet stream ended; reconnecting", account_id)
             except (VenueUnavailableError, RequestRefusedError) as error:
+                VENUE_STREAM_FAILURES.labels(Venue.BINANCE_TESTNET.value).inc()
                 logger.warning(
                     "Account %s: its testnet stream failed (%s); reconnecting", account_id, error
                 )
             except Exception:
+                VENUE_STREAM_FAILURES.labels(Venue.BINANCE_TESTNET.value).inc()
                 logger.exception("Account %s: following the testnet failed", account_id)
             if time.monotonic() - started_at > MAX_RECONNECT_SECONDS:
                 delay = RECONNECT_SECONDS

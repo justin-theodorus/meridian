@@ -140,16 +140,16 @@ class OrderRouter:
                 "meridian.venue": venue.value,
             },
         ) as sending:
-            outcome = await self._place(venue, order)
+            outcome = await self._place(venue, order, received_at)
             sending.set_attribute("meridian.outcome", outcome)
             if outcome is SendOutcome.UNKNOWN:
                 sending.set_status(Status(StatusCode.ERROR))
         ORDER_SENDS.labels(venue.value, outcome).inc()
-        if outcome is SendOutcome.ACCEPTED and received_at is not None:
-            ORDER_TO_ACK.labels(venue.value).observe(time.perf_counter() - received_at)
         return outcome is not SendOutcome.UNKNOWN
 
-    async def _place(self, venue: Venue, order: VenueOrder) -> SendOutcome:
+    async def _place(
+        self, venue: Venue, order: VenueOrder, received_at: float | None
+    ) -> SendOutcome:
         ref = order.ref
         is_acknowledged = False
         try:
@@ -163,7 +163,7 @@ class OrderRouter:
         except Exception:
             logger.exception("Order %s: the outcome of its send is unknown", ref)
             self._unanswered[ref] = order
-        await self._finish_send(venue, ref, is_acknowledged)
+        await self._finish_send(venue, ref, is_acknowledged, received_at)
         return SendOutcome.ACCEPTED if is_acknowledged else SendOutcome.UNKNOWN
 
     async def cancel(self, venue: Venue, ref: VenueOrderRef, symbol: Symbol) -> None:
@@ -237,10 +237,18 @@ class OrderRouter:
                 return None
             return order if order.status is OrderStatus.PENDING_SEND else None
 
-    async def _finish_send(self, venue: Venue, ref: VenueOrderRef, is_acknowledged: bool) -> None:
+    async def _finish_send(
+        self,
+        venue: Venue,
+        ref: VenueOrderRef,
+        is_acknowledged: bool,
+        received_at: float | None = None,
+    ) -> None:
         async def finish() -> None:
             # A cancel requested mid-send may have reached the Venue before the Order did.
             order = await self._save_send(ref, is_acknowledged)
+            if is_acknowledged and received_at is not None:
+                ORDER_TO_ACK.labels(venue.value).observe(time.perf_counter() - received_at)
             if order is not None and order.status is OrderStatus.PENDING_CANCEL:
                 await self.cancel(venue, ref, order.symbol)
 

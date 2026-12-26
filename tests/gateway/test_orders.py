@@ -9,6 +9,7 @@ import psycopg
 import pytest
 from fastapi.testclient import TestClient
 from httpx2 import Response
+from prometheus_client import REGISTRY
 
 from meridian.gateway import GatewaySettings, create_app
 from meridian.gateway.venue import (
@@ -324,6 +325,33 @@ def test_cancel_mid_send_is_repeated_and_remembers_whether_the_venue_acknowledge
     assert fake_venue.cancel_requests == [ref, ref]
     assert trader.progress(ref) == ("PENDING_CANCEL", "0")
     assert (before, is_acknowledged(database, ref)) == (False, error is None)
+
+
+def test_order_to_ack_leaves_out_a_cancel_requested_mid_send(
+    trader: Trader, fake_venue: FakeVenue, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def measured() -> float:
+        labels = {"venue": "simulator"}
+        return REGISTRY.get_sample_value("meridian_order_to_ack_seconds_count", labels) or 0
+
+    before = measured()
+    measured_at_cancels: list[float] = []
+
+    async def cancel(ref: VenueOrderRef, symbol: Symbol) -> None:
+        measured_at_cancels.append(measured() - before)
+
+    monkeypatch.setattr(fake_venue, "cancel", cancel)
+    fake_venue.hold_acknowledgements()
+    with ThreadPoolExecutor(1) as thread:
+        submit = thread.submit(trader.place)
+        try:
+            assert fake_venue.submit_arrived.wait(TIMEOUT_SECONDS)
+            trader.cancel(fake_venue.submitted[0].ref)
+        finally:
+            fake_venue.release_acknowledgements()
+        submit.result(TIMEOUT_SECONDS)
+
+    assert measured_at_cancels == [0, 1]
 
 
 def test_venue_that_never_answers_does_not_hold_the_order_forever(
