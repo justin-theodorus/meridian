@@ -3,7 +3,6 @@
 from dataclasses import dataclass, field
 from decimal import Decimal, localcontext
 from fractions import Fraction
-from itertools import groupby
 from uuid import UUID, uuid4
 
 import httpx
@@ -101,8 +100,9 @@ class Period:
 
     def shuffled(self, draw: st.DrawFn) -> list[Step]:
         """The opening and then the others, in any order."""
+        others: list[Step] = [*self.fills, *self.records]
         opening = [] if self.opening is None else [self.opening]
-        return [*opening, *draw(st.permutations([*self.fills, *self.records]))]
+        return [*opening, *draw(st.permutations(others))]
 
 
 @st.composite
@@ -130,8 +130,8 @@ def deliveries(draw: st.DrawFn) -> tuple[list[list[Period]], list[Step]]:
     """Each Account's periods, and what the bus delivers and Users record.
 
     Accounts interleave, fills and records come in any order within their period, and any step is
-    repeated at any later point. A Venue grant or reset keeps its place, because the first deliveries of one
-    Account's events are in order and what a reset wipes depends on that.
+    repeated at any later point. A Venue grant or reset keeps its place, because the first
+    deliveries of one Account's events are in order and what a reset wipes depends on that.
     """
     accounts = draw(st.lists(periods_of_one_account(), min_size=1, max_size=3))
     streams = [
@@ -176,27 +176,30 @@ def expected_balances(steps: list[Step]) -> dict[str, Decimal]:
 
 
 def carry_out(ledger: LedgerService, ledger_api: str, steps: list[Step]) -> list[Step]:
-    """Take the steps in this order, and return those that must be booked, without repeats.
+    """Take each Account's steps in this order, and return what must be booked, without repeats.
 
     Checks that exactly the records are refused that would take out more than there is.
     """
     booked: dict[UUID, Step] = {}
-    for is_record, run in groupby(steps, key=lambda each: isinstance(each, Record)):
-        if not is_record:
-            events = [each for each in run if not isinstance(each, Record)]
-            ledger.book(events)
-            booked = {**{each.event_id: each for each in events}, **booked}
+    waiting: list[BusEvent] = []
+    for each in steps:
+        if not isinstance(each, Record):
+            waiting.append(each)
+            booked.setdefault(each.event_id, each)
             continue
-        for each in run:
-            assert isinstance(each, Record)
-            own = [step for step in booked.values() if step.account_id == each.account_id]
-            is_covered = (
-                each.out is None or expected_balances(own).get(each.out[0], 0) >= each.out[1]
-            )
-            is_accepted = each.event_id in booked or is_covered
-            assert each.send(ledger_api) == (200 if is_accepted else 409)
-            if is_accepted:
-                booked.setdefault(each.event_id, each)
+        own = [step for step in booked.values() if step.account_id == each.account_id]
+        is_accepted = True
+        if each.event_id not in booked and each.out is not None:
+            # Waiting for the bus is slow, and only this answer depends on what is booked so far.
+            if any(event.account_id == each.account_id for event in waiting):
+                ledger.book(waiting)
+                waiting = []
+            asset, amount = each.out
+            is_accepted = expected_balances(own).get(asset, 0) >= amount
+        assert each.send(ledger_api) == (200 if is_accepted else 409)
+        if is_accepted:
+            booked.setdefault(each.event_id, each)
+    ledger.book(waiting)
     return list(booked.values())
 
 
