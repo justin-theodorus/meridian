@@ -16,7 +16,9 @@ meridian-gateway = "meridian.gateway.cli:main"
 
 [dependency-groups]
 cpp = ["cmake>=3.27", "ninja>=1.11"]
+bus = ["confluent-kafka>=2.16", "psycopg[binary]>=3.3", "pydantic>=2.12"]
 gateway = [
+  { include-group = "bus" },
   "alembic>=1.20",
   "argon2-cffi>=25.1",
   "fastapi>=0.168",
