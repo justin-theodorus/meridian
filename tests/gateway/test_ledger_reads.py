@@ -121,6 +121,13 @@ def test_finished_orders_leave_only_their_fills_in_the_exposure(
     assert position["exposure"] == exposure("0.5", "1.5", "0")
 
 
+def test_symbol_whose_every_order_was_rejected_has_no_position(trader: Trader) -> None:
+    trader.set_limits(max_order_notional="1")
+    assert trader.submit().json()["status"] == "REJECTED"
+
+    assert read(trader, "positions") == []
+
+
 def test_each_account_reads_only_its_own_books(
     new_trader: Callable[[str], Trader], fake_venue: FakeVenue, ledger: LedgerService
 ) -> None:
