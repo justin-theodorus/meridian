@@ -419,5 +419,11 @@ class LiveEngine:
         Raises the failure that stopped the engine, if one did.
         """
 
+    @property
+    def progress(self) -> tuple[int, int]:
+        """
+        The Tape offset below which every record is matched, and the hash of every event emitted so far.
+        """
+
     def stop(self) -> None:
         """Process what was pushed and end the thread. Safe to repeat."""

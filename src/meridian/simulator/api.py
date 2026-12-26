@@ -20,6 +20,7 @@ from meridian.simulator.messages import (
     Balances,
     OrderNotFound,
     OrderView,
+    Progress,
     Rejection,
     SubmitRequest,
     UpdateBatch,
@@ -123,6 +124,12 @@ async def read_updates(
 @router.get("/accounts/{account_id}/balances")
 async def read_balances(account_id: UUID, simulator: CurrentSimulator) -> Balances:
     return Balances(balances=simulator.balances(account_id))
+
+
+@router.get("/progress")
+async def read_progress(simulator: CurrentSimulator) -> Progress:
+    """How far the engine got, with its output hash, to compare a rebuilt Simulator by."""
+    return simulator.progress()
 
 
 def _view(order: SimulatedOrder) -> OrderView:

@@ -5,6 +5,7 @@ The market is a bid of 1 at 100 and an ask of 2 at 101 until the test moves it.
 
 import asyncio
 import socket
+import sys
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, replace
@@ -105,6 +106,22 @@ def config_for(binance: FakeBinance, tape: Path) -> SimulatorConfig:
         max_backoff_seconds=0.1,
     )
     return SimulatorConfig(feed=feed, port=port)
+
+
+async def start_process(config: SimulatorConfig) -> asyncio.subprocess.Process:
+    """Start the Simulator as deployed, so that it can be killed."""
+    return await asyncio.create_subprocess_exec(
+        sys.executable,
+        "-m",
+        "meridian.simulator",
+        env={
+            "MERIDIAN_TAPE_DIR": str(config.feed.tape_directory),
+            "MERIDIAN_STREAM_URL": config.feed.stream_url,
+            "MERIDIAN_REST_URL": config.feed.rest_url,
+            "MERIDIAN_SIMULATOR_PORT": str(config.port),
+            "MERIDIAN_SIMULATOR_SEGMENT_BYTES": str(config.segment_bytes),
+        },
+    )
 
 
 async def until_up(http: httpx.AsyncClient) -> None:

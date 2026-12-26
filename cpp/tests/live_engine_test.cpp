@@ -170,6 +170,24 @@ TEST(LiveEngine, MatchesNewRecordsAgainstTheRecoveredBook) {
                                           Seen{1, 10, filled({1, 1}, 0, Side::Sell, {100, 5, 0})}));
 }
 
+TEST(LiveEngine, ReportsTheSameProgressOnceItHasReplayedTheTape) {
+    const TapeDirectory empty;
+    const TapeDirectory tape;
+    tape.write_segment(session());
+    LiveEngine live(empty.path(), [] {});
+    EXPECT_EQ(live.progress().matched_to, 0U);
+
+    for (const auto& record : session()) {
+        push(live, record);
+    }
+    live.stop();
+    const LiveEngine recovered(tape.path(), [] {});
+
+    EXPECT_EQ(live.progress().matched_to, session().size());
+    EXPECT_EQ(recovered.progress(), live.progress());
+    EXPECT_NE(live.progress().output_hash, LiveEngine(empty.path(), [] {}).progress().output_hash);
+}
+
 TEST(LiveEngine, SignalsNewEventsWhileItRuns) {
     const TapeDirectory tape;
     Signal has_events;

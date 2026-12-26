@@ -32,6 +32,14 @@ struct OrderEvent {
     Event event;
 };
 
+// How far an engine got through the Tape, and the hash of every event it emitted on the way.
+struct EngineProgress {
+    // Every record below this Tape offset is matched.
+    std::uint64_t matched_to = 0;
+    std::uint64_t output_hash = 0;
+    friend bool operator==(const EngineProgress&, const EngineProgress&) = default;
+};
+
 // The live Simulator's engine on its own thread, fed Tape records through an SpscRing.
 //
 // The caller appends each record to the Tape before it pushes it (ADR 0008), so the engine never
@@ -61,6 +69,10 @@ public:
     // are never split between two calls. Rethrows the failure that stopped the engine.
     [[nodiscard]] std::vector<OrderEvent> take_events();
 
+    // Two engines that got equally far through one Tape report the same, however often either one
+    // restarted.
+    [[nodiscard]] EngineProgress progress() const;
+
     // Processes what was pushed and ends the thread. Safe to repeat.
     void stop();
 
@@ -80,7 +92,8 @@ private:
     std::atomic<bool> is_stopping_{false};
     std::atomic<bool> has_failed_{false};
 
-    std::mutex mutex_;
+    mutable std::mutex mutex_;
+    EngineProgress progress_;
     std::vector<OrderEvent> events_;
     std::exception_ptr failure_;
 

@@ -33,6 +33,7 @@ bool is_about_an_order(const Event& event) {
 
 LiveEngine::LiveEngine(const std::filesystem::path& directory, std::function<void()> on_events)
     : ring_(kRingCapacity), on_events_(std::move(on_events)) {
+    progress_.output_hash = engine_.output_hash();
     auto reader = tape::TapeReader::from_start(directory);
     while (const auto record = reader.next()) {
         process(*record);
@@ -68,6 +69,11 @@ std::vector<OrderEvent> LiveEngine::take_events() {
         std::rethrow_exception(failure_);
     }
     return std::exchange(events_, {});
+}
+
+EngineProgress LiveEngine::progress() const {
+    const std::scoped_lock lock(mutex_);
+    return progress_;
 }
 
 void LiveEngine::stop() {
@@ -117,23 +123,19 @@ void LiveEngine::run() {
 }
 
 bool LiveEngine::process(const tape::TapeRecordView& record) {
-    const auto command = decode(record);
-    if (!command) {
-        return false;
-    }
     std::vector<OrderEvent> events;
-    for (const auto& event : engine_.process(*command)) {
-        if (is_about_an_order(event)) {
-            events.push_back({record.offset, record.timestamp_ns, event});
+    if (const auto command = decode(record)) {
+        for (const auto& event : engine_.process(*command)) {
+            if (is_about_an_order(event)) {
+                events.push_back({record.offset, record.timestamp_ns, event});
+            }
         }
     }
-    if (events.empty()) {
-        return false;
-    }
     const std::scoped_lock lock(mutex_);
+    progress_ = {record.offset + 1, engine_.output_hash()};
     events_.insert(events_.end(), std::make_move_iterator(events.begin()),
                    std::make_move_iterator(events.end()));
-    return true;
+    return !events.empty();
 }
 
 }  // namespace meridian::engine

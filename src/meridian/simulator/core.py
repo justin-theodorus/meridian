@@ -31,6 +31,7 @@ from meridian.simulator.messages import (
     FillUpdate,
     OrderState,
     OrderUpdate,
+    Progress,
     UpdateBatch,
 )
 from meridian.simulator.tape_codec import (
@@ -45,7 +46,7 @@ from meridian.tape import TapeWriter
 QUOTE_ASSET = "USDT"
 
 # Closing a segment compresses it while orders wait, about 0.3 s at this size.
-_SEGMENT_BYTES = 8 * 1024 * 1024
+DEFAULT_SEGMENT_BYTES = 8 * 1024 * 1024
 _MAX_BATCH = 1000
 _DECIMAL_PLACES = 8
 _EPOCH = datetime.fromtimestamp(0, UTC)
@@ -127,14 +128,20 @@ class Simulator:
 
     @classmethod
     @contextmanager
-    def open(cls, directory: Path, symbols: Collection[str]) -> Iterator[Self]:
+    def open(
+        cls,
+        directory: Path,
+        symbols: Collection[str],
+        *,
+        segment_bytes: int = DEFAULT_SEGMENT_BYTES,
+    ) -> Iterator[Self]:
         """Replay the Tape and go on from its end. Needs a running event loop."""
         if unsupported := [symbol for symbol in symbols if not _has_quote_asset(symbol)]:
             raise ValueError(f"the Simulator trades {QUOTE_ASSET} pairs only, not {unsupported}")
         loop = asyncio.get_running_loop()
         with (
             exclusive_tape(directory),
-            TapeWriter(directory, segment_bytes=_SEGMENT_BYTES) as writer,
+            TapeWriter(directory, segment_bytes=segment_bytes) as writer,
             _pipe() as (wake_reader, wake_writer),
         ):
             started = time.monotonic()
@@ -243,6 +250,15 @@ class Simulator:
             asset: from_units(change, 2 * _DECIMAL_PLACES)
             for asset, change in self._balances[account_id].items()
         }
+
+    def progress(self) -> Progress:
+        self._raise_if_failed()
+        matched_to, output_hash = self._engine.progress
+        return Progress(
+            tape_end=self._writer.next_offset,
+            matched_to=matched_to,
+            output_hash=f"{output_hash:016x}",
+        )
 
     # Onto the Tape, then into the engine
 
