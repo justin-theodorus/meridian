@@ -17,6 +17,7 @@ class OrderStatus(StrEnum):
 
 
 _ENDS_AT_VENUE = frozenset({OrderStatus.FILLED, OrderStatus.CANCELED, OrderStatus.EXPIRED})
+FINAL_STATUSES = _ENDS_AT_VENUE | {OrderStatus.REJECTED}
 
 # A status that lists itself may repeat: another partial fill, or another cancel request.
 _NEXT: dict[OrderStatus, frozenset[OrderStatus]] = {

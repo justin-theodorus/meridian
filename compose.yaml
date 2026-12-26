@@ -53,6 +53,7 @@ services:
       MERIDIAN_GATEWAY_COOKIE_SECURE: ${GATEWAY_COOKIE_SECURE:-true}
       MERIDIAN_GATEWAY_SUBMIT_LIMIT: ${GATEWAY_SUBMIT_LIMIT:-100}
       MERIDIAN_GATEWAY_SUBMIT_WINDOW_SECONDS: ${GATEWAY_SUBMIT_WINDOW_SECONDS:-10}
+      MERIDIAN_LEDGER_URL: http://ledger-api:8200
     ports:
       - "127.0.0.1:${GATEWAY_PORT:-8000}:8000"
     healthcheck:
@@ -154,6 +155,22 @@ services:
     depends_on:
       ledger-migrate: { condition: service_completed_successfully }
       redpanda-topics: { condition: service_completed_successfully }
+
+  # The Ledger's internal read API. It has no authentication, so no port is published to the
+  # host. Users and Bots read through the gateway.
+  ledger-api:
+    <<: *ledger-image
+    restart: unless-stopped
+    command: ["uvicorn", "--factory", "meridian.ledger.api:create_app", "--host", "0.0.0.0", "--port", "8200"]
+    environment:
+      MERIDIAN_LEDGER_DATABASE_URL: postgresql://ledger_app:${LEDGER_APP_PASSWORD}@ledger-db/ledger
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as r; r.urlopen('http://127.0.0.1:8200/healthz')"]
+      interval: 5s
+      start_period: 20s
+      start_interval: 1s
+    depends_on:
+      ledger-migrate: { condition: service_completed_successfully }
 
   # The Operator CLI: `docker compose run --rm gateway-cli create-user <username> --role user`.
   gateway-cli:

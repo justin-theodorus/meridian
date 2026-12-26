@@ -5,13 +5,14 @@ from fastapi import FastAPI, Request, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
-from meridian.gateway import _accounts, _api_keys, _orders, _sessions
+from meridian.gateway import _accounts, _api_keys, _ledger_reads, _orders, _sessions
 from meridian.gateway._credentials import (
     FAILED_SIGN_INS_WINDOW_SECONDS,
     PasswordVerifier,
     SignInThrottle,
     TooManySignInsError,
 )
+from meridian.gateway._ledger_client import LedgerClient, LedgerUnavailableError
 from meridian.gateway._order_router import OrderRouter, VenueNotConnectedError
 from meridian.gateway._order_status import IllegalTransitionError
 from meridian.gateway._rate_limit import SubmitLimiter, SubmitLimitExceededError
@@ -39,12 +40,13 @@ def create_app(
     settings = settings or GatewaySettings.from_env()
     database = GatewayDatabase(settings.database_url)
     order_router = OrderRouter(database, venues or {})
+    ledger = LedgerClient(settings.ledger_url)
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         await database.open()
         try:
-            async with order_router.running():
+            async with ledger, order_router.running():
                 yield
         finally:
             await database.close()
@@ -54,6 +56,7 @@ def create_app(
     app.state.database = database
     app.state.order_router = order_router
     app.state.submit_limiter = SubmitLimiter(settings.submit_limit, settings.submit_window_seconds)
+    app.state.ledger = ledger
     app.state.credential_vault = CredentialVault(settings.master_key)
     app.state.binance_testnet = binance_testnet or BinanceTestnet()
     app.state.password_verifier = PasswordVerifier()
@@ -64,12 +67,14 @@ def create_app(
     app.add_exception_handler(VenueNotConnectedError, _venue_not_connected)
     app.add_exception_handler(CredentialsRefusedError, _credentials_refused)
     app.add_exception_handler(VenueUnavailableError, _venue_unavailable)
+    app.add_exception_handler(LedgerUnavailableError, _ledger_unavailable)
     app.add_exception_handler(IllegalTransitionError, _illegal_transition)
     app.add_exception_handler(RequestValidationError, _invalid_request)
     app.include_router(_sessions.router)
     app.include_router(_accounts.router)
     app.include_router(_api_keys.router)
     app.include_router(_orders.router)
+    app.include_router(_ledger_reads.router)
     app.add_api_route("/healthz", _health, include_in_schema=False)
     return app
 
@@ -111,6 +116,13 @@ async def _credentials_refused(_: Request, __: Exception) -> JSONResponse:
 async def _venue_unavailable(_: Request, __: Exception) -> JSONResponse:
     return JSONResponse(
         {"detail": "The Venue is not answering; try again later"},
+        status.HTTP_503_SERVICE_UNAVAILABLE,
+    )
+
+
+async def _ledger_unavailable(_: Request, __: Exception) -> JSONResponse:
+    return JSONResponse(
+        {"detail": "The Ledger is not answering; try again later"},
         status.HTTP_503_SERVICE_UNAVAILABLE,
     )
 

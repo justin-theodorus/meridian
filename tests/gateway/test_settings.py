@@ -66,3 +66,9 @@ def test_unusable_submit_limit_is_refused(
 
     with pytest.raises(ValueError, match=name):
         GatewaySettings.from_env()
+
+
+def test_ledger_url_is_read_from_the_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("MERIDIAN_LEDGER_URL", "http://ledger.test")
+
+    assert GatewaySettings.from_env().ledger_url == "http://ledger.test"

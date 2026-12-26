@@ -8,6 +8,7 @@ from meridian.environment import required_env
 DEFAULT_SUBMIT_LIMIT = 100
 DEFAULT_SUBMIT_WINDOW_SECONDS = 10
 _MAX_POSITIVE_INT = 1_000_000
+DEFAULT_LEDGER_URL = "http://127.0.0.1:8200"
 
 
 def _key_from_env(name: str) -> bytes:
@@ -35,6 +36,8 @@ class GatewaySettings:
     submit_limit: int = DEFAULT_SUBMIT_LIMIT
     """How many Orders each Account may submit at once, refilled evenly over the window."""
     submit_window_seconds: int = DEFAULT_SUBMIT_WINDOW_SECONDS
+    ledger_url: str = DEFAULT_LEDGER_URL
+    """The Ledger's internal read API."""
 
     @classmethod
     def from_env(cls) -> Self:
@@ -51,4 +54,5 @@ class GatewaySettings:
             submit_window_seconds=_positive_int_from_env(
                 "MERIDIAN_GATEWAY_SUBMIT_WINDOW_SECONDS", DEFAULT_SUBMIT_WINDOW_SECONDS
             ),
+            ledger_url=os.environ.get("MERIDIAN_LEDGER_URL", DEFAULT_LEDGER_URL),
         )

@@ -834,9 +834,11 @@ gateway = [
 ledger = [
     { name = "alembic" },
     { name = "confluent-kafka" },
-    { name = "psycopg", extra = ["binary"] },
+    { name = "fastapi" },
+    { name = "psycopg", extra = ["binary", "pool"] },
     { name = "pydantic" },
     { name = "sqlalchemy" },
+    { name = "uvicorn" },
 ]
 migrations = [
     { name = "alembic" },
@@ -906,9 +908,12 @@ gateway = [
 ledger = [
     { name = "alembic", specifier = ">=1.20" },
     { name = "confluent-kafka", specifier = ">=2.16" },
+    { name = "fastapi", specifier = ">=0.168" },
     { name = "psycopg", extras = ["binary"], specifier = ">=3.3" },
+    { name = "psycopg", extras = ["binary", "pool"], specifier = ">=3.3" },
     { name = "pydantic", specifier = ">=2.12" },
     { name = "sqlalchemy", specifier = ">=2.1" },
+    { name = "uvicorn", specifier = ">=0.58" },
 ]
 migrations = [
     { name = "alembic", specifier = ">=1.20" },
