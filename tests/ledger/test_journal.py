@@ -128,7 +128,7 @@ def test_committed_entry_takes_no_more_postings(app: psycopg.Connection, account
         "DELETE FROM journal_entries",
         "UPDATE postings SET amount = amount * 2",
         "DELETE FROM postings",
-        "TRUNCATE journal_entries, postings",
+        "TRUNCATE journal_entries, postings CASCADE",
     ],
 )
 def test_history_cannot_be_changed_even_by_the_owner(

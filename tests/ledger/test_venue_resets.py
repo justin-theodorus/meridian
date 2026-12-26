@@ -71,7 +71,7 @@ def test_position_starts_over_and_realized_pnl_and_fees_stay(
         ]
     )
     [emptied] = ledger.positions(account_id).values()
-    assert (emptied.quantity, emptied.average_cost) == (0, None)
+    assert (emptied.quantity, emptied.average_cost) == (Decimal(0), None)
 
     ledger.book(
         [fill(account_id, "BUY", "1", "500"), fill(account_id, "SELL", "0.5", "700", fee="1")]
@@ -80,7 +80,9 @@ def test_position_starts_over_and_realized_pnl_and_fees_stay(
     [position] = ledger.positions(account_id).values()
     assert (position.quantity, position.average_cost) == (Decimal("0.5"), Decimal(500))
     quote = ledger.balances(account_id)["USDT"]
-    assert (quote.holding, quote.fees, quote.realized_pnl) == (99849, 6, 1100)
+    assert quote.holding == 99849
+    assert quote.fees == 6
+    assert quote.realized_pnl == 1100
 
 
 def test_balances_of_any_length_are_closed_exactly(ledger: LedgerService, account_id: UUID) -> None:
@@ -112,11 +114,15 @@ def test_each_reset_ends_the_reconciliation_period_and_starts_the_next(
     ]
 
 
-def test_empty_venue_grant_starts_a_period_too(ledger: LedgerService, account_id: UUID) -> None:
+def test_empty_grant_and_reset_start_periods_too(ledger: LedgerService, account_id: UUID) -> None:
     opening = grant(account_id)
-    ledger.book([opening])
+    wipe = reset(account_id)
+    ledger.book([opening, wipe])
 
-    assert periods(ledger, account_id) == [(opening.granted_at, None, [])]
+    assert periods(ledger, account_id) == [
+        (opening.granted_at, wipe.granted_at, []),
+        (wipe.granted_at, None, []),
+    ]
 
 
 def test_other_accounts_are_untouched_by_a_reset(ledger: LedgerService, account_id: UUID) -> None:
@@ -139,7 +145,7 @@ def test_other_accounts_are_untouched_by_a_reset(ledger: LedgerService, account_
 
 
 def test_upgrade_books_the_events_that_were_held_back(
-    postgres: PostgresCluster, account_id: UUID, monkeypatch: pytest.MonkeyPatch
+    postgres: PostgresCluster, bus: str, account_id: UUID, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Until revision 0003 the Ledger kept a reset, and all that followed it, in held_events."""
     postgres.create_database("ledger_with_held_events")
@@ -157,7 +163,7 @@ def test_upgrade_books_the_events_that_were_held_back(
 
     assert ledger_cli(["migrate"]) == 0
 
-    upgraded = LedgerService(urls, "")
+    upgraded = LedgerService(urls, bus)
     assert upgraded.holdings(account_id) == {"BTC": 1, "USDT": 600}
     assert upgraded.holdings(other) == {"BTC": 1}
     assert periods(upgraded, account_id) == [

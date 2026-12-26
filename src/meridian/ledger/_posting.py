@@ -12,9 +12,11 @@ everything is sold.
 from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal, localcontext
+from uuid import UUID
 
-from meridian.bus import BusEvent, Connection, FillEvent, VenueGrantEvent
+from meridian.bus import BusEvent, Connection, FillEvent, VenueGrantEvent, VenueResetEvent
 from meridian.ledger._average_cost import PRECISION, Holding, trade
+from meridian.ledger._reconciliation_periods import start_period
 from meridian.ledger._scope import set_account_scope
 
 CONSUMER_NAME = "ledger"
@@ -47,6 +49,8 @@ def book_event(connection: Connection, event: BusEvent) -> None:
             _book_fill(connection, event)
         case VenueGrantEvent():
             _book_venue_grant(connection, event)
+        case VenueResetEvent():
+            _book_venue_reset(connection, event)
         case _:
             raise TypeError(f"the Ledger does not book {event.event_type} events")
 
@@ -62,15 +66,58 @@ def _book_fill(connection: Connection, fill: FillEvent) -> None:
 
 
 def _book_venue_grant(connection: Connection, grant: VenueGrantEvent) -> None:
-    postings = [
-        posting
-        for asset, amount in grant.balances.items()
-        if amount
-        for posting in (_Posting("holding", asset, amount), _Posting("funding", asset, -amount))
-    ]
+    postings = _grant_postings(grant)
     if postings:
         entry = _Entry("venue_grant", grant.venue, None, grant.granted_at)
         _write_entry(connection, grant, entry, postings)
+    start_period(connection, grant.account_id, grant.granted_at)
+
+
+def _book_venue_reset(connection: Connection, reset: VenueResetEvent) -> None:
+    """Fees and realized P&L stay, because a reset does not undo what was paid and earned."""
+    postings = [*_closing_postings(connection, reset.account_id), *_grant_postings(reset)]
+    connection.execute(
+        """
+        UPDATE positions SET quantity = 0, cost = 0, updated_at = now() WHERE owner_account_id = %s
+        """,
+        (reset.account_id,),
+    )
+    if postings:
+        entry = _Entry("venue_reset", reset.venue, None, reset.granted_at)
+        _write_entry(connection, reset, entry, postings)
+    start_period(connection, reset.account_id, reset.granted_at)
+
+
+def _grant_postings(grant: VenueGrantEvent | VenueResetEvent) -> list[_Posting]:
+    return [
+        posting
+        for asset, amount in grant.balances.items()
+        if amount
+        for posting in _from_funding("holding", asset, amount)
+    ]
+
+
+def _closing_postings(connection: Connection, account_id: UUID) -> list[_Posting]:
+    """Empties the holdings, and the Trading clearing accounts along with the positions."""
+    rows = connection.execute(
+        """
+        SELECT a.kind, a.asset, sum(p.amount) AS balance
+        FROM ledger_accounts a JOIN postings p ON p.ledger_account_id = a.id
+        WHERE a.owner_account_id = %s AND a.kind IN ('holding', 'trading_clearing')
+        GROUP BY a.kind, a.asset HAVING sum(p.amount) <> 0 ORDER BY a.kind, a.asset
+        """,
+        (account_id,),
+    ).fetchall()
+    return [
+        posting
+        for row in rows
+        for posting in _from_funding(row["kind"], row["asset"], row["balance"].copy_negate())
+    ]
+
+
+def _from_funding(kind: str, asset: str, amount: Decimal) -> tuple[_Posting, _Posting]:
+    # Not -amount, which rounds to 28 digits.
+    return _Posting(kind, asset, amount), _Posting("funding", asset, amount.copy_negate())
 
 
 def _fill_postings(fill: FillEvent, bought: Decimal, realized_pnl: Decimal) -> list[_Posting]:
