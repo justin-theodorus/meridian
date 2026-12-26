@@ -1,0 +1,9 @@
+*
+!CMakeLists.txt
+!LICENSE
+!cpp
+!pyproject.toml
+!src
+!uv.lock
+**/__pycache__
+**/*.so

@@ -1,0 +1,62 @@
+# The Meridian stack. Copy .env.example to .env and fill it in, then `docker compose up --build`.
+name: meridian
+
+x-gateway-image: &gateway-image
+  image: meridian-gateway
+  build:
+    context: .
+    dockerfile: deploy/gateway.Dockerfile
+
+services:
+  gateway-db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: gateway
+      POSTGRES_USER: gateway_owner
+      POSTGRES_PASSWORD: ${GATEWAY_OWNER_PASSWORD:?see .env.example}
+      GATEWAY_APP_PASSWORD: ${GATEWAY_APP_PASSWORD:?see .env.example}
+      GATEWAY_OPERATOR_PASSWORD: ${GATEWAY_OPERATOR_PASSWORD:?see .env.example}
+    volumes:
+      - gateway-db:/var/lib/postgresql/data
+      - ./deploy/gateway-db:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      # Over TCP, which the server refuses until its first-start setup is finished.
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "gateway_owner", "-d", "gateway"]
+      interval: 2s
+      retries: 30
+
+  gateway-migrate:
+    <<: *gateway-image
+    command: ["meridian-gateway", "migrate"]
+    environment:
+      MERIDIAN_GATEWAY_OWNER_DATABASE_URL: postgresql://gateway_owner:${GATEWAY_OWNER_PASSWORD}@gateway-db/gateway
+    depends_on:
+      gateway-db: { condition: service_healthy }
+
+  gateway:
+    <<: *gateway-image
+    environment:
+      MERIDIAN_GATEWAY_DATABASE_URL: postgresql://gateway_app:${GATEWAY_APP_PASSWORD}@gateway-db/gateway
+      MERIDIAN_GATEWAY_COOKIE_SECURE: ${GATEWAY_COOKIE_SECURE:-true}
+    ports:
+      - "127.0.0.1:${GATEWAY_PORT:-8000}:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as r; r.urlopen('http://127.0.0.1:8000/healthz')"]
+      interval: 5s
+      start_period: 20s
+      start_interval: 1s
+    depends_on:
+      gateway-migrate: { condition: service_completed_successfully }
+
+  # The Operator CLI: `docker compose run --rm gateway-cli create-user <username> --role user`.
+  gateway-cli:
+    <<: *gateway-image
+    profiles: [cli]
+    entrypoint: ["meridian-gateway"]
+    environment:
+      MERIDIAN_GATEWAY_OPERATOR_DATABASE_URL: postgresql://gateway_operator:${GATEWAY_OPERATOR_PASSWORD}@gateway-db/gateway
+    depends_on:
+      gateway-migrate: { condition: service_completed_successfully }
+
+volumes:
+  gateway-db:
