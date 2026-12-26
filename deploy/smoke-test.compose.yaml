@@ -1,4 +1,5 @@
-# Added to compose.yaml by smoke-test.sh, so that the Simulator has a market wherever the test runs.
+# Added to compose.yaml by smoke-test.sh: a recorder, and a market for it and the Simulator wherever
+# the test runs.
 services:
   simulator:
     environment:
@@ -6,6 +7,25 @@ services:
       MERIDIAN_REST_URL: http://fake-binance:9000
     depends_on:
       fake-binance: { condition: service_started }
+
+  # Runs on an instance of its own otherwise.
+  recorder:
+    image: meridian-recorder
+    build:
+      context: .
+      dockerfile: deploy/recorder.Dockerfile
+    environment:
+      MERIDIAN_STREAM_URL: ws://fake-binance:9000
+      MERIDIAN_REST_URL: http://fake-binance:9000
+      MERIDIAN_METRICS_PORT: 9464
+    volumes:
+      - recorder:/data
+    depends_on:
+      fake-binance: { condition: service_started }
+
+  prometheus:
+    volumes:
+      - ./deploy/smoke-test-targets:/etc/prometheus/targets:ro
 
   # In the Simulator's image, which has the library it needs.
   fake-binance:
@@ -18,3 +38,6 @@ services:
       - ./tests/fake_binance.py:/fake_binance.py:ro
     healthcheck:
       disable: true
+
+volumes:
+  recorder:

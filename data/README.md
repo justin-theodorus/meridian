@@ -18,6 +18,12 @@ uv run python -m meridian.tardis 2024-01-01
 - `data/tapes/tardis-binance/<day>/` is the day's own Tape. Importing a day again does nothing while
   it exists; delete it to import the day afresh.
 
+See which times of a Tape have a complete book, and where its Gaps are, before picking a range:
+
+```sh
+uv run python -m meridian.coverage data/tapes/tardis-binance/2024-01-01
+```
+
 **This data may not be redistributed.** The [Tardis.dev terms](https://docs.tardis.dev/legal/terms-of-service)
 cover the free days too: never commit, publish or share the downloads or any Tape made from them.
 Everyone downloads their own copy. Charts and statistics may be published.

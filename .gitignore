@@ -25,3 +25,6 @@ __pycache__/
 
 # Local secrets for Docker Compose
 .env
+
+# Where this deployment's recorder is
+/deploy/prometheus/targets/*.yml

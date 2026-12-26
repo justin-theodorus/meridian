@@ -33,7 +33,7 @@ fail() { echo "smoke test: $1" >&2; exit 1; }
 field() { python3 -c 'import json, sys; print(json.load(sys.stdin)[sys.argv[1]])' "$1"; }
 
 docker compose up --build --detach --wait \
-  gateway gateway-relay simulator ledger ledger-api tempo prometheus grafana
+  gateway gateway-relay simulator recorder ledger ledger-api tempo prometheus grafana
 url="http://$(docker compose port gateway 8000)"
 password=$(openssl rand -hex 16)
 docker compose run --rm -T gateway-cli create-user smoke --role user <<<"$password"

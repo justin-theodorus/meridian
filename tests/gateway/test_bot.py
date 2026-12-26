@@ -20,7 +20,7 @@ from meridian.backtest import Strategy, Subscription, Trading, run_backtest
 from meridian.bot import GatewayRefusedError, SubmitUnansweredError, runner
 from meridian.bot import gateway as bot_gateway
 from meridian.bus import Tick, TickTrade
-from meridian.engine import OrderFilled, Side, SubmitOrder, TimeInForce
+from meridian.engine import OrderFilled, Side, SubmitOrder, TimeInForce, TopOfBookChanged
 from meridian.gateway import GatewaySettings, _ticks
 from meridian.gateway.venue import VenueRejectedError
 from meridian.marketdata import Side as MarketSide
@@ -77,6 +77,11 @@ class Market:
         self._bus = bus
         self._bid = 100
 
+    @property
+    def bid(self) -> int:
+        """The newest move's, in the units a strategy sees."""
+        return self._bid * ONE
+
     def move(self, *, age: timedelta = timedelta(0)) -> None:
         self._bid += 1
         moved = tick(BTC, str(self._bid), "60001", published_at=datetime.now(UTC) - age)
@@ -106,11 +111,21 @@ def bot(trader: Trader, network: Network, market: Market) -> Iterator[Bot]:
 
 
 def follow(probe: Probe, market: Market) -> None:
+    """Return once the Bot has every move, so that none is left to run a later action."""
     deadline = time.monotonic() + TIMEOUT_SECONDS
     while probe.ticks.empty():
         assert time.monotonic() < deadline, "the Bot got no tick"
         market.move()
         time.sleep(0.05)
+    wait_until(lambda: newest_bid(probe) == market.bid, "the Bot to have the newest move")
+
+
+def newest_bid(probe: Probe) -> int | None:
+    match probe.ticks.queue[-1]:
+        case TopOfBookChanged(bid=bid) if bid is not None:
+            return bid.price
+        case _:
+            return None
 
 
 def public_trade(price: str, quantity: str = "1", side: str = "SELL") -> TickTrade:

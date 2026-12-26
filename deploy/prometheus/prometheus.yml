@@ -17,6 +17,9 @@ scrape_configs:
     static_configs: [{ targets: ["ledger-api:9464"] }]
   - job_name: simulator
     static_configs: [{ targets: ["simulator:9464"] }]
+  # On an instance of its own, so its address is given in a file: see targets/README.md.
+  - job_name: recorder
+    file_sd_configs: [{ files: [targets/recorder.yml] }]
   - job_name: redpanda
     metrics_path: /public_metrics
     static_configs: [{ targets: ["redpanda:9644"] }]

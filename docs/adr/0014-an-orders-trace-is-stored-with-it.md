@@ -6,6 +6,6 @@ A change to an Order always joins the Order's trace, also when a cancel or a Kil
 
 Spans are made by hand in `meridian.telemetry`, and automatic instrumentation, FastAPI's own included, is off. It records URLs, queries and exception messages, and the Binance client's URLs are signed while a client may put an API key anywhere. For the same reason the gateway ignores a `traceparent` that a client sends.
 
-Metrics are served on a port of their own that is never published, because the gateway's port is public. Consumer lag is measured from Redpanda's offsets and not by the consumer, so that it keeps growing while the consumer is down.
+Metrics are served on a port of their own that is never published, because the gateway's port is public. Consumer lag is measured from Redpanda's offsets and not by the consumer, so that it keeps growing while the consumer is down. The recorder is the one exception: it runs on an instance of its own, so its metrics port is published there, on a private address that only the stack's Prometheus reaches. Its metrics name symbols and no Account.
 
 Traces and metrics hold the IDs of every Account and are not covered by row-level security (ADR 0010). Only Grafana shows them, on the host's loopback address and behind a sign-in for the Operator.

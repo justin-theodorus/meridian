@@ -101,6 +101,18 @@ def decode_market_record(record_type: int, payload: bytes) -> MarketRecord:
         raise ValueError(f"malformed payload for record type {record_type}: {error}") from error
 
 
+def market_record_symbol(payload: bytes) -> str:
+    """Read only the symbol of an encoded market record. It is empty for a raw message."""
+    try:
+        _, length = _PREFIX.unpack_from(payload)
+    except struct.error as error:
+        raise ValueError(f"malformed market record payload: {error}") from error
+    symbol = payload[_PREFIX.size : _PREFIX.size + length]
+    if len(symbol) != length:
+        raise ValueError(f"market record payload ends inside its symbol: {payload!r}")
+    return symbol.decode()
+
+
 def _encode_body(record: MarketRecord) -> tuple[MarketRecordType, str, bytes]:
     match record:
         case RawMessage(body=body):

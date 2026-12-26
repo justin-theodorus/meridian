@@ -22,7 +22,7 @@ from urllib.request import Request, urlopen
 TIMEOUT_SECONDS = 90
 DASHBOARDS = Path(__file__).parent / "grafana" / "dashboards"
 SCRAPED = {
-    *("gateway", "gateway-relay", "ledger", "ledger-api", "simulator"),
+    *("gateway", "gateway-relay", "ledger", "ledger-api", "simulator", "recorder"),
     *("redpanda", "tempo", "prometheus"),
 }
 MEASURED = (
@@ -30,6 +30,8 @@ MEASURED = (
     'meridian_outbox_publish_delay_seconds_count{topic="fills"}',
     'meridian_event_processing_seconds_count{consumer="ledger"}',
     'http_server_request_duration_seconds_count{job="gateway"}',
+    "meridian_recorder_messages_total",
+    "meridian_recorder_lag_seconds_count",
 )
 ORDER_PATH = [
     ("gateway", "POST /v1/accounts/{account_id}/orders"),
@@ -143,7 +145,7 @@ def check_stack(grafana: Grafana, order_id: str) -> None:
     def has_data(expression: str) -> bool:
         return bool(grafana.query(expression))
 
-    for panel in boards["services"]["panels"]:
+    for panel in (*boards["services"]["panels"], *boards["recorder"]["panels"]):
         for target in panel["targets"]:
             expression = target["expr"].replace("$__rate_interval", "1m")
             wait_until(

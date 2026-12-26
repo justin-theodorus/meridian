@@ -996,7 +996,12 @@ migrations = [
     { name = "sqlalchemy" },
 ]
 recorder = [
+    { name = "fastapi" },
     { name = "httpx" },
+    { name = "opentelemetry-api" },
+    { name = "opentelemetry-exporter-otlp-proto-http" },
+    { name = "opentelemetry-sdk" },
+    { name = "prometheus-client" },
     { name = "websockets" },
 ]
 simulator = [
@@ -1107,7 +1112,12 @@ migrations = [
     { name = "sqlalchemy", specifier = ">=2.1" },
 ]
 recorder = [
+    { name = "fastapi", specifier = ">=0.168" },
     { name = "httpx", specifier = ">=0.29.0" },
+    { name = "opentelemetry-api", specifier = ">=1.46" },
+    { name = "opentelemetry-exporter-otlp-proto-http", specifier = ">=1.46" },
+    { name = "opentelemetry-sdk", specifier = ">=1.46" },
+    { name = "prometheus-client", specifier = ">=0.27" },
     { name = "websockets", specifier = ">=17.4" },
 ]
 simulator = [
