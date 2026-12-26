@@ -46,6 +46,7 @@ public:
         add(event.bid);
         add(event.ask);
     }
+
     void operator()(const OrderCanceled& event) noexcept {
         add(kCanceledTag);
         add(event.order_id.tape_offset);
@@ -58,8 +59,6 @@ public:
         add(event.order_id.tape_offset);
         add(event.symbol);
     }
-
-    [[nodiscard]] std::uint64_t hash() const noexcept { return hash_; }
 
 private:
     template <std::integral Integer>

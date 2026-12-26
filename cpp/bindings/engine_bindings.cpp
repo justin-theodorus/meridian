@@ -189,6 +189,7 @@ void bind_events(nb::module_& m) {
                 "side without Market liquidity is None.",
                 Field{"symbol", &TopOfBookChanged::symbol}, Field{"bid", &TopOfBookChanged::bid},
                 Field{"ask", &TopOfBookChanged::ask});
+
     bind_struct(m, "OrderCanceled",
                 "An order left the book on request. remaining is what was still open.",
                 Field{"order_id", &OrderCanceled::order_id},

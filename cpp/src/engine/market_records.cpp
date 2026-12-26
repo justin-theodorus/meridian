@@ -2,91 +2,10 @@
 
 #include <stdexcept>
 #include <string>
-#include <vector>
 
-#include "little_endian.hpp"
+#include "engine/field_reader.hpp"
 
 namespace meridian::engine {
-namespace {
-
-constexpr std::size_t kLevelSize = sizeof(std::uint8_t) + 2 * sizeof(std::int64_t);
-constexpr std::uint8_t kBuyCode = 1;
-constexpr std::uint8_t kSellCode = 2;
-
-// Reads a payload's fields in order.
-class FieldReader {
-public:
-    FieldReader(std::uint64_t tape_offset, std::span<const std::byte> bytes)
-        : tape_offset_(tape_offset), bytes_(bytes) {}
-
-    template <typename T>
-    T read() {
-        return read_le<T>(take(sizeof(T)), 0);
-    }
-
-    template <typename T>
-    void skip() {
-        take(sizeof(T));
-    }
-
-    std::string_view read_text(std::size_t size) {
-        const auto text = take(size);
-        return {reinterpret_cast<const char*>(text.data()), text.size()};
-    }
-
-    Side read_side() {
-        const auto code = read<std::uint8_t>();
-        if (code != kBuyCode && code != kSellCode) {
-            fail("has an unknown side");
-        }
-        return code == kBuyCode ? Side::Buy : Side::Sell;
-    }
-
-    std::vector<PriceLevel> read_levels() {
-        const std::size_t count = read<std::uint32_t>();
-        // Checked before reserving, so a wrong count never triggers a huge allocation.
-        if (bytes_.size() != count * kLevelSize) {
-            fail("does not hold the number of levels it says");
-        }
-        std::vector<PriceLevel> levels;
-        levels.reserve(count);
-        for (std::size_t i = 0; i < count; ++i) {
-            const Side side = read_side();
-            const Price price{read<std::int64_t>()};
-            const Quantity size{read<std::int64_t>()};
-            levels.push_back({side, price, size});
-        }
-        return levels;
-    }
-
-    [[nodiscard]] std::span<const std::byte> rest() const noexcept { return bytes_; }
-
-    void finish() const {
-        if (!bytes_.empty()) {
-            fail("is longer than its layout");
-        }
-    }
-
-private:
-    std::span<const std::byte> take(std::size_t size) {
-        if (bytes_.size() < size) {
-            fail("is shorter than its layout");
-        }
-        const auto taken = bytes_.first(size);
-        bytes_ = bytes_.subspan(size);
-        return taken;
-    }
-
-    [[noreturn]] void fail(const std::string& problem) const {
-        throw tape::TapeCorruptError("The market record at Tape offset " +
-                                     std::to_string(tape_offset_) + " " + problem);
-    }
-
-    std::uint64_t tape_offset_;
-    std::span<const std::byte> bytes_;
-};
-
-}  // namespace
 
 std::optional<MarketRecordView> view_market_record(const tape::TapeRecordView& record) {
     const auto type = static_cast<MarketRecordType>(record.record_type);
