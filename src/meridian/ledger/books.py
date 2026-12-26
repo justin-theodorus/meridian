@@ -11,13 +11,13 @@ from meridian.bus import Connection
 from meridian.ledger._scope import set_account_scope
 
 
-def _plain(amount: Decimal) -> str:
+def plain(amount: Decimal) -> str:
     # Not Decimal.normalize, which rounds to 28 digits.
     text = format(amount, "f")
     return text.rstrip("0").rstrip(".") if "." in text else text
 
 
-Amount = Annotated[Decimal, PlainSerializer(_plain, return_type=str)]
+Amount = Annotated[Decimal, PlainSerializer(plain, return_type=str)]
 """Exact in JSON: a string without an exponent or trailing zeros."""
 
 

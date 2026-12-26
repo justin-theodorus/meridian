@@ -9,13 +9,13 @@ asset, what the open positions cost. Realized P&L is taken out of it, which leav
 everything is sold.
 """
 
-from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal, localcontext
 from uuid import UUID
 
 from meridian.bus import BusEvent, Connection, FillEvent, VenueGrantEvent, VenueResetEvent
 from meridian.ledger._average_cost import PRECISION, Holding, trade
+from meridian.ledger._journal import Entry, Posting, against_funding, write_entry
 from meridian.ledger._reconciliation_periods import start_period
 from meridian.ledger._scope import set_account_scope
 
@@ -24,21 +24,6 @@ CONSUMER_NAME = "ledger"
 
 ASSETS = {"BTCUSDT": ("BTC", "USDT"), "ETHUSDT": ("ETH", "USDT")}
 """The coin and the Quote asset of each symbol."""
-
-
-@dataclass(frozen=True, slots=True)
-class _Posting:
-    kind: str
-    asset: str
-    amount: Decimal
-
-
-@dataclass(frozen=True, slots=True)
-class _Entry:
-    kind: str
-    venue: str
-    venue_fill_id: str | None
-    occurred_at: datetime
 
 
 def book_event(connection: Connection, event: BusEvent) -> None:
@@ -55,21 +40,35 @@ def book_event(connection: Connection, event: BusEvent) -> None:
             raise TypeError(f"the Ledger does not book {event.event_type} events")
 
 
+def _entry(
+    event: BusEvent, kind: str, venue: str, occurred_at: datetime, venue_fill_id: str | None = None
+) -> Entry:
+    return Entry(
+        account_id=event.account_id,
+        source_event_id=event.event_id,
+        kind=kind,
+        created_by=CONSUMER_NAME,
+        occurred_at=occurred_at,
+        venue=venue,
+        venue_fill_id=venue_fill_id,
+    )
+
+
 def _book_fill(connection: Connection, fill: FillEvent) -> None:
     if fill.quantity <= 0 or fill.price <= 0:
         raise ValueError(f"fill {fill.event_id} has no positive quantity and price")
     bought = fill.quantity if fill.side == "BUY" else -fill.quantity
     realized_pnl = _update_position(connection, fill, bought)
     postings = _fill_postings(fill, bought, realized_pnl)
-    entry = _Entry("fill", fill.venue, fill.venue_fill_id, fill.filled_at)
-    _write_entry(connection, fill, entry, postings)
+    entry = _entry(fill, "fill", fill.venue, fill.filled_at, fill.venue_fill_id)
+    write_entry(connection, entry, postings)
 
 
 def _book_venue_grant(connection: Connection, grant: VenueGrantEvent) -> None:
     postings = _grant_postings(grant)
     if postings:
-        entry = _Entry("venue_grant", grant.venue, None, grant.granted_at)
-        _write_entry(connection, grant, entry, postings)
+        entry = _entry(grant, "venue_grant", grant.venue, grant.granted_at)
+        write_entry(connection, entry, postings)
     start_period(connection, grant.account_id, grant.granted_at)
 
 
@@ -83,21 +82,21 @@ def _book_venue_reset(connection: Connection, reset: VenueResetEvent) -> None:
         (reset.account_id,),
     )
     if postings:
-        entry = _Entry("venue_reset", reset.venue, None, reset.granted_at)
-        _write_entry(connection, reset, entry, postings)
+        entry = _entry(reset, "venue_reset", reset.venue, reset.granted_at)
+        write_entry(connection, entry, postings)
     start_period(connection, reset.account_id, reset.granted_at)
 
 
-def _grant_postings(grant: VenueGrantEvent | VenueResetEvent) -> list[_Posting]:
+def _grant_postings(grant: VenueGrantEvent | VenueResetEvent) -> list[Posting]:
     return [
         posting
         for asset, amount in grant.balances.items()
         if amount
-        for posting in _against_funding("holding", asset, amount)
+        for posting in against_funding("holding", asset, amount)
     ]
 
 
-def _closing_postings(connection: Connection, account_id: UUID) -> list[_Posting]:
+def _closing_postings(connection: Connection, account_id: UUID) -> list[Posting]:
     """Empties the holdings, and the Trading clearing accounts along with the positions."""
     rows = connection.execute(
         """
@@ -111,28 +110,23 @@ def _closing_postings(connection: Connection, account_id: UUID) -> list[_Posting
     return [
         posting
         for row in rows
-        for posting in _against_funding(row["kind"], row["asset"], row["balance"].copy_negate())
+        for posting in against_funding(row["kind"], row["asset"], row["balance"].copy_negate())
     ]
 
 
-def _against_funding(kind: str, asset: str, amount: Decimal) -> tuple[_Posting, _Posting]:
-    # Not -amount, which rounds to 28 digits.
-    return _Posting(kind, asset, amount), _Posting("funding", asset, amount.copy_negate())
-
-
-def _fill_postings(fill: FillEvent, bought: Decimal, realized_pnl: Decimal) -> list[_Posting]:
+def _fill_postings(fill: FillEvent, bought: Decimal, realized_pnl: Decimal) -> list[Posting]:
     coin, quote = ASSETS[fill.symbol]
     with localcontext(prec=PRECISION):
         paid = bought * fill.price
         postings = [
-            _Posting("holding", coin, bought),
-            _Posting("trading_clearing", coin, -bought),
-            _Posting("holding", quote, -paid),
-            _Posting("trading_clearing", quote, paid),
-            _Posting("trading_clearing", quote, realized_pnl),
-            _Posting("realized_pnl", quote, -realized_pnl),
-            _Posting("holding", fill.fee_asset, -fill.fee),
-            _Posting("fee", fill.fee_asset, fill.fee),
+            Posting("holding", coin, bought),
+            Posting("trading_clearing", coin, -bought),
+            Posting("holding", quote, -paid),
+            Posting("trading_clearing", quote, paid),
+            Posting("trading_clearing", quote, realized_pnl),
+            Posting("realized_pnl", quote, -realized_pnl),
+            Posting("holding", fill.fee_asset, -fill.fee),
+            Posting("fee", fill.fee_asset, fill.fee),
         ]
     return [posting for posting in postings if posting.amount]
 
@@ -164,45 +158,3 @@ def _update_position(connection: Connection, fill: FillEvent, bought: Decimal) -
         (after.quantity, after.cost, *key),
     )
     return realized_pnl
-
-
-def _write_entry(
-    connection: Connection, event: BusEvent, entry: _Entry, postings: list[_Posting]
-) -> None:
-    row = connection.execute(
-        """
-        INSERT INTO journal_entries (owner_account_id, source_event_id, kind, venue, venue_fill_id,
-                                     created_by, occurred_at)
-        VALUES (%s, %s, %s, %s, %s, %s, %s) RETURNING id
-        """,
-        (
-            event.account_id,
-            event.event_id,
-            entry.kind,
-            entry.venue,
-            entry.venue_fill_id,
-            CONSUMER_NAME,
-            entry.occurred_at,
-        ),
-    ).fetchone()
-    if row is None:
-        raise RuntimeError(f"the Journal entry for {event.event_id} was not written")
-    with connection.cursor() as cursor:
-        cursor.executemany(
-            """
-            INSERT INTO ledger_accounts (owner_account_id, kind, asset) VALUES (%s, %s, %s)
-            ON CONFLICT DO NOTHING
-            """,
-            sorted({(event.account_id, posting.kind, posting.asset) for posting in postings}),
-        )
-        cursor.executemany(
-            """
-            INSERT INTO postings (entry_id, ledger_account_id, owner_account_id, asset, amount)
-            SELECT %s, id, owner_account_id, asset, %s FROM ledger_accounts
-            WHERE owner_account_id = %s AND kind = %s AND asset = %s
-            """,
-            [
-                (row["id"], posting.amount, event.account_id, posting.kind, posting.asset)
-                for posting in postings
-            ],
-        )
