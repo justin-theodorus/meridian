@@ -99,6 +99,8 @@ class FakeBinance(ThreadingHTTPServer):
         """How many of the coming order lookups miss what happened since the order was placed."""
         self.missed_lookups = 0
         """How many of the coming order lookups answer that there is no such order."""
+        self.fill_before_cancel: str | None = None
+        """The quantity that the next order to be canceled fills just before its cancel arrives."""
         self.requests = 0
         self.submits: list[dict[str, str]] = []
         self.orders: list[BinanceOrder] = []
@@ -351,6 +353,9 @@ class FakeBinance(ThreadingHTTPServer):
         return _error(400, -2013, "Order does not exist.")
 
     def _cancel(self, api_key: str, parameters: Mapping[str, str]) -> Answer:
+        quantity, self.fill_before_cancel = self.fill_before_cancel, None
+        if quantity is not None:
+            self.fill(parameters["origClientOrderId"], quantity)
         for order in self._of(api_key, parameters):
             is_named = order.client_order_id == parameters["origClientOrderId"]
             if is_named and order.status not in FINAL:
