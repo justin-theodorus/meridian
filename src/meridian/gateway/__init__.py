@@ -1,4 +1,4 @@
-"""The execution gateway: Users, sessions, Accounts and API keys behind the public REST API."""
+"""The execution gateway: Users, Accounts, API keys and Orders behind the public REST API."""
 
 from meridian.gateway.app import create_app
 from meridian.gateway.settings import GatewaySettings

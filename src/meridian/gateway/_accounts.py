@@ -1,5 +1,4 @@
 from datetime import datetime
-from enum import StrEnum
 from uuid import UUID
 
 from fastapi import APIRouter, status
@@ -8,12 +7,9 @@ from pydantic import BaseModel, ConfigDict
 
 from meridian.gateway._dependencies import Caller, Database, SignedInUser
 from meridian.gateway.database import AccountNotFoundError
+from meridian.gateway.venue import Venue
 
 router = APIRouter(prefix="/v1/accounts", tags=["accounts"])
-
-
-class Venue(StrEnum):
-    SIMULATOR = "simulator"
 
 
 class NewAccount(BaseModel):
