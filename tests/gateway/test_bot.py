@@ -1,5 +1,6 @@
 """A Bot trading through a real gateway, over sockets, on a scripted Venue and market."""
 
+import asyncio
 import time
 from collections.abc import Callable, Iterator
 from concurrent.futures import Future
@@ -8,6 +9,7 @@ from datetime import UTC, datetime, timedelta
 from itertools import pairwise
 from pathlib import Path
 from queue import Empty
+from uuid import UUID
 
 import pytest
 from market_tape import BTC, ask, bid, gap, snapshot, write_market_tape
@@ -18,7 +20,7 @@ from meridian.backtest import Strategy, Subscription, Trading, run_backtest
 from meridian.bot import GatewayRefusedError, SubmitUnansweredError, runner
 from meridian.bot import gateway as bot_gateway
 from meridian.bus import Tick, TickTrade
-from meridian.engine import OrderFilled, Side
+from meridian.engine import OrderFilled, Side, SubmitOrder, TimeInForce
 from meridian.gateway import GatewaySettings, _ticks
 from meridian.gateway.venue import VenueRejectedError
 from meridian.marketdata import Side as MarketSide
@@ -496,3 +498,36 @@ def test_the_timer_runs_without_ticks_and_catches_up_with_one_call(
     assert all((each - called[0]) % (100 * MS) == 0 for each in called)
     gaps = [later - earlier for earlier, later in pairwise(quiet)]
     assert all(each >= 100 * MS for each in gaps)
+
+
+@pytest.mark.parametrize(
+    ("price", "time_in_force", "placed_as"),
+    [
+        (100 * ONE, TimeInForce.GTC, ("LIMIT", "GTC")),
+        (100 * ONE, TimeInForce.IOC, ("LIMIT", "IOC")),
+        (None, TimeInForce.IOC, ("MARKET", "IOC")),
+    ],
+)
+def test_the_gateway_client_places_the_kind_of_order_it_is_given(
+    trader: Trader,
+    network: Network,
+    price: int | None,
+    time_in_force: TimeInForce,
+    placed_as: tuple[str, str],
+) -> None:
+    order = SubmitOrder(
+        symbol=BTC, side=Side.BUY, price=price, quantity=ONE, time_in_force=time_in_force
+    )
+    api_key = new_api_key(trader)
+
+    async def submit() -> UUID | None:
+        async with bot_gateway.GatewayClient(
+            network.url, UUID(trader.account_id), api_key
+        ) as client:
+            return await client.submit(order, "key")
+
+    order_id = asyncio.run(submit())
+
+    [placed] = trader.list()
+    assert placed["id"] == str(order_id)
+    assert (placed["type"], placed["time_in_force"]) == placed_as
