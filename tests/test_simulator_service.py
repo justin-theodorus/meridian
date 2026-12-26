@@ -22,9 +22,12 @@ from simulator_session import (
     Session,
     config_for,
     fills,
+    ioc,
     limit,
+    market,
     running,
     start_process,
+    submit_until_refused,
     take,
     until_up,
 )
@@ -33,11 +36,11 @@ from meridian.engine import QueueModel
 from meridian.gateway.simulator_venue import SimulatorVenue
 from meridian.gateway.venue import (
     CancelReported,
+    ExpiryReported,
     FillReported,
     OrderType,
     Side,
     Symbol,
-    TimeInForce,
     VenueOrderRef,
     VenueRejectedError,
 )
@@ -62,12 +65,6 @@ def tape_submits(tape: Path) -> dict[str, int]:
 
 def summary(fill: FillReported) -> tuple[str, str, str]:
     return fill.ref.venue_client_order_id, f"{fill.price:f}", f"{fill.quantity.normalize():f}"
-
-
-async def submit_until_refused(session: Session) -> None:
-    for n in range(1000):
-        await session.venue.submit(limit(ALICE, f"until-refused-{n}", Side.BUY, "50"))
-        await asyncio.sleep(0.005)
 
 
 def run(scenario: Callable[[], Coroutine[None, None, None]]) -> None:
@@ -282,17 +279,63 @@ def test_cancel_ends_an_open_order_once(tmp_path: Path) -> None:
     run(scenario)
 
 
+def test_a_market_order_walks_the_book_and_expires_what_is_left(tmp_path: Path) -> None:
+    async def scenario() -> None:
+        async with running(tmp_path / "tape") as session:
+            await session.venue.submit(limit(BOB, "sell", Side.SELL, "105", "1"))
+            order = market(ALICE, "buy", Side.BUY, "5")
+            await session.venue.submit(order)
+            *matched, expired = await take(session.venue, 4)
+
+            assert [summary(fill) for fill in matched if isinstance(fill, FillReported)] == [
+                ("buy", "101.00000000", "2"),
+                ("buy", "105.00000000", "1"),
+                ("sell", "105.00000000", "1"),
+            ]
+            assert expired == ExpiryReported(order.ref)
+            state = await session.state(order.ref)
+            assert state["state"] == "EXPIRED"
+            assert state["price"] is None
+            assert Decimal(state["filled_quantity"]) == 3
+            # Safe to repeat, and too late to cancel.
+            await session.venue.submit(order)
+            await session.venue.cancel(order.ref, order.symbol)
+            assert (await session.state(order.ref))["state"] == "EXPIRED"
+
+    run(scenario)
+
+
+def test_an_ioc_order_never_rests(tmp_path: Path) -> None:
+    async def scenario() -> None:
+        async with running(tmp_path / "tape") as session:
+            missed, partly, filled = (
+                ioc(ALICE, "missed", Side.BUY, "100.5"),
+                ioc(ALICE, "partly", Side.BUY, "101", "4"),
+                ioc(ALICE, "filled", Side.SELL, "100"),
+            )
+            await session.venue.submit(missed)
+            await session.venue.submit(limit(BOB, "sell", Side.SELL, "100.5"))
+            await session.venue.submit(partly)
+            await session.venue.submit(filled)
+            updates = await take(session.venue, 6)
+
+            assert updates[0] == ExpiryReported(missed.ref)
+            assert updates[4] == ExpiryReported(partly.ref)
+            assert [type(update) for update in updates].count(ExpiryReported) == 2
+            assert (await session.state(filled.ref))["state"] == "FILLED"
+
+    run(scenario)
+
+
 def test_orders_it_cannot_match_are_rejected_with_a_reason(tmp_path: Path) -> None:
     good = limit(ALICE, "order", Side.BUY, "100")
 
     async def scenario() -> None:
         async with running(tmp_path / "tape") as session:
             for order, reason in [
-                (replace(good, time_in_force=TimeInForce.IOC), "LIMIT IOC"),
-                (
-                    replace(good, type=OrderType.MARKET, time_in_force=TimeInForce.IOC, price=None),
-                    "MARKET IOC",
-                ),
+                (replace(good, type=OrderType.MARKET, price=None), "MARKET GTC"),
+                (replace(good, price=None), "a limit order needs a price"),
+                (replace(market(ALICE, "order", Side.BUY), price=Decimal(1)), "takes none"),
                 (replace(good, price=Decimal(0)), "price is out of range"),
                 (replace(good, quantity=Decimal(10) ** 12), "quantity is out of range"),
                 (replace(good, quantity=Decimal("1e-9")), "8 decimal places"),
@@ -418,14 +461,16 @@ def test_a_restart_replays_the_tape_into_the_same_orders_and_fills(
                     await session.sync_books()
                     sell = limit(ALICE, "sell", Side.SELL, "100.5", "3")
                     gone = limit(ALICE, "gone", Side.SELL, "100.9")
+                    expired = ioc(ALICE, "expired", Side.BUY, "50")
                     await venue.submit(sell)
                     await venue.submit(limit(BOB, "buy", Side.BUY, "100.5"))
                     await venue.submit(gone)
                     await venue.cancel(gone.ref, gone.symbol)
-                    before = await take(venue, 3)
+                    await venue.submit(expired)
+                    before = await take(venue, 4)
 
                     # A gateway waiting for updates must not hold up the stop.
-                    waiting = asyncio.create_task(take(venue, 4))
+                    waiting = asyncio.create_task(take(venue, 5))
                     await asyncio.sleep(0.05)
                     process.send_signal(stop)
                     async with asyncio.timeout(5):
@@ -440,12 +485,13 @@ def test_a_restart_replays_the_tape_into_the_same_orders_and_fills(
                     assert await venue.has_order(sell)
                     assert Decimal((await session.state(sell.ref))["filled_quantity"]) == 1
                     assert (await session.state(gone.ref))["state"] == "CANCELED"
+                    assert (await session.state(expired.ref))["state"] == "EXPIRED"
                     assert await session.balances(BOB) == {
                         "BTC": Decimal(1),
                         "USDT": Decimal("-100.5"),
                     }
                     async with SimulatorVenue(url) as new_gateway:
-                        assert await take(new_gateway, 3) == before
+                        assert await take(new_gateway, 4) == before
 
                     await session.sync_books()
                     await venue.submit(limit(BOB, "again", Side.BUY, "100.5", "2"))

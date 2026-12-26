@@ -13,10 +13,18 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
-from typing import Never, Self
+from typing import Literal, Never, Self
 from uuid import UUID
 
-from meridian.engine import LiveEngine, OrderCanceled, OrderFilled, QueueModel, TopOfBookChanged
+from meridian.engine import (
+    LiveEngine,
+    OrderCanceled,
+    OrderExpired,
+    OrderFilled,
+    OrderRejected,
+    QueueModel,
+    TopOfBookChanged,
+)
 from meridian.marketdata import (
     BookSnapshot,
     BookUpdate,
@@ -29,6 +37,7 @@ from meridian.marketdata import (
 from meridian.recorder import exclusive_tape
 from meridian.simulator.messages import (
     CancelUpdate,
+    ExpireUpdate,
     FillUpdate,
     OrderState,
     OrderUpdate,
@@ -81,14 +90,15 @@ class SimulatedOrder:
     id: int
     command: SubmitCommand
     filled: int = 0
-    is_canceled: bool = False
+    ended_as: Literal[OrderState.CANCELED, OrderState.EXPIRED] | None = None
+    """How it ended without filling in full."""
 
     @property
     def state(self) -> OrderState:
         if self.filled == self.command.quantity:
             return OrderState.FILLED
-        if self.is_canceled:
-            return OrderState.CANCELED
+        if self.ended_as is not None:
+            return self.ended_as
         return OrderState.PARTIALLY_FILLED if self.filled else OrderState.ACCEPTED
 
     @property
@@ -370,7 +380,12 @@ class Simulator:
                 case OrderFilled():
                     self._record_fill(offset, timestamp_ns, event)
                 case OrderCanceled():
-                    self._record_cancel(offset, event)
+                    self._record_end(offset, event.order_id, OrderState.CANCELED)
+                case OrderExpired():
+                    self._record_end(offset, event.order_id, OrderState.EXPIRED)
+                case OrderRejected():
+                    # The API checks orders before they reach the Tape, so this is a bug there.
+                    logger.error("The engine rejected an acknowledged order: %s", event)
 
     def _register(self, order_id: int, command: SubmitCommand) -> SimulatedOrder:
         key = (command.account_id, command.venue_client_order_id)
@@ -406,12 +421,18 @@ class Simulator:
             ),
         )
 
-    def _record_cancel(self, offset: int, cancel: OrderCanceled) -> None:
-        key = self._open_orders.pop(cancel.order_id)
-        self._orders[key] = replace(self._orders[key], is_canceled=True)
+    def _record_end(
+        self,
+        offset: int,
+        order_id: int,
+        ended_as: Literal[OrderState.CANCELED, OrderState.EXPIRED],
+    ) -> None:
+        key = self._open_orders.pop(order_id)
+        self._orders[key] = replace(self._orders[key], ended_as=ended_as)
         account_id, venue_client_order_id = key
+        update = CancelUpdate if ended_as is OrderState.CANCELED else ExpireUpdate
         self._publish(
-            offset, CancelUpdate(account_id=account_id, venue_client_order_id=venue_client_order_id)
+            offset, update(account_id=account_id, venue_client_order_id=venue_client_order_id)
         )
 
     def _publish(self, offset: int, update: OrderUpdate) -> None:

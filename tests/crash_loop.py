@@ -28,16 +28,19 @@ from simulator_session import (
     TIMEOUT_SECONDS,
     Session,
     config_for,
+    ioc,
     limit,
+    market,
     start_process,
     until_up,
 )
 
 from meridian._core import TapeReader
-from meridian.engine import LiveEngine, OrderCanceled, OrderFilled, QueueModel
+from meridian.engine import LiveEngine, OrderCanceled, OrderExpired, OrderFilled, QueueModel
 from meridian.gateway.simulator_venue import SimulatorVenue
 from meridian.gateway.venue import (
     CancelReported,
+    ExpiryReported,
     FillReported,
     Side,
     Symbol,
@@ -63,6 +66,8 @@ SEGMENT_BYTES = 64 * 1024
 MAX_TRADING_SECONDS = 1.0
 EARLY_KILL_CHANCE = 0.25
 CANCEL_CHANCE = 0.3
+IOC_CHANCE = 0.2
+MARKET_CHANCE = 0.1
 EMPTIED_LEVEL_CHANCE = 0.2
 MARKET_STEP_SECONDS = 0.002
 MAX_ORDER_PAUSE_SECONDS = 0.004
@@ -205,6 +210,8 @@ class Witness:
                     )
                 case OrderCanceled(order_id=order):
                     updates.append(CancelReported(self.orders[order]))
+                case OrderExpired(order_id=order):
+                    updates.append(ExpiryReported(self.orders[order]))
         return updates
 
 
@@ -370,16 +377,7 @@ class CrashLoop:
                 order = open_orders.pop(random.randrange(len(open_orders)))
                 await venue.cancel(order.ref, order.symbol)
             else:
-                order = replace(
-                    limit(
-                        random.choice((ALICE, BOB)),
-                        self._next_order_id("order"),
-                        random.choice(tuple(Side)),
-                        self._price(990, 1020),
-                        self._size(),
-                    ),
-                    symbol=random.choice(tuple(Symbol)),
-                )
+                order = self._random_order()
                 try:
                     await venue.submit(order)
                 except VenueRejectedError:  # The feed has no current book for it just now.
@@ -388,6 +386,18 @@ class CrashLoop:
                 self._witness.acknowledged.add(order.ref)
                 open_orders.append(order)
             await asyncio.sleep(random.uniform(0, MAX_ORDER_PAUSE_SECONDS))
+
+    def _random_order(self) -> VenueOrder:
+        account, side = random.choice((ALICE, BOB)), random.choice(tuple(Side))
+        order_id, price, size = self._next_order_id("order"), self._price(990, 1020), self._size()
+        kind = random.random()
+        if kind < MARKET_CHANCE:
+            order = market(account, order_id, side, size)
+        elif kind < MARKET_CHANCE + IOC_CHANCE:
+            order = ioc(account, order_id, side, price, size)
+        else:
+            order = limit(account, order_id, side, price, size)
+        return replace(order, symbol=random.choice(tuple(Symbol)))
 
     def _next_order_id(self, kind: str) -> str:
         self._order_count += 1

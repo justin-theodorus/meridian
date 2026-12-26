@@ -1,5 +1,6 @@
 """A live Simulator process on a fake Binance, driven from the test's thread."""
 
+import contextlib
 import sys
 from collections.abc import Callable, Coroutine, Iterator
 from contextlib import contextmanager
@@ -9,12 +10,12 @@ from typing import Any
 
 import httpx
 from anyio.from_thread import BlockingPortal, start_blocking_portal
-from fake_binance import FakeBinance
+from fake_binance import FakeBinance, depth_update
 from processes import running
-from simulator_session import Session, config_for, until_up
+from simulator_session import Session, config_for, submit_until_refused, until_up
 
 from meridian.gateway.simulator_venue import SimulatorVenue
-from meridian.gateway.venue import VenueOrder, VenueOrderRef
+from meridian.gateway.venue import VenueOrder, VenueOrderRef, VenueRejectedError
 
 
 class LiveSimulator:
@@ -52,11 +53,17 @@ class LiveSimulator:
     def send_market(self, *messages: str) -> None:
         self._portal.call(self._binance.send, *messages)
 
+    def lose_book(self) -> None:
+        """Skip some of BTCUSDT's updates, and wait until the Simulator refuses its orders."""
+        self._binance.refuse_snapshots = [(503, {})] * 1000
+        self.send_market(depth_update("BTCUSDT", 110, 110))
+        self._in_session(_wait_until_refused)
+
     def submit(self, order: VenueOrder) -> None:
         """Deliver an order the way a gateway other than the test's would."""
         self._in_session(lambda session: session.venue.submit(order))
 
-    def state(self, ref: VenueOrderRef) -> dict[str, str]:
+    def state(self, ref: VenueOrderRef) -> dict[str, Any]:
         return self._in_session(lambda session: session.state(ref))
 
     def pending_fill_ids(self) -> list[str]:
@@ -82,6 +89,11 @@ class LiveSimulator:
 async def _get_ready(session: Session) -> None:
     await until_up(session.http)
     await session.sync_books()
+
+
+async def _wait_until_refused(session: Session) -> None:
+    with contextlib.suppress(VenueRejectedError):
+        await submit_until_refused(session)
 
 
 @contextmanager

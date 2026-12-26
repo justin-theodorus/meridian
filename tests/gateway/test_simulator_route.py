@@ -114,14 +114,30 @@ def test_cancel_ends_a_resting_order(
     assert exposure(database, ref) == ("0", "0", "0")
 
 
+@pytest.mark.parametrize(
+    "kind", [{"type": "MARKET"}, {"type": "LIMIT", "price": "101", "time_in_force": "IOC"}]
+)
+def test_what_an_immediate_order_cannot_fill_expires(
+    run_gateway: RunGateway,
+    simulator: LiveSimulator,
+    database: GatewayDatabaseUrls,
+    kind: dict[str, str],
+) -> None:
+    with simulator.running(), run_gateway() as [trader]:
+        ref = trader.place({"symbol": "BTCUSDT", "side": "BUY", "quantity": "3", **kind})
+        wait_for(trader, ref, "EXPIRED", "2")
+
+    assert exposure(database, ref) == ("2", "0", "0")
+
+
 def test_order_the_simulator_refuses_is_rejected_with_its_reason(
     run_gateway: RunGateway, simulator: LiveSimulator
 ) -> None:
     with simulator.running(), run_gateway() as [trader]:
-        ref = trader.place({**limit("BUY", "101", "1"), "time_in_force": "IOC"})
-        order = wait_for(trader, ref, "REJECTED")
+        simulator.lose_book()
+        order = wait_for(trader, trader.place(limit("BUY", "101", "1")), "REJECTED")
 
-    assert "does not support LIMIT IOC" in order["reason"]
+    assert "no current book for BTCUSDT" in order["reason"]
 
 
 def test_fills_repeated_by_a_recovered_simulator_are_recorded_once(
