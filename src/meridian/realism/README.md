@@ -1,7 +1,7 @@
 # Simulator realism report
 
 Compares what the Binance testnet did with a Bot's Orders with what the Simulator does with the same
-Orders under each Queue model. The report explains its numbers and what they cannot show. ADR 0017
+Orders under each Queue model. The report explains its numbers and what they cannot show. ADR 0018
 has the reasons behind the comparison.
 
 **No real report has been made yet.** The tests run on a fake testnet, and their numbers say nothing
@@ -28,15 +28,16 @@ Linux). Arrivals, the Tape and the testnet's fills are lined up by the clock.
    ```
 
 3. **Create a new Account** with an HMAC API key from <https://testnet.binance.vision>. Use a Venue
-   account that nothing else trades on. The Account must be new, because the report takes all of its
-   Orders. The commands read the secrets from the terminal, so that they stay out of the shell's
-   history:
+   account that nothing else trades on. It must not back an Account yet, because it can back only
+   one and keeps it for good. For another run on the same Account, skip its creation and give the
+   report `--from` in step 7, because it otherwise takes all of the Account's Orders. The commands
+   read the secrets from the terminal, so that they stay out of the shell's history:
 
    ```sh
    export MERIDIAN_GATEWAY_URL=http://127.0.0.1:8000
    work=$(mktemp -d)
    request() { curl --fail-with-body -sS -b "$work/c" -c "$work/c" -H 'Content-Type: application/json' "$@"; }
-   field() { python3 -c 'import json, sys; print(json.load(sys.stdin)[sys.argv[1]])' "$1"; }
+   field() { python3 -c 'import json, sys; answer = json.load(sys.stdin); print(answer.get(sys.argv[1]) or sys.exit(str(answer)))' "$1"; }
 
    python3 -c '
    import getpass, json, sys
