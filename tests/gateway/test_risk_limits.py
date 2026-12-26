@@ -407,6 +407,41 @@ def test_sell_through_zero_opens_a_short_at_the_fill_price(
     assert is_rejected(trader, limit_order("SELL", "1"))
 
 
+@pytest.mark.parametrize(
+    ("opened", "closing", "mid"), [("BUY", "SELL", "90"), ("SELL", "BUY", "110")]
+)
+def test_orders_that_only_shrink_a_position_pass_the_daily_loss_limit(
+    opened: str,
+    closing: str,
+    mid: str,
+    trader: Trader,
+    fake_venue: FakeVenue,
+    fake_marks: FakeMarks,
+) -> None:
+    trader.set_limits(daily_loss_limit="50")
+    trade(trader, fake_venue, opened, "10", "100")
+    fake_marks.set("BTCUSDT", mid)
+
+    assert is_rejected(trader, limit_order(opened, "1"))
+    assert is_rejected(trader, limit_order(closing, "11"))
+    assert not is_rejected(trader, limit_order(closing, "6"))
+    # With 6 already on order, another 5 could turn the position around.
+    assert is_rejected(trader, limit_order(closing, "5"))
+    assert not is_rejected(trader, limit_order(closing, "4"))
+
+
+def test_unrealized_loss_is_measured_from_average_cost_also_after_a_night(
+    trader: Trader, fake_venue: FakeVenue, fake_marks: FakeMarks
+) -> None:
+    trader.set_limits(daily_loss_limit="50")
+    yesterday = start_of_trading_day() - timedelta(milliseconds=1)
+    trade(trader, fake_venue, "BUY", "10", "100", filled_at=yesterday)
+
+    fake_marks.set("BTCUSDT", "95")
+
+    assert is_rejected(trader, limit_order("BUY", "1"))
+
+
 def test_trading_day_starts_at_midnight_in_singapore(trader: Trader, fake_venue: FakeVenue) -> None:
     trader.set_limits(daily_loss_limit="50")
     today = start_of_trading_day()
