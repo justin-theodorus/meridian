@@ -1,0 +1,104 @@
+"""How order commands are laid out in Tape records.
+
+As with market data (see `meridian.marketdata.tape_codec`), a layout never changes: a new one gets
+a new record type. The record's Tape offset is the order's ID in the engine. Everything is
+little-endian and packed, and a text is its length as u8, then its UTF-8 bytes:
+
+    256 submit           Account ID (16 bytes), Venue client order ID text, symbol text, side u8,
+                         order type u8, time in force u8, price i64, quantity i64
+    257 cancel           symbol text, the order's Tape offset u64
+
+Side is 1 for BUY and 2 for SELL, the only order type is 1 for LIMIT and the only time in force is 1
+for GTC. Prices and quantities are whole multiples of 0.00000001.
+"""
+
+import struct
+from dataclasses import dataclass
+from enum import IntEnum
+from uuid import UUID
+
+from meridian.marketdata import Side
+
+
+class OrderRecordType(IntEnum):
+    SUBMIT = 256
+    CANCEL = 257
+
+
+@dataclass(frozen=True, slots=True)
+class SubmitCommand:
+    """A limit GTC order. Price and quantity are in units of 1e-8."""
+
+    account_id: UUID
+    venue_client_order_id: str
+    symbol: str
+    side: Side
+    price: int
+    quantity: int
+
+
+@dataclass(frozen=True, slots=True)
+class CancelCommand:
+    symbol: str
+    order_id: int
+
+
+type OrderCommand = SubmitCommand | CancelCommand
+
+_SUBMIT_TAIL = struct.Struct("<BBBqq")
+_ORDER_ID = struct.Struct("<Q")
+_ACCOUNT_ID_SIZE = 16
+_LIMIT = 1
+_GTC = 1
+_SIDE_CODES = {Side.BUY: 1, Side.SELL: 2}
+_SIDES = {code: side for side, code in _SIDE_CODES.items()}
+
+
+def encode_order_command(command: OrderCommand) -> tuple[OrderRecordType, bytes]:
+    match command:
+        case SubmitCommand():
+            return OrderRecordType.SUBMIT, b"".join(
+                (
+                    command.account_id.bytes,
+                    _text(command.venue_client_order_id),
+                    _text(command.symbol),
+                    _SUBMIT_TAIL.pack(
+                        _SIDE_CODES[command.side], _LIMIT, _GTC, command.price, command.quantity
+                    ),
+                )
+            )
+        case CancelCommand():
+            return OrderRecordType.CANCEL, _text(command.symbol) + _ORDER_ID.pack(command.order_id)
+
+
+def decode_order_command(record_type: int, payload: bytes) -> OrderCommand:
+    """Rebuild what `encode_order_command` was given. Raises ValueError for anything else."""
+    try:
+        match OrderRecordType(record_type):
+            case OrderRecordType.SUBMIT:
+                client_order_id, position = _read_text(payload, _ACCOUNT_ID_SIZE)
+                symbol, position = _read_text(payload, position)
+                side, order_type, time_in_force, price, quantity = _SUBMIT_TAIL.unpack(
+                    payload[position:]
+                )
+                if (order_type, time_in_force) != (_LIMIT, _GTC):
+                    raise ValueError("not a limit GTC order")
+                account_id = UUID(bytes=payload[:_ACCOUNT_ID_SIZE])
+                return SubmitCommand(
+                    account_id, client_order_id, symbol, _SIDES[side], price, quantity
+                )
+            case OrderRecordType.CANCEL:
+                symbol, position = _read_text(payload, 0)
+                return CancelCommand(symbol, *_ORDER_ID.unpack(payload[position:]))
+    except (struct.error, KeyError, IndexError) as error:
+        raise ValueError(f"malformed payload for record type {record_type}: {error}") from error
+
+
+def _text(value: str) -> bytes:
+    encoded = value.encode()
+    return bytes((len(encoded),)) + encoded
+
+
+def _read_text(payload: bytes, start: int) -> tuple[str, int]:
+    end = start + 1 + payload[start]
+    return payload[start + 1 : end].decode(), end

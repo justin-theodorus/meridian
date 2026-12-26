@@ -32,12 +32,14 @@ gateway = [
 ]
 ledger = [{ include-group = "bus" }, { include-group = "migrations" }]
 recorder = ["httpx>=0.29.0", "websockets>=17.4"]
+simulator = [{ include-group = "recorder" }, "fastapi>=0.168", "uvicorn>=0.58"]
 dev = [
   { include-group = "backtest" },
   { include-group = "cpp" },
   { include-group = "gateway" },
   { include-group = "ledger" },
   { include-group = "recorder" },
+  { include-group = "simulator" },
   "httpx2>=2.18",
   "hypothesis>=6.100",
   "mypy>=1.15",

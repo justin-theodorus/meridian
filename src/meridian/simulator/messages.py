@@ -1,0 +1,95 @@
+"""The live Simulator's HTTP messages, shared by the service and the gateway's adapter.
+
+Decimals travel as strings, so no value passes through a binary float.
+"""
+
+from datetime import datetime
+from decimal import Decimal
+from enum import StrEnum
+from typing import Annotated, Literal
+from uuid import UUID
+
+from pydantic import BaseModel, Field, PlainSerializer
+
+from meridian.marketdata import Side
+
+Amount = Annotated[Decimal, PlainSerializer(lambda value: format(value, "f"), return_type=str)]
+
+
+class OrderState(StrEnum):
+    ACCEPTED = "ACCEPTED"
+    PARTIALLY_FILLED = "PARTIALLY_FILLED"
+    FILLED = "FILLED"
+    CANCELED = "CANCELED"
+
+
+class SubmitRequest(BaseModel):
+    symbol: str
+    side: Side
+    type: str
+    time_in_force: str
+    price: Amount | None
+    quantity: Amount
+    lookup_id: str | None = None
+    """What the last lookup of this order answered, if there was one. See `OrderNotFound`."""
+
+
+class OrderView(BaseModel):
+    symbol: str
+    side: Side
+    price: Amount
+    quantity: Amount
+    filled_quantity: Amount
+    state: OrderState
+
+
+class OrderNotFound(BaseModel):
+    """The Simulator has no such order, and from now on takes one only with this `lookup_id`.
+
+    A submit sent before the lookup cannot carry it, so it is refused however late it arrives.
+    """
+
+    lookup_id: str
+
+
+class Rejection(BaseModel):
+    """The order was refused for good and will never fill."""
+
+    reason: str
+
+
+class FillUpdate(BaseModel):
+    kind: Literal["fill"] = "fill"
+    account_id: UUID
+    venue_client_order_id: str
+    fill_id: str
+    price: Amount
+    quantity: Amount
+    fee: Amount
+    fee_asset: str
+    filled_at: datetime
+
+
+class CancelUpdate(BaseModel):
+    kind: Literal["cancel"] = "cancel"
+    account_id: UUID
+    venue_client_order_id: str
+
+
+type OrderUpdate = FillUpdate | CancelUpdate
+
+
+class UpdateBatch(BaseModel):
+    updates: list[Annotated[OrderUpdate, Field(discriminator="kind")]]
+    cursor: int | None
+    """Asking for the updates after it says that these are dealt with. None if there never were
+    any."""
+
+
+class Balances(BaseModel):
+    """What an Account's fills added to and took from each Asset, so it can be below zero.
+
+    The Simulator does not know what the Account was funded with.
+    """
+
+    balances: dict[str, Amount]

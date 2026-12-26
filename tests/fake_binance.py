@@ -13,7 +13,13 @@ from websockets.http11 import Request, Response
 SYMBOLS = ("BTCUSDT", "ETHUSDT")
 
 
-def depth_update(symbol: str, first: int, last: int) -> str:
+type Levels = list[tuple[str, str]]
+"""Prices and sizes."""
+
+
+def depth_update(
+    symbol: str, first: int, last: int, *, bids: Levels | None = None, asks: Levels | None = None
+) -> str:
     return json.dumps(
         {
             "stream": f"{symbol.lower()}@depth@100ms",
@@ -23,14 +29,17 @@ def depth_update(symbol: str, first: int, last: int) -> str:
                 "s": symbol,
                 "U": first,
                 "u": last,
-                "b": [["100.00", str(last)]],
-                "a": [],
+                "b": [("100.00", str(last))] if bids is None else bids,
+                "a": asks or [],
             },
         }
     )
 
 
-def trade(symbol: str, trade_id: int) -> str:
+def trade(
+    symbol: str, trade_id: int, *, price: str = "100.50000000", size: str = "0.25000000"
+) -> str:
+    """A trade whose aggressor sold."""
     return json.dumps(
         {
             "stream": f"{symbol.lower()}@trade",
@@ -39,8 +48,8 @@ def trade(symbol: str, trade_id: int) -> str:
                 "E": 1_700_000_000_000,
                 "s": symbol,
                 "t": trade_id,
-                "p": "100.50000000",
-                "q": "0.25000000",
+                "p": price,
+                "q": size,
                 "T": 1_700_000_000_000,
                 "m": True,
                 "M": True,
@@ -68,6 +77,8 @@ class FakeBinance:
     snapshots_served: list[str] = field(default_factory=list)
     refuse_snapshots: list[tuple[int, dict[str, str]]] = field(default_factory=list)
     """Status and headers for the next snapshot requests, before they succeed again."""
+    is_ticking: bool = True
+    """Without ticks, only what the test sends reaches the stream."""
     port: int = 0
     _connections: set[ServerConnection] = field(default_factory=set)
 
@@ -80,6 +91,10 @@ class FakeBinance:
                 yield
             finally:
                 ticker.cancel()
+
+    def send(self, *messages: str) -> None:
+        for message in messages:
+            broadcast(self._connections, message)
 
     def disconnect(self) -> None:
         """Cut every connection without a closing handshake, as a network failure does."""
@@ -101,6 +116,8 @@ class FakeBinance:
     async def _tick(self) -> None:
         while True:
             await asyncio.sleep(0.01)
+            if not self.is_ticking:
+                continue
             for symbol in self.venue_sequence:
                 self.venue_sequence[symbol] += 1
                 last = self.venue_sequence[symbol]

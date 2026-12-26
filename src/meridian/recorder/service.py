@@ -10,7 +10,7 @@ from collections.abc import AsyncGenerator, Mapping
 from contextlib import aclosing
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Self
+from typing import Protocol, Self
 from urllib.parse import urlsplit
 
 import httpx
@@ -32,6 +32,18 @@ _REST_TIMEOUT_SECONDS = 10
 _SYNC_CHECK_SECONDS = 0.1
 # Well inside the 10 seconds Docker gives a stopping container, even when the peer is gone.
 _CLOSE_TIMEOUT_SECONDS = 1
+
+
+class FeedReceiver(Protocol):
+    """What becomes of the feed. `Recording` is the recorder's."""
+
+    def on_message(self, raw: bytes, receive_ts_ns: int) -> None: ...
+
+    def on_snapshot(self, symbol: str, raw: bytes, receive_ts_ns: int) -> bool:
+        """Return whether the snapshot resynced the book."""
+
+    def symbols_to_resync(self) -> tuple[str, ...]:
+        """Symbols whose book needs a REST snapshot, and can use one now."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -87,20 +99,26 @@ def _url(env: Mapping[str, str], name: str, default: str, schemes: tuple[str, ..
 async def record(config: RecorderConfig) -> None:
     """Record until cancelled, or until the Tape cannot be written."""
     with Recording.open(config.tape_directory, config.symbols) as recording:
-        resync_needed = asyncio.Event()
         async with asyncio.TaskGroup() as tasks:
-            tasks.create_task(_stream(config, recording, resync_needed))
-            tasks.create_task(_resync(config, recording, resync_needed))
+            tasks.create_task(follow_feed(config, recording))
             tasks.create_task(_sync_tape(recording))
 
 
+async def follow_feed(config: RecorderConfig, receiver: FeedReceiver) -> None:
+    """Hand Binance's messages to `receiver` until cancelled, or until it raises."""
+    resync_needed = asyncio.Event()
+    async with asyncio.TaskGroup() as tasks:
+        tasks.create_task(_stream(config, receiver, resync_needed))
+        tasks.create_task(_resync(config, receiver, resync_needed))
+
+
 async def _stream(
-    config: RecorderConfig, recording: Recording, resync_needed: asyncio.Event
+    config: RecorderConfig, receiver: FeedReceiver, resync_needed: asyncio.Event
 ) -> None:
     async with aclosing(_messages(config)) as messages:
         async for raw in messages:
-            recording.on_message(raw, time.time_ns())
-            if recording.symbols_to_resync():
+            receiver.on_message(raw, time.time_ns())
+            if receiver.symbols_to_resync():
                 resync_needed.set()
 
 
@@ -130,25 +148,25 @@ async def _messages(config: RecorderConfig) -> AsyncGenerator[bytes]:
 
 
 async def _resync(
-    config: RecorderConfig, recording: Recording, resync_needed: asyncio.Event
+    config: RecorderConfig, receiver: FeedReceiver, resync_needed: asyncio.Event
 ) -> None:
     backoff = Backoff(config.initial_backoff_seconds, config.max_backoff_seconds)
     async with httpx.AsyncClient(base_url=config.rest_url, timeout=_REST_TIMEOUT_SECONDS) as rest:
         while True:
             await resync_needed.wait()
             resync_needed.clear()
-            while symbols := recording.symbols_to_resync():
+            while symbols := receiver.symbols_to_resync():
                 retry_after = 0.0
                 for symbol in symbols:
-                    retry_after = await _fetch_snapshot(rest, recording, symbol)
+                    retry_after = await _fetch_snapshot(rest, receiver, symbol)
                     if retry_after:
                         break
-                if recording.symbols_to_resync():
+                if receiver.symbols_to_resync():
                     await asyncio.sleep(max(backoff.next_delay(), retry_after))
             backoff.reset()
 
 
-async def _fetch_snapshot(rest: httpx.AsyncClient, recording: Recording, symbol: str) -> float:
+async def _fetch_snapshot(rest: httpx.AsyncClient, receiver: FeedReceiver, symbol: str) -> float:
     """Try once to resync a symbol; return the seconds Binance asks to wait, 0 unless it refused."""
     try:
         response = await rest.get(
@@ -161,7 +179,7 @@ async def _fetch_snapshot(rest: httpx.AsyncClient, recording: Recording, symbol:
     except httpx.HTTPError as error:
         logger.warning("%s snapshot failed: %r", symbol, error)
         return 0
-    if not recording.on_snapshot(symbol, response.content, time.time_ns()):
+    if not receiver.on_snapshot(symbol, response.content, time.time_ns()):
         logger.warning("%s snapshot was unusable", symbol)
         return 0
     logger.info("Resynced %s from a snapshot", symbol)

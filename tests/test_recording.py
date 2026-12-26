@@ -199,7 +199,7 @@ def test_clock_stepping_back_keeps_the_tape_ordered_and_the_real_receive_time(
 def test_second_recorder_on_the_same_tape_is_refused(tmp_path: Path) -> None:
     with (
         Recording.open(tmp_path / "tape", SYMBOLS),
-        pytest.raises(RuntimeError, match="another recorder"),
+        pytest.raises(RuntimeError, match="another process"),
         Recording.open(tmp_path / "tape", SYMBOLS),
     ):
         pass
