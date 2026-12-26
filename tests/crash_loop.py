@@ -1,8 +1,8 @@
 """Killing a live Simulator over and over while it trades, and checking what each restart rebuilds.
 
 After every kill the whole Tape is fed to an engine that never restarts. Whatever that engine emits,
-and the output hash each symbol has at each Tape offset, is what the Simulator must have reported in every
-one of its lives. Its book must be the one a restart rebuilds.
+and the output hash each symbol has at each Tape offset, is what the Simulator must have reported in
+every one of its lives. Its book must be the one a restart rebuilds.
 """
 
 import asyncio

@@ -150,6 +150,35 @@ def test_an_acknowledged_order_is_on_the_tape_and_names_its_fills(tmp_path: Path
     run(scenario)
 
 
+def test_two_symbols_report_their_updates_in_tape_order_and_a_hash_each(tmp_path: Path) -> None:
+    tape = tmp_path / "tape"
+
+    async def scenario() -> None:
+        async with running(tape) as session:
+            orders = [
+                replace(limit(ALICE, f"o{n}", Side.BUY, "101", "0.01"), symbol=symbol)
+                for n, symbol in enumerate(list(Symbol) * 50)
+            ]
+            await asyncio.gather(*(session.venue.submit(order) for order in orders))
+            matched = await fills(session.venue, len(orders))
+
+            offsets = [int(fill.venue_fill_id.split("-")[0]) for fill in matched]
+            assert offsets == sorted(
+                tape_submits(tape)[order.ref.venue_client_order_id] for order in orders
+            )
+            progress = (await session.http.get("/v1/progress")).raise_for_status().json()
+
+        assert progress["matched_to"] == progress["tape_end"]
+        assert set(progress["symbols"]) == {"BTCUSDT", "ETHUSDT"}
+        hashes = {symbol: each["output_hash"] for symbol, each in progress["symbols"].items()}
+        assert hashes["BTCUSDT"] != hashes["ETHUSDT"]
+        with Simulator.open(tape, list(Symbol)) as restarted:
+            again = restarted.progress().symbols
+            assert {symbol: each.output_hash for symbol, each in again.items()} == hashes
+
+    run(scenario)
+
+
 def test_a_command_that_cannot_reach_the_tape_is_neither_matched_nor_acknowledged(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
