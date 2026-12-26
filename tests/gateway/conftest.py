@@ -8,7 +8,9 @@ from uuid import uuid4
 
 import pytest
 from fastapi.testclient import TestClient
+from message_bus import mock_bus
 from postgres_cluster import PostgresCluster
+from tick_bus import send
 
 from meridian.gateway import GatewaySettings, create_app
 from meridian.gateway.binance_testnet import BinanceTestnet
@@ -224,6 +226,14 @@ def new_trader(signed_in: Callable[[str], TestClient]) -> Callable[[str], Trader
 @pytest.fixture
 def trader(new_trader: Callable[[str], Trader]) -> Trader:
     return new_trader("justin")
+
+
+@pytest.fixture
+def tick_bus() -> Iterator[str]:
+    """Each test needs a topic of its own, so none may share a bus."""
+    with mock_bus() as address:
+        send(address, b"creates the topic, so that a gateway need not wait for it")
+        yield address
 
 
 @pytest.fixture
