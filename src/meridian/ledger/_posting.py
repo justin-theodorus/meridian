@@ -13,7 +13,16 @@ from datetime import datetime
 from decimal import Decimal, localcontext
 from uuid import UUID
 
-from meridian.bus import BusEvent, Connection, FillEvent, VenueGrantEvent, VenueResetEvent
+import psycopg
+
+from meridian.bus import (
+    BusEvent,
+    Connection,
+    FillEvent,
+    InvalidEventError,
+    VenueGrantEvent,
+    VenueResetEvent,
+)
 from meridian.ledger._average_cost import PRECISION, Holding, trade
 from meridian.ledger._journal import Entry, Posting, against_funding, write_entry
 from meridian.ledger._reconciliation_periods import start_period
@@ -22,12 +31,18 @@ from meridian.ledger._scope import set_account_scope
 CONSUMER_NAME = "ledger"
 """Names the Ledger on the bus, and as the creator of the entries it books."""
 
+VENUE_FILL_KEY = "journal_entries_venue_venue_fill_id_key"
+"""The constraint that a Venue's fill is booked once."""
+
 ASSETS = {"BTCUSDT": ("BTC", "USDT"), "ETHUSDT": ("ETH", "USDT")}
 """The coin and the Quote asset of each symbol."""
 
 
 def book_event(connection: Connection, event: BusEvent) -> None:
-    """Book the event's effects in the caller's transaction, which must not have booked it yet."""
+    """Book the event's effects in the caller's transaction, which must not have booked it yet.
+
+    Raises `InvalidEventError` for one that can never be booked; the caller must then roll back.
+    """
     set_account_scope(connection, event.account_id)
     match event:
         case FillEvent():
@@ -37,7 +52,7 @@ def book_event(connection: Connection, event: BusEvent) -> None:
         case VenueResetEvent():
             _book_venue_reset(connection, event)
         case _:
-            raise TypeError(f"the Ledger does not book {event.event_type} events")
+            raise InvalidEventError(f"the Ledger does not book {event.event_type} events")
 
 
 def _entry(
@@ -56,12 +71,19 @@ def _entry(
 
 def _book_fill(connection: Connection, fill: FillEvent) -> None:
     if fill.quantity <= 0 or fill.price <= 0:
-        raise ValueError(f"fill {fill.event_id} has no positive quantity and price")
+        raise InvalidEventError(f"fill {fill.event_id} has no positive quantity and price")
     bought = fill.quantity if fill.side == "BUY" else -fill.quantity
     realized_pnl = _update_position(connection, fill, bought)
     postings = _fill_postings(fill, bought, realized_pnl)
     entry = _entry(fill, "fill", fill.venue, fill.filled_at, fill.venue_fill_id)
-    write_entry(connection, entry, postings)
+    try:
+        write_entry(connection, entry, postings)
+    except psycopg.errors.UniqueViolation as error:
+        if error.diag.constraint_name != VENUE_FILL_KEY:
+            raise
+        raise InvalidEventError(
+            f"fill {fill.event_id} is already booked from another event"
+        ) from error
 
 
 def _book_venue_grant(connection: Connection, grant: VenueGrantEvent) -> None:

@@ -29,6 +29,7 @@ MEASURED = (
     'meridian_order_to_ack_seconds_count{venue="simulator"}',
     'meridian_outbox_publish_delay_seconds_count{topic="fills"}',
     'meridian_event_processing_seconds_count{consumer="ledger"}',
+    'meridian_dead_letters_total{consumer="ledger"}',
     'http_server_request_duration_seconds_count{job="gateway"}',
     "meridian_recorder_messages_total",
     "meridian_recorder_lag_seconds_count",

@@ -2,7 +2,7 @@
 
 import subprocess
 import sys
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -99,7 +99,7 @@ class LedgerService:
 
     def __init__(self, database: LedgerDatabaseUrls, bus: str) -> None:
         self.database = database
-        self._bus = bus
+        self.bus = bus
         self._producer = Producer({"bootstrap.servers": bus})
         # Only asks what the Ledger has committed; it never joins the group.
         self._offsets = Consumer({"bootstrap.servers": bus, "group.id": CONSUMER_NAME})
@@ -109,14 +109,15 @@ class LedgerService:
         # The Ledger can only subscribe to a topic that exists, as in the Compose stack.
         self._producer.list_topics(Topic.FILLS.value, timeout=TIMEOUT_SECONDS)
 
-    def start(self) -> None:
+    def start(self) -> subprocess.Popen[bytes]:
         self._running = running(
             LEDGER_COMMAND,
             "consume",
             MERIDIAN_LEDGER_DATABASE_URL=self.database.app,
-            MERIDIAN_KAFKA_BOOTSTRAP_SERVERS=self._bus,
+            MERIDIAN_KAFKA_BOOTSTRAP_SERVERS=self.bus,
         )
         self._process = self._running.__enter__()
+        return self._process
 
     def kill(self) -> None:
         assert self._running is not None
@@ -132,6 +133,19 @@ class LedgerService:
                 value=encode_event(event),
                 on_delivery=self._note_delivery,
             )
+        assert self._producer.flush(TIMEOUT_SECONDS) == 0
+
+    def deliver_raw(
+        self, account_id: UUID, value: bytes | None, headers: Mapping[str, str] | None = None
+    ) -> None:
+        """Put what need not be an event on the bus, keyed as the Account's."""
+        self._producer.produce(
+            Topic.FILLS.value,
+            key=str(account_id),
+            value=value,
+            headers=dict(headers or {}),
+            on_delivery=self._note_delivery,
+        )
         assert self._producer.flush(TIMEOUT_SECONDS) == 0
 
     def book(self, events: Iterable[BusEvent]) -> None:

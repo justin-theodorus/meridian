@@ -250,7 +250,7 @@
     {
       "id": 5,
       "title": "Failures and restarts",
-      "description": "Times in the last 5 minutes that a Venue's stream failed, the relay lost its database or the bus, or a service restarted. The Ledger restarts on any failure.",
+      "description": "Times in the last 5 minutes that a Venue's stream failed, the relay lost its database or the bus, or a service restarted. The Ledger restarts on any failure that an event did not cause.",
       "type": "timeseries",
       "datasource": {
         "type": "prometheus",
@@ -474,6 +474,60 @@
       "fieldConfig": {
         "defaults": {
           "unit": "s",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 10,
+      "title": "Dead letters",
+      "description": "Messages a consumer moved to the dead-letter topic in the last 5 minutes, because they can never be applied, and how many the topic holds in all. The books miss each of these.",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 36,
+        "w": 24,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum by (consumer, topic) (increase(meridian_dead_letters_total[5m]))",
+          "legendFormat": "{{consumer}} from {{topic}}"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum(clamp_min(redpanda_kafka_max_offset{redpanda_namespace=\"kafka\", redpanda_topic=\"dead-letters\"}, 0))",
+          "legendFormat": "on the topic in all"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
           "min": 0
         },
         "overrides": []

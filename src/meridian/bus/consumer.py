@@ -10,6 +10,7 @@ from opentelemetry.trace import SpanKind
 from prometheus_client import Histogram
 from psycopg.rows import DictRow, dict_row
 
+from meridian.bus.dead_letters import UNUSABLE, DeadLetterProducer
 from meridian.bus.events import BusEvent, Topic, decode_event
 from meridian.telemetry import span
 
@@ -48,6 +49,9 @@ class IdempotentConsumer:
     `handle` runs inside the transaction that records the event ID, so the effects it writes through
     the given connection and that record commit together or not at all. The bus is told only
     afterwards, so a crash at any point leads to redelivery, never to a lost event.
+
+    A message that is no valid event, or that `handle` refuses with `InvalidEventError`, goes to the
+    dead-letter topic with none of its effects, and later events are applied without it.
     """
 
     def __init__(
@@ -61,16 +65,13 @@ class IdempotentConsumer:
     ) -> None:
         """`name` identifies the consumer on the bus and in `processed_events`; never change it."""
         self._name = name
-        self._topics = [topic.value for topic in topics]
+        self._topics = topics
         self._handle = handle
         self._bootstrap_servers = bootstrap_servers
         self._database_url = database_url
 
     def run(self) -> None:
-        """Consume until something raises, including `handle`; running again resumes safely.
-
-        An invalid event raises too, so it blocks its consumer instead of being skipped.
-        """
+        """Consume until anything but an unusable event raises; running again resumes safely."""
         consumer = Consumer(
             {
                 "bootstrap.servers": self._bootstrap_servers,
@@ -81,8 +82,9 @@ class IdempotentConsumer:
                 "on_commit": _log_failed_commit,
             }
         )
+        dead_letters = DeadLetterProducer(self._name, self._topics, self._bootstrap_servers)
         try:
-            consumer.subscribe(self._topics)
+            consumer.subscribe([topic.value for topic in self._topics])
             with psycopg.Connection[DictRow].connect(
                 self._database_url, autocommit=True, row_factory=dict_row
             ) as connection:
@@ -92,9 +94,13 @@ class IdempotentConsumer:
                         continue
                     if error := message.error():
                         raise KafkaException(error)
-                    self._receive(connection, message)
+                    try:
+                        self._receive(connection, message)
+                    except UNUSABLE as refusal:
+                        dead_letters.add(message, refusal)
                     consumer.commit(message=message)
         finally:
+            dead_letters.close()
             consumer.close()
 
     def _receive(self, connection: Connection, message: Message) -> None:

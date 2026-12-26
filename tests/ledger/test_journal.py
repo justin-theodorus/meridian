@@ -10,9 +10,10 @@ import psycopg
 import pytest
 from processes import TIMEOUT_SECONDS
 
+from meridian.bus import BusEvent
 from meridian.ledger import CONSUMER_NAME
 
-from .service import LEDGER_COMMAND, LedgerDatabaseUrls, LedgerService, fill, grant
+from .service import LEDGER_COMMAND, LedgerDatabaseUrls, LedgerService, fill, grant, reset
 
 ACCOUNT_SCOPED_TABLES = (
     "ledger_accounts",
@@ -162,6 +163,56 @@ def test_entry_names_its_source_event_and_venue_fill(
             *(CONSUMER_NAME, event.filled_at),
         )
     ]
+
+
+def test_every_entry_from_the_bus_names_the_ledger_and_its_event(
+    ledger: LedgerService, account_id: UUID
+) -> None:
+    events: list[BusEvent] = [
+        grant(account_id, USDT="1000"),
+        fill(account_id, "BUY", "1", "100"),
+        reset(account_id, USDT="500"),
+    ]
+    ledger.book(events)
+
+    assert ledger.query(
+        """
+        SELECT kind, created_by, source_event_id FROM journal_entries
+        WHERE owner_account_id = %s ORDER BY id
+        """,
+        account_id,
+    ) == [
+        (kind, CONSUMER_NAME, event.event_id)
+        for kind, event in zip(("venue_grant", "fill", "venue_reset"), events, strict=True)
+    ]
+
+
+@pytest.mark.parametrize(
+    ("source_event_id", "created_by", "error"),
+    [
+        (None, "ledger", psycopg.errors.NotNullViolation),
+        (uuid4(), None, psycopg.errors.NotNullViolation),
+        (uuid4(), "", psycopg.errors.CheckViolation),
+        (uuid4(), "  ", psycopg.errors.CheckViolation),
+    ],
+    ids=["no-event", "no-creator", "empty-creator", "blank-creator"],
+)
+def test_entry_without_a_creator_or_source_event_is_refused(
+    source_event_id: UUID | None,
+    created_by: str | None,
+    error: type[Exception],
+    app: psycopg.Connection,
+    account_id: UUID,
+) -> None:
+    with pytest.raises(error):
+        app.execute(
+            """
+            INSERT INTO journal_entries
+                (owner_account_id, source_event_id, kind, created_by, occurred_at)
+            VALUES (%s, %s, 'cash_movement', %s, now())
+            """,
+            (account_id, source_event_id, created_by),
+        )
 
 
 def test_one_accounts_rows_are_invisible_and_closed_to_another(

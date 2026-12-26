@@ -101,6 +101,11 @@ for _ in $(seq 30); do
 done
 [ "$(holdings)" = "BTC=0.1 USDT=-10.1" ] || fail "the Ledger booked '$(holdings)'"
 
+docker compose exec -T redpanda rpk topic produce fills --key "$account_id" <<<'not an event'
+dead_letter=$(docker compose exec -T redpanda \
+  timeout 60 rpk topic consume dead-letters --num 1 --offset start --format '%k %v') || true
+[ "$dead_letter" = "$account_id not an event" ] || fail "the dead-letter topic holds '$dead_letter'"
+
 [ "$(as_bot "$account/balances")" = 200 ] || fail "the balances could not be read: $(cat "$work/body")"
 held=$(python3 -c 'import json, sys; print(*(b["asset"] + "=" + b["holding"] for b in json.load(sys.stdin)))' <"$work/body")
 [ "$held" = "BTC=0.1 USDT=-10.1" ] || fail "the gateway returned the balances '$held'"
