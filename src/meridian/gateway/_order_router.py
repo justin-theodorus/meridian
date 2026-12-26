@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Collection, Mapping
 from contextlib import aclosing, asynccontextmanager
 from dataclasses import dataclass
@@ -11,11 +12,13 @@ from functools import partial
 from uuid import UUID
 
 import psycopg
+from opentelemetry.trace import SpanKind, Status, StatusCode
 from psycopg.rows import DictRow
 
 from meridian.gateway._account_reader import VENUE_ORDER_COLUMNS, venue_order
 from meridian.gateway._exposure import lock_exposure, lock_exposures, save_exposure, trading_day_of
 from meridian.gateway._kill_switch_state import hold_kill_switches, is_blocked
+from meridian.gateway._metrics import ORDER_SENDS, ORDER_TO_ACK, VENUE_STREAM_FAILURES, SendOutcome
 from meridian.gateway._order_status import (
     FINAL_STATUSES,
     OrderStatus,
@@ -40,6 +43,7 @@ from meridian.gateway.venue import (
     VenueRejectedError,
     VenueUpdate,
 )
+from meridian.telemetry import span
 
 RETRY_SECONDS = 1.0
 VENUE_TIMEOUT_SECONDS = 10.0
@@ -69,6 +73,8 @@ class _OrderState:
     quantity: Decimal
     filled_quantity: Decimal
     is_acknowledged: bool
+    traceparent: str | None
+    """Of its submit. None for an Order from before there were traces."""
 
 
 class OrderRouter:
@@ -112,8 +118,38 @@ class OrderRouter:
         if venue not in self._adapters:
             raise VenueNotConnectedError(venue)
 
-    async def send(self, venue: Venue, order: VenueOrder) -> bool:
-        """Place a saved Order and record the Venue's answer. False means there was none."""
+    async def send(
+        self,
+        venue: Venue,
+        order: VenueOrder,
+        *,
+        traceparent: str | None = None,
+        received_at: float | None = None,
+    ) -> bool:
+        """Place a saved Order and record the Venue's answer. False means there was none.
+
+        `traceparent` continues that trace instead of the current one. `received_at` is when the
+        submit arrived, by `time.perf_counter`.
+        """
+        with span(
+            "send Order",
+            kind=SpanKind.CLIENT,
+            parent=traceparent,
+            attributes={
+                "meridian.order_id": order.ref.venue_client_order_id,
+                "meridian.venue": venue.value,
+            },
+        ) as sending:
+            outcome = await self._place(venue, order, received_at)
+            sending.set_attribute("meridian.outcome", outcome)
+            if outcome is SendOutcome.UNKNOWN:
+                sending.set_status(Status(StatusCode.ERROR))
+        ORDER_SENDS.labels(venue.value, outcome).inc()
+        return outcome is not SendOutcome.UNKNOWN
+
+    async def _place(
+        self, venue: Venue, order: VenueOrder, received_at: float | None
+    ) -> SendOutcome:
         ref = order.ref
         is_acknowledged = False
         try:
@@ -123,12 +159,12 @@ class OrderRouter:
         except VenueRejectedError as rejection:
             reason = rejection.reason
             await _save_when_possible(ref, lambda: self._reject(ref, reason))
-            return True
+            return SendOutcome.REJECTED
         except Exception:
             logger.exception("Order %s: the outcome of its send is unknown", ref)
             self._unanswered[ref] = order
-        await self._finish_send(venue, ref, is_acknowledged)
-        return is_acknowledged
+        await self._finish_send(venue, ref, is_acknowledged, received_at)
+        return SendOutcome.ACCEPTED if is_acknowledged else SendOutcome.UNKNOWN
 
     async def cancel(self, venue: Venue, ref: VenueOrderRef, symbol: Symbol) -> None:
         """Pass on a saved cancel request. A failure is logged; the caller may ask again."""
@@ -170,19 +206,20 @@ class OrderRouter:
         try:
             async with asyncio.timeout(VENUE_TIMEOUT_SECONDS):
                 is_placed = await self._adapters[venue].has_order(order)
-            if not is_placed and not await self._prepare_resend(ref):
-                return True
+            resend = None if is_placed else await self._prepare_resend(ref)
         except Exception:
             logger.exception("Order %s: its lookup failed; will look it up again", ref)
             return False
         if is_placed:
             await self._finish_send(venue, ref, is_acknowledged=True)
             return True
+        if resend is None:
+            return True
         logger.warning("Order %s: %s does not have it; sending it again", ref, venue)
-        return await self.send(venue, order)
+        return await self.send(venue, order, traceparent=resend.traceparent)
 
-    async def _prepare_resend(self, ref: VenueOrderRef) -> bool:
-        """Say whether to resend an Order its Venue lacks.
+    async def _prepare_resend(self, ref: VenueOrderRef) -> _OrderState | None:
+        """Return an Order its Venue lacks if it is to be sent again.
 
         One with a cancel requested ends here, and so does one that a Kill switch blocks.
         """
@@ -191,19 +228,27 @@ class OrderRouter:
             is_halted = await is_blocked(connection, ref.account_id)
             order = await _lock_order(connection, ref)
             if order is None or order.is_acknowledged:
-                return False
+                return None
             if order.status is OrderStatus.PENDING_CANCEL or (
                 is_halted and order.status is OrderStatus.PENDING_SEND
             ):
                 reason = "canceled before it was placed"
                 await _save(connection, ref, order, OrderStatus.CANCELED, reason=reason)
-                return False
-            return order.status is OrderStatus.PENDING_SEND
+                return None
+            return order if order.status is OrderStatus.PENDING_SEND else None
 
-    async def _finish_send(self, venue: Venue, ref: VenueOrderRef, is_acknowledged: bool) -> None:
+    async def _finish_send(
+        self,
+        venue: Venue,
+        ref: VenueOrderRef,
+        is_acknowledged: bool,
+        received_at: float | None = None,
+    ) -> None:
         async def finish() -> None:
             # A cancel requested mid-send may have reached the Venue before the Order did.
             order = await self._save_send(ref, is_acknowledged)
+            if is_acknowledged and received_at is not None:
+                ORDER_TO_ACK.labels(venue.value).observe(time.perf_counter() - received_at)
             if order is not None and order.status is OrderStatus.PENDING_CANCEL:
                 await self.cancel(venue, ref, order.symbol)
 
@@ -237,6 +282,7 @@ class OrderRouter:
                 logger.warning("The update stream of %s ended; reconnecting", venue)
             except Exception:
                 logger.exception("The update stream of %s failed; reconnecting", venue)
+                VENUE_STREAM_FAILURES.labels(venue.value).inc()
             await asyncio.sleep(RETRY_SECONDS)
 
     async def _record(self, venue: Venue, update: VenueUpdate) -> None:
@@ -251,15 +297,20 @@ class OrderRouter:
             if order is None:
                 logger.error("%s reported an unknown Order: %s", venue, update)
                 return
-            match update:
-                case FillReported():
-                    await _record_fill(connection, venue, order, update)
-                case CancelReported(reason=reason):
-                    await _record_end(
-                        connection, update.ref, order, OrderStatus.CANCELED, reason=reason
-                    )
-                case ExpiryReported():
-                    await _record_end(connection, update.ref, order, OrderStatus.EXPIRED)
+            with span(
+                f"record {type(update).__name__}",
+                parent=order.traceparent,
+                attributes={"meridian.order_id": str(order.id), "meridian.venue": venue.value},
+            ):
+                match update:
+                    case FillReported():
+                        await _record_fill(connection, venue, order, update)
+                    case CancelReported(reason=reason):
+                        await _record_end(
+                            connection, update.ref, order, OrderStatus.CANCELED, reason=reason
+                        )
+                    case ExpiryReported():
+                        await _record_end(connection, update.ref, order, OrderStatus.EXPIRED)
 
     async def _record_reset(self, venue: Venue, reset: ResetReported) -> None:
         account_id = reset.account_id
@@ -342,7 +393,7 @@ async def _read_unacknowledged(connection: Connection, account_id: UUID) -> list
 
 
 _STATE_COLUMNS = """id, symbol, side, status, quantity, filled_quantity,
-    acknowledged_at IS NOT NULL AS is_acknowledged"""
+    acknowledged_at IS NOT NULL AS is_acknowledged, traceparent"""
 
 
 async def _lock_open_orders(
@@ -403,6 +454,7 @@ def _order_state(row: DictRow) -> _OrderState:
         quantity=row["quantity"],
         filled_quantity=row["filled_quantity"],
         is_acknowledged=row["is_acknowledged"],
+        traceparent=row["traceparent"],
     )
 
 

@@ -33,6 +33,7 @@ from meridian.ledger.reconciliation import (
     read_reconciliation,
     reconcile,
 )
+from meridian.telemetry import FASTAPI_TELEMETRY_OFF, HttpTelemetry, telemetry
 
 # Shorter than the gateway waits for an answer.
 CONNECTION_TIMEOUT_SECONDS = 3.0
@@ -55,13 +56,14 @@ def create_app(database_url: str | None = None) -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
-        with pool:
+        with telemetry("ledger-api"), pool:
             pool.wait()
             with pool.connection() as connection:
                 refuse_role_that_escapes_isolation(connection)
             yield
 
-    app = FastAPI(title="Meridian Ledger", lifespan=lifespan)
+    app = FastAPI(title="Meridian Ledger", lifespan=lifespan, telemetry=FASTAPI_TELEMETRY_OFF)
+    app.add_middleware(HttpTelemetry)
     app.state.pool = pool
     app.include_router(router)
     app.add_api_route("/healthz", _health, include_in_schema=False)

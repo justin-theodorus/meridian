@@ -6,6 +6,7 @@ import os
 import signal
 
 from meridian.simulator.service import SimulatorConfig, serve
+from meridian.telemetry import telemetry
 
 
 async def _run(config: SimulatorConfig) -> None:
@@ -22,7 +23,8 @@ def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
     # Two lines for every snapshot and every poll otherwise.
     logging.getLogger("httpx").setLevel(logging.WARNING)
-    asyncio.run(_run(SimulatorConfig.from_env(os.environ)))
+    with telemetry("simulator"):
+        asyncio.run(_run(SimulatorConfig.from_env(os.environ)))
 
 
 if __name__ == "__main__":

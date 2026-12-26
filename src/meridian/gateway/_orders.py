@@ -43,6 +43,7 @@ from meridian.gateway.venue import (
     VenueOrder,
     VenueOrderRef,
 )
+from meridian.telemetry import current_traceparent, describe_span, received_at
 
 DEFAULT_PAGE = 100
 MAX_PAGE = 500
@@ -127,6 +128,7 @@ Marks = Annotated[MarkSource, Depends(_mark_source)]
 
 @router.post("", status_code=status.HTTP_201_CREATED, response_model=Order)
 async def submit_order(
+    request: Request,
     account_id: UUID,
     body: NewOrder,
     idempotency_key: IdempotencyKey,
@@ -173,9 +175,12 @@ async def submit_order(
             opened = exposure.with_opened(order.side, order.quantity)
             await save_exposure(connection, account_id, opened)
         await record_order_change(connection, account_id, order.id)
+    describe_span(account_id=account_id, order_id=order.id)
     if breach is not None:
         return _json(answer, status.HTTP_201_CREATED)
-    background.add_task(order_router.send, venue, _venue_order(account_id, order))
+    background.add_task(
+        order_router.send, venue, _venue_order(account_id, order), received_at=received_at(request)
+    )
     return _json(answer, status.HTTP_201_CREATED)
 
 
@@ -238,6 +243,7 @@ async def cancel_order(
         current = await cursor.fetchone()
         if current is None:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "Order not found")
+        describe_span(account_id=account_id, order_id=order_id)
         check_transition(order_id, current.status, OrderStatus.PENDING_CANCEL)
         order_router.require_connected(venue)
         await cursor.execute(
@@ -319,12 +325,12 @@ async def _insert(
         INSERT INTO orders (
             id, account_id, venue_client_order_id, idempotency_key, request_hash, response_status,
             response_body, symbol, side, type, time_in_force, price, quantity, status, reason,
-            acknowledged_at, created_at, updated_at)
+            acknowledged_at, created_at, updated_at, traceparent)
         VALUES (
             %(id)s, %(account_id)s, %(venue_client_order_id)s, %(idempotency_key)s,
             %(request_hash)s, %(response_status)s, %(response_body)s, %(symbol)s, %(side)s,
             %(type)s, %(time_in_force)s, %(price)s, %(quantity)s, %(status)s, %(reason)s,
-            %(acknowledged_at)s, %(created_at)s, %(updated_at)s)
+            %(acknowledged_at)s, %(created_at)s, %(updated_at)s, %(traceparent)s)
         ON CONFLICT (account_id, idempotency_key) DO NOTHING
         """,
         {
@@ -347,6 +353,7 @@ async def _insert(
             "acknowledged_at": order.created_at if order.status is OrderStatus.REJECTED else None,
             "created_at": order.created_at,
             "updated_at": order.updated_at,
+            "traceparent": current_traceparent(),
         },
     )
     return cursor.rowcount == 1

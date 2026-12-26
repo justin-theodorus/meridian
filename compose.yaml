@@ -13,6 +13,9 @@ x-ledger-image: &ledger-image
     context: .
     dockerfile: deploy/ledger.Dockerfile
 
+# Metrics have no authentication, so this port is never published to the host.
+x-metrics-port: &metrics-port 9464
+
 x-redpanda-image: &redpanda-image
   image: redpandadata/redpanda:v26.3.2
 
@@ -58,6 +61,8 @@ services:
       MERIDIAN_SIMULATOR_URL: http://simulator:8100
       # For ticks only. The gateway starts and takes Orders without the bus.
       MERIDIAN_KAFKA_BOOTSTRAP_SERVERS: redpanda:9092
+      MERIDIAN_METRICS_PORT: *metrics-port
+      OTEL_EXPORTER_OTLP_ENDPOINT: &traces-url http://tempo:4318
     ports:
       - "127.0.0.1:${GATEWAY_PORT:-8000}:8000"
     healthcheck:
@@ -81,6 +86,7 @@ services:
       MERIDIAN_SIMULATOR_QUEUE_MODEL:
       # For ticks only. The Simulator matches orders without the bus.
       MERIDIAN_KAFKA_BOOTSTRAP_SERVERS: redpanda:9092
+      MERIDIAN_METRICS_PORT: *metrics-port
     volumes:
       - simulator:/data
 
@@ -92,6 +98,8 @@ services:
     environment:
       MERIDIAN_GATEWAY_RELAY_DATABASE_URL: postgresql://gateway_relay:${GATEWAY_RELAY_PASSWORD}@gateway-db/gateway
       MERIDIAN_KAFKA_BOOTSTRAP_SERVERS: redpanda:9092
+      MERIDIAN_METRICS_PORT: *metrics-port
+      OTEL_EXPORTER_OTLP_ENDPOINT: *traces-url
     depends_on:
       gateway-migrate: { condition: service_completed_successfully }
       redpanda-topics: { condition: service_completed_successfully }
@@ -169,6 +177,8 @@ services:
     environment:
       MERIDIAN_LEDGER_DATABASE_URL: postgresql://ledger_app:${LEDGER_APP_PASSWORD}@ledger-db/ledger
       MERIDIAN_KAFKA_BOOTSTRAP_SERVERS: redpanda:9092
+      MERIDIAN_METRICS_PORT: *metrics-port
+      OTEL_EXPORTER_OTLP_ENDPOINT: *traces-url
     depends_on:
       ledger-migrate: { condition: service_completed_successfully }
       redpanda-topics: { condition: service_completed_successfully }
@@ -181,6 +191,7 @@ services:
     command: ["uvicorn", "--factory", "meridian.ledger.api:create_app", "--host", "0.0.0.0", "--port", "8200"]
     environment:
       MERIDIAN_LEDGER_DATABASE_URL: postgresql://ledger_app:${LEDGER_APP_PASSWORD}@ledger-db/ledger
+      MERIDIAN_METRICS_PORT: *metrics-port
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request as r; r.urlopen('http://127.0.0.1:8200/healthz')"]
       interval: 5s
@@ -188,6 +199,51 @@ services:
       start_interval: 1s
     depends_on:
       ledger-migrate: { condition: service_completed_successfully }
+
+  # Keeps the traces. Services go on without it and drop theirs.
+  tempo:
+    image: grafana/tempo:3.1.2
+    restart: unless-stopped
+    command: ["-target=all", "-config.file=/etc/tempo.yaml"]
+    volumes:
+      - tempo:/var/tempo
+      - ./deploy/tempo/tempo.yaml:/etc/tempo.yaml:ro
+
+  # Neither Tempo nor Prometheus has authentication, so they are reached only through Grafana.
+  prometheus:
+    image: prom/prometheus:v3.17.0
+    restart: unless-stopped
+    volumes:
+      - prometheus:/prometheus
+      - ./deploy/prometheus:/etc/prometheus:ro
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9090/-/ready"]
+      interval: 5s
+      start_period: 30s
+      start_interval: 1s
+
+  # The dashboards, on this host only and behind a sign-in as `admin`.
+  grafana:
+    image: grafana/grafana:13.4.1
+    restart: unless-stopped
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?see .env.example}
+      # Grafana's own metrics would need no sign-in.
+      GF_METRICS_ENABLED: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+    ports:
+      - "127.0.0.1:${GRAFANA_PORT:-3000}:3000"
+    volumes:
+      - grafana:/var/lib/grafana
+      - ./deploy/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./deploy/grafana/dashboards:/etc/grafana/dashboards:ro
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3000/api/health"]
+      interval: 5s
+      start_period: 60s
+      start_interval: 1s
 
   # The Operator CLI: `docker compose run --rm gateway-cli create-user <username> --role user`.
   gateway-cli:
@@ -207,3 +263,7 @@ volumes:
 
   ledger-db:
   redpanda:
+
+  tempo:
+  prometheus:
+  grafana:

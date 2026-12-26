@@ -1,6 +1,11 @@
 """The event bus: the events Meridian's services exchange, and how to consume them exactly once."""
 
-from meridian.bus.consumer import CREATE_PROCESSED_EVENTS, Connection, IdempotentConsumer
+from meridian.bus.consumer import (
+    CREATE_PROCESSED_EVENTS,
+    TRACEPARENT_HEADER,
+    Connection,
+    IdempotentConsumer,
+)
 from meridian.bus.events import (
     BusEvent,
     FillEvent,
@@ -15,6 +20,7 @@ from meridian.bus.ticks import Tick, TickLevel, TickTrade, decode_tick, encode_t
 
 __all__ = [
     "CREATE_PROCESSED_EVENTS",
+    "TRACEPARENT_HEADER",
     "BusEvent",
     "Connection",
     "FillEvent",

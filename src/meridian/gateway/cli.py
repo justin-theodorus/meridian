@@ -20,6 +20,7 @@ from meridian.gateway._credentials import (
 from meridian.gateway._relay import relay_outbox
 from meridian.gateway._sessions import Role
 from meridian.postgres import upgrade_to_head
+from meridian.telemetry import telemetry
 
 
 class CommandError(Exception):
@@ -92,7 +93,8 @@ def relay() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
     # Without a handler, the first process of a container ignores SIGTERM.
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
-    relay_outbox(database_url, bootstrap_servers)
+    with telemetry("gateway-relay"):
+        relay_outbox(database_url, bootstrap_servers)
 
 
 def read_password() -> str:

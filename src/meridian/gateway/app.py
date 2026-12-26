@@ -44,6 +44,7 @@ from meridian.gateway.marks import MarkSource, NoMarks
 from meridian.gateway.settings import GatewaySettings
 from meridian.gateway.simulator_venue import SimulatorVenue
 from meridian.gateway.venue import Venue, VenueAdapter, VenueRecordKeeper, VenueResetPendingError
+from meridian.telemetry import FASTAPI_TELEMETRY_OFF, HttpTelemetry, telemetry
 
 
 def create_app(
@@ -80,18 +81,20 @@ def create_app(
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         await database.open()
         try:
-            async with (
-                ledger,
-                simulator or nullcontext(),
-                nullcontext() if tick_feed is None else tick_feed.running(),
-                open_order_canceler.running(),
-                order_router.running(),
-            ):
-                yield
+            with telemetry("gateway"):
+                async with (
+                    ledger,
+                    simulator or nullcontext(),
+                    nullcontext() if tick_feed is None else tick_feed.running(),
+                    open_order_canceler.running(),
+                    order_router.running(),
+                ):
+                    yield
         finally:
             await database.close()
 
-    app = FastAPI(title="Meridian gateway", lifespan=lifespan)
+    app = FastAPI(title="Meridian gateway", lifespan=lifespan, telemetry=FASTAPI_TELEMETRY_OFF)
+    app.add_middleware(HttpTelemetry)
     app.state.settings = settings
     app.state.database = database
     app.state.order_router = order_router

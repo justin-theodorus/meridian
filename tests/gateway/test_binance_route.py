@@ -12,6 +12,7 @@ from uuid import UUID
 import psycopg
 import pytest
 from fastapi.testclient import TestClient
+from prometheus_client import REGISTRY
 
 from meridian.gateway._order_router import OrderRouter
 from meridian.gateway.binance_testnet import (
@@ -118,6 +119,20 @@ def test_what_happened_while_the_stream_was_down_is_recorded_once(
         wait_for(trader, canceled, "CANCELED", "0.2")
 
     assert len(recorded_fills(database, filled)) == 5
+
+
+def test_broken_stream_is_counted_as_a_failure(
+    run_gateway: RunGateway, fake_binance: FakeBinance
+) -> None:
+    def failures() -> float:
+        labels = {"venue": "binance_testnet"}
+        return REGISTRY.get_sample_value("meridian_venue_stream_failures_total", labels) or 0
+
+    with run_gateway() as trader:
+        place(trader, fake_binance)
+        before = failures()
+        fake_binance.send_raw(json.dumps({"event": {"e": "executionReport"}}))
+        wait_until(lambda: failures() > before, "the failure to be counted")
 
 
 def test_what_happened_while_no_gateway_ran_is_recorded(
