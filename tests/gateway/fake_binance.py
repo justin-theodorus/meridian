@@ -141,13 +141,22 @@ class FakeBinance(ThreadingHTTPServer):
             self._streams.clear()
         for connection in connections:
             if announced:
-                connection.send(json.dumps({"event": {"e": "serverShutdown", "E": _now_ms()}}))
+                self._send(
+                    connection, json.dumps({"event": {"e": "serverShutdown", "E": _now_ms()}})
+                )
             else:
                 connection.close()
 
     def send_raw(self, message: str) -> None:
         for connection in list(self._streams):
+            self._send(connection, message)
+
+    def _send(self, connection: ServerConnection, message: str) -> None:
+        try:
             connection.send(message)
+        except ConnectionClosed:
+            # A gateway that just stopped. Its stream misses this, as at Binance.
+            self._streams.pop(connection, None)
 
     def order(self, client_order_id: str) -> BinanceOrder:
         """The newest order with this client order ID."""
@@ -384,7 +393,7 @@ class FakeBinance(ThreadingHTTPServer):
         for connection, api_key in list(self._streams.items()):
             if api_key == order.api_key:
                 for each in (event, position):
-                    connection.send(json.dumps({"subscriptionId": 0, "event": each}))
+                    self._send(connection, json.dumps({"subscriptionId": 0, "event": each}))
 
 
 def _now_ms() -> int:
