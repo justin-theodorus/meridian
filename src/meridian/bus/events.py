@@ -15,8 +15,15 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, PlainSerializer, TypeAdapter
 
-# Exact and never in exponent form, unlike str(Decimal).
-Amount = Annotated[Decimal, PlainSerializer(lambda value: format(value, "f"), return_type=str)]
+# Exact and never in exponent form, unlike str(Decimal). The limits are far beyond any real amount
+# and keep the Ledger's arithmetic, which has 200 digits, exact.
+Amount = Annotated[
+    Decimal,
+    Field(max_digits=64, decimal_places=32),
+    PlainSerializer(lambda value: format(value, "f"), return_type=str),
+]
+# Short enough for a Postgres index, and without the one character that its text cannot hold.
+Name = Annotated[str, Field(max_length=200, pattern=r"^[^\x00]*$")]
 Symbol = Literal["BTCUSDT", "ETHUSDT"]
 Side = Literal["BUY", "SELL"]
 
@@ -27,6 +34,8 @@ class Topic(StrEnum):
     """All a Venue does to an Account's balances, in one order: fills, Venue grants and resets."""
     TICKS = "ticks"
     """The market, keyed by symbol."""
+    DEAD_LETTERS = "dead-letters"
+    """What a consumer could never apply; see `meridian.bus.dead_letters`."""
 
 
 class _Event(BaseModel):
@@ -72,13 +81,13 @@ class FillEvent(_Event):
     order_id: UUID
     symbol: Symbol
     side: Side
-    venue: str
-    venue_fill_id: str
+    venue: Name
+    venue_fill_id: Name
     """Unique per Venue; what Reconciliation matches fills by."""
     price: Amount
     quantity: Amount
     fee: Amount
-    fee_asset: str
+    fee_asset: Name
     filled_at: datetime
 
 
@@ -86,8 +95,8 @@ class VenueGrantEvent(_Event):
     """What an external Venue gave the Account, its only source of funds (ADR 0007)."""
 
     event_type: Literal["venue_granted"] = "venue_granted"
-    venue: str
-    balances: dict[str, Amount]
+    venue: Name
+    balances: dict[Name, Amount]
     """Amount per Asset, without Assets the Account holds nothing of."""
     granted_at: datetime
 
@@ -100,8 +109,8 @@ class VenueResetEvent(_Event):
     """
 
     event_type: Literal["venue_reset"] = "venue_reset"
-    venue: str
-    balances: dict[str, Amount]
+    venue: Name
+    balances: dict[Name, Amount]
     """The new grant: amount per Asset, without Assets the Account holds nothing of."""
     granted_at: datetime
     """When the reset was detected. The Venue does not say when it happened."""

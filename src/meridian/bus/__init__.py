@@ -6,6 +6,7 @@ from meridian.bus.consumer import (
     Connection,
     IdempotentConsumer,
 )
+from meridian.bus.dead_letters import InvalidEventError
 from meridian.bus.events import (
     BusEvent,
     FillEvent,
@@ -25,6 +26,7 @@ __all__ = [
     "Connection",
     "FillEvent",
     "IdempotentConsumer",
+    "InvalidEventError",
     "OrderEvent",
     "Tick",
     "TickLevel",
