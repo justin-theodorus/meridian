@@ -21,15 +21,6 @@ constexpr int kGzipWindowBits = 15 + 16;  // 16 above the window bits selects th
 constexpr int kDeflateMemLevel = 8;
 constexpr std::size_t kGunzipBufferBytes = 4096;
 
-template <typename T>
-void append_le(std::string& out, T value) {
-    auto bits = static_cast<std::uint64_t>(value);
-    for (std::size_t i = 0; i < sizeof(T); ++i) {
-        out.push_back(static_cast<char>(bits & 0xFFU));
-        bits >>= 8U;
-    }
-}
-
 uLong crc(uLong running, const std::string& bytes, std::size_t from, std::size_t to) {
     const auto* data = reinterpret_cast<const Bytef*>(bytes.data() + from);
     return crc32(running, data, static_cast<uInt>(to - from));

@@ -24,14 +24,6 @@ using ::testing::Pair;
 
 constexpr std::int64_t kBtcUnits = 100'000'000;
 
-PriceLevel bid(std::int64_t price, std::int64_t size) {
-    return {Side::Buy, Price{price}, Quantity{size}};
-}
-
-PriceLevel ask(std::int64_t price, std::int64_t size) {
-    return {Side::Sell, Price{price}, Quantity{size}};
-}
-
 Command snapshot(std::uint64_t offset, std::vector<PriceLevel> levels,
                  const std::string& symbol = kBtc) {
     return {offset, BookSnapshot{symbol, std::move(levels)}};
