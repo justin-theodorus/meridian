@@ -10,6 +10,7 @@ from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Secret, StringConstraints, model_validator
 
 from meridian.gateway._dependencies import Caller, Database, SignedInUser
+from meridian.gateway._outbox import record_venue_grant
 from meridian.gateway._vault import CredentialVault
 from meridian.gateway.binance_testnet import BinanceTestnet
 from meridian.gateway.database import AccountNotFoundError, Connection
@@ -118,10 +119,13 @@ async def create_account(
 async def _record_grant(
     connection: Connection, account_id: UUID, balances: Mapping[str, Decimal]
 ) -> None:
+    grant_id = uuid4()
+    amounts = {asset: format(total, "f") for asset, total in balances.items()}
     await connection.execute(
-        "INSERT INTO venue_grants (account_id, balances) VALUES (%s, %s)",
-        (account_id, Jsonb({asset: format(total, "f") for asset, total in balances.items()})),
+        "INSERT INTO venue_grants (id, account_id, balances) VALUES (%s, %s, %s)",
+        (grant_id, account_id, Jsonb(amounts)),
     )
+    await record_venue_grant(connection, account_id, grant_id)
 
 
 @router.get("/{account_id}")
