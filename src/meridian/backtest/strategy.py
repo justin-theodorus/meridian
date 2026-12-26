@@ -1,4 +1,7 @@
-"""What a strategy is: a class that reacts to ticks, its own fills and a timer."""
+"""What a strategy is: a class that reacts to ticks, its own fills and a timer.
+
+The same class runs in a Backtest (`run_backtest`) and live as a Bot (`meridian.bot.run_bot`).
+"""
 
 from dataclasses import dataclass
 from typing import Protocol
@@ -21,14 +24,19 @@ class Trading(Protocol):
 
     @property
     def now_ns(self) -> int:
-        """Event time in nanoseconds since the Unix epoch, never the wall clock."""
+        """Event time in nanoseconds since the Unix epoch.
+
+        In a Backtest it comes from the Tape, never the wall clock. In a Bot it is when the event
+        being handled was received, or when the timer was due.
+        """
 
     def submit(self, *, symbol: str, side: Side, price: int, quantity: int) -> int | None:
         """Submit a limit order that rests until filled and return its order ID.
 
         Price and quantity are in units of 1e-8. Returns None when the order is refused because
         the symbol's book is not current: before its first snapshot, from a Gap to the next one,
-        and while it has had no update for some seconds.
+        and while it has had no update for some seconds. A Bot's order is also refused, with the
+        same None, by a risk limit, a Kill switch, the submit limit or the Venue.
 
         Fills arrive through `Strategy.on_fill`, always after the calling callback returns.
         """
