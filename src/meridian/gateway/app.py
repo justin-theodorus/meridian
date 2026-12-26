@@ -14,6 +14,12 @@ from meridian.gateway._credentials import (
 )
 from meridian.gateway._order_router import OrderRouter, VenueNotConnectedError
 from meridian.gateway._order_status import IllegalTransitionError
+from meridian.gateway._vault import CredentialVault
+from meridian.gateway.binance_testnet import (
+    BinanceTestnet,
+    CredentialsRefusedError,
+    VenueUnavailableError,
+)
 from meridian.gateway.database import AccountNotFoundError, GatewayDatabase
 from meridian.gateway.settings import GatewaySettings
 from meridian.gateway.venue import Venue, VenueAdapter
@@ -22,10 +28,12 @@ from meridian.gateway.venue import Venue, VenueAdapter
 def create_app(
     settings: GatewaySettings | None = None,
     venues: Mapping[Venue, VenueAdapter] | None = None,
+    binance_testnet: BinanceTestnet | None = None,
 ) -> FastAPI:
     """Build the gateway, reading its settings from the environment unless they are given.
 
     Submits for an Account whose Venue has no adapter in `venues` are refused.
+    `binance_testnet` checks the Venue credentials of new Accounts.
     """
     settings = settings or GatewaySettings.from_env()
     database = GatewayDatabase(settings.database_url)
@@ -44,11 +52,15 @@ def create_app(
     app.state.settings = settings
     app.state.database = database
     app.state.order_router = order_router
+    app.state.credential_vault = CredentialVault(settings.master_key)
+    app.state.binance_testnet = binance_testnet or BinanceTestnet()
     app.state.password_verifier = PasswordVerifier()
     app.state.sign_in_throttle = SignInThrottle()
     app.add_exception_handler(AccountNotFoundError, _account_not_found)
     app.add_exception_handler(TooManySignInsError, _too_many_sign_ins)
     app.add_exception_handler(VenueNotConnectedError, _venue_not_connected)
+    app.add_exception_handler(CredentialsRefusedError, _credentials_refused)
+    app.add_exception_handler(VenueUnavailableError, _venue_unavailable)
     app.add_exception_handler(IllegalTransitionError, _illegal_transition)
     app.add_exception_handler(RequestValidationError, _invalid_request)
     app.include_router(_sessions.router)
@@ -74,6 +86,19 @@ async def _too_many_sign_ins(_: Request, __: Exception) -> JSONResponse:
 async def _venue_not_connected(_: Request, __: Exception) -> JSONResponse:
     return JSONResponse(
         {"detail": "The Account's Venue is not connected"}, status.HTTP_503_SERVICE_UNAVAILABLE
+    )
+
+
+async def _credentials_refused(_: Request, __: Exception) -> JSONResponse:
+    return JSONResponse(
+        {"detail": "The Venue refused these credentials"}, status.HTTP_422_UNPROCESSABLE_CONTENT
+    )
+
+
+async def _venue_unavailable(_: Request, __: Exception) -> JSONResponse:
+    return JSONResponse(
+        {"detail": "The Venue is not answering; try again later"},
+        status.HTTP_503_SERVICE_UNAVAILABLE,
     )
 
 

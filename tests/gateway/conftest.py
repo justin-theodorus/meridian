@@ -13,6 +13,7 @@ from collections.abc import Callable, Iterator
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
+from threading import Thread
 from uuid import uuid4
 
 import psycopg
@@ -22,15 +23,18 @@ from confluent_kafka import Producer
 from fastapi.testclient import TestClient
 
 from meridian.gateway import GatewaySettings, create_app
+from meridian.gateway.binance_testnet import BinanceTestnet
 from meridian.gateway.cli import main
 from meridian.gateway.venue import Venue
 
+from .fake_binance import FakeBinance
 from .fake_venue import TIMEOUT_SECONDS, FakeVenue
 from .trader import Trader
 
 ROLES_SQL = Path(__file__).parents[2] / "deploy" / "gateway-db" / "10-roles.sql"
 PASSWORD = "correct horse battery staple"
 GATEWAY_URL = "https://gateway.test"
+MASTER_KEY = bytes(range(32))
 
 
 def _postgres_bin() -> Path:
@@ -148,8 +152,19 @@ def fake_venue() -> FakeVenue:
 
 
 @pytest.fixture
+def fake_binance() -> Iterator[FakeBinance]:
+    """The Binance testnet that `start_gateway`'s gateway checks Venue credentials against."""
+    with FakeBinance() as server:
+        serving = Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01})
+        serving.start()
+        yield server
+        server.shutdown()
+        serving.join()
+
+
+@pytest.fixture
 def start_gateway(
-    database: GatewayDatabaseUrls, fake_venue: FakeVenue
+    database: GatewayDatabaseUrls, fake_venue: FakeVenue, fake_binance: FakeBinance
 ) -> Callable[[], AbstractContextManager[Callable[[], TestClient]]]:
     """Run a gateway for the length of a `with`, giving what makes its HTTP clients.
 
@@ -158,7 +173,11 @@ def start_gateway(
 
     @contextmanager
     def start() -> Iterator[Callable[[], TestClient]]:
-        app = create_app(GatewaySettings(database_url=database.app), {Venue.SIMULATOR: fake_venue})
+        app = create_app(
+            GatewaySettings(database_url=database.app, master_key=MASTER_KEY),
+            {Venue.SIMULATOR: fake_venue},
+            binance_testnet=BinanceTestnet(fake_binance.url),
+        )
         try:
             with TestClient(app) as running:
                 fake_venue.portal = running.portal

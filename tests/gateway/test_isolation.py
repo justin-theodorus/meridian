@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 
 from meridian.gateway import GatewaySettings, create_app
 
-from .conftest import GatewayDatabaseUrls
+from .conftest import MASTER_KEY, GatewayDatabaseUrls
 
 
 @pytest.fixture
@@ -149,14 +149,15 @@ def test_every_account_scoped_table_has_row_level_security(
             ).fetchall()
         )
 
-    assert {"accounts", "api_keys", "orders", "fills", "outbox"} <= tables.keys()
+    expected = {"accounts", "api_keys", "orders", "fills", "outbox", "venue_grants"}
+    assert expected <= tables.keys()
     assert all(tables.values()), tables
 
 
 def test_gateway_refuses_to_start_with_a_role_that_escapes_row_level_security(
     database: GatewayDatabaseUrls,
 ) -> None:
-    app = create_app(GatewaySettings(database_url=database.owner))
+    app = create_app(GatewaySettings(database_url=database.owner, master_key=MASTER_KEY))
 
     with pytest.raises(RuntimeError, match="row-level security"), TestClient(app):
         pass
