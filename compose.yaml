@@ -43,6 +43,7 @@ services:
     restart: unless-stopped
     environment:
       MERIDIAN_GATEWAY_DATABASE_URL: postgresql://gateway_app:${GATEWAY_APP_PASSWORD}@gateway-db/gateway
+      MERIDIAN_GATEWAY_MASTER_KEY: ${GATEWAY_MASTER_KEY:?see .env.example}
       MERIDIAN_GATEWAY_COOKIE_SECURE: ${GATEWAY_COOKIE_SECURE:-true}
     ports:
       - "127.0.0.1:${GATEWAY_PORT:-8000}:8000"
