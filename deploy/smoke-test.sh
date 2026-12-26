@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Start the stack in its own Compose project, use it as an Operator, a User and a Bot, and
-# remove it again with its volumes.
+# Start the stack in its own Compose project, use it as an Operator, a User and a Bot, relay an
+# event to the bus, and remove it again with its volumes.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -9,7 +9,8 @@ export COMPOSE_PROJECT_NAME="meridian-smoke-$$"
 GATEWAY_OWNER_PASSWORD=$(openssl rand -hex 24)
 GATEWAY_APP_PASSWORD=$(openssl rand -hex 24)
 GATEWAY_OPERATOR_PASSWORD=$(openssl rand -hex 24)
-export GATEWAY_OWNER_PASSWORD GATEWAY_APP_PASSWORD GATEWAY_OPERATOR_PASSWORD
+GATEWAY_RELAY_PASSWORD=$(openssl rand -hex 24)
+export GATEWAY_OWNER_PASSWORD GATEWAY_APP_PASSWORD GATEWAY_OPERATOR_PASSWORD GATEWAY_RELAY_PASSWORD
 export GATEWAY_PORT=0 GATEWAY_COOKIE_SECURE=false
 
 clean_up() {
@@ -23,7 +24,7 @@ trap clean_up EXIT
 fail() { echo "smoke test: $1" >&2; exit 1; }
 field() { python3 -c 'import json, sys; print(json.load(sys.stdin)[sys.argv[1]])' "$1"; }
 
-docker compose up --build --detach --wait gateway
+docker compose up --build --detach --wait gateway gateway-relay
 url="http://$(docker compose port gateway 8000)"
 password=$(openssl rand -hex 16)
 docker compose run --rm -T gateway-cli create-user smoke --role user <<<"$password"
@@ -39,5 +40,13 @@ api_key=$(request --request POST "$account/api-keys" | field secret)
 as_bot() { curl --silent --output "$work/body" --write-out '%{http_code}' --header "Authorization: Bearer $api_key" "$1"; }
 [ "$(as_bot "$account")" = 200 ] || fail "the API key could not address its own Account"
 [ "$(as_bot "$url/v1/accounts")" = 403 ] || fail "the API key could list Accounts"
+
+# No Venue is connected yet, so no Order can be placed: save an event the way the gateway does.
+docker compose exec -T gateway-db psql -U gateway_owner -d gateway -q -v ON_ERROR_STOP=1 -c "
+  INSERT INTO outbox (event_id, account_id, topic, payload)
+  VALUES (gen_random_uuid(), '$account_id', 'orders', 'smoke')"
+relayed=$(timeout 60 docker compose exec -T redpanda \
+  rpk topic consume orders --num 1 --offset start --format '%k %v')
+[ "$relayed" = "$account_id smoke" ] || fail "the bus delivered '$relayed'"
 echo
 echo "smoke test passed"

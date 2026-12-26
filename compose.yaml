@@ -7,6 +7,9 @@ x-gateway-image: &gateway-image
     context: .
     dockerfile: deploy/gateway.Dockerfile
 
+x-redpanda-image: &redpanda-image
+  image: redpandadata/redpanda:v26.3.2
+
 services:
   gateway-db:
     image: postgres:17-alpine
@@ -17,6 +20,7 @@ services:
       POSTGRES_PASSWORD: ${GATEWAY_OWNER_PASSWORD:?see .env.example}
       GATEWAY_APP_PASSWORD: ${GATEWAY_APP_PASSWORD:?see .env.example}
       GATEWAY_OPERATOR_PASSWORD: ${GATEWAY_OPERATOR_PASSWORD:?see .env.example}
+      GATEWAY_RELAY_PASSWORD: ${GATEWAY_RELAY_PASSWORD:?see .env.example}
     volumes:
       - gateway-db:/var/lib/postgresql/data
       - ./deploy/gateway-db:/docker-entrypoint-initdb.d:ro
@@ -50,6 +54,61 @@ services:
     depends_on:
       gateway-migrate: { condition: service_completed_successfully }
 
+  # Publishes the gateway's outbox to the bus.
+  gateway-relay:
+    <<: *gateway-image
+    restart: unless-stopped
+    command: ["meridian-gateway", "relay"]
+    environment:
+      MERIDIAN_GATEWAY_RELAY_DATABASE_URL: postgresql://gateway_relay:${GATEWAY_RELAY_PASSWORD}@gateway-db/gateway
+      MERIDIAN_KAFKA_BOOTSTRAP_SERVERS: redpanda:9092
+    depends_on:
+      gateway-migrate: { condition: service_completed_successfully }
+      redpanda-topics: { condition: service_completed_successfully }
+
+  # The event bus. It has no authentication, so no port is published to the host.
+  redpanda:
+    <<: *redpanda-image
+    restart: unless-stopped
+    command:
+      - redpanda
+      - start
+      - --smp=1
+      - --memory=1G
+      - --overprovisioned
+      - --kafka-addr=internal://0.0.0.0:9092,host://0.0.0.0:19092
+      # The host listener is for deploy/bus-test.sh, which publishes its port.
+      - --advertise-kafka-addr=internal://redpanda:9092,host://127.0.0.1:19092
+      - --rpc-addr=redpanda:33145
+      - --advertise-rpc-addr=redpanda:33145
+    volumes:
+      - redpanda:/var/lib/redpanda/data
+    healthcheck:
+      test: ["CMD-SHELL", "rpk cluster health | grep -qE 'Healthy:.+true'"]
+      interval: 3s
+      timeout: 5s
+      retries: 40
+
+  redpanda-topics:
+    <<: *redpanda-image
+    entrypoint: ["rpk"]
+    command:
+      - topic
+      - create
+      - --if-not-exists
+      # Fixed for good: another count would move Accounts between partitions and break their order.
+      - --partitions=12
+      # Kept forever, because a consumer may be stopped for longer than any limit.
+      - --topic-config=retention.ms=-1
+      - --topic-config=retention.bytes=-1
+      # An event the relay marks as published must be on disk.
+      - --topic-config=write.caching=false
+      - -Xbrokers=redpanda:9092
+      - orders
+      - fills
+    depends_on:
+      redpanda: { condition: service_healthy }
+
   # The Operator CLI: `docker compose run --rm gateway-cli create-user <username> --role user`.
   gateway-cli:
     <<: *gateway-image
@@ -62,3 +121,4 @@ services:
 
 volumes:
   gateway-db:
+  redpanda:
