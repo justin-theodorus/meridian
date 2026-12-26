@@ -9,6 +9,7 @@ from collections.abc import Sequence
 from meridian.environment import MissingSettingError, required_env
 from meridian.ledger.service import consume_events
 from meridian.postgres import upgrade_to_head
+from meridian.telemetry import telemetry
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -44,4 +45,5 @@ def consume() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
     # Without a handler, the first process of a container ignores SIGTERM.
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
-    consume_events(database_url, bootstrap_servers)
+    with telemetry("ledger"):
+        consume_events(database_url, bootstrap_servers)

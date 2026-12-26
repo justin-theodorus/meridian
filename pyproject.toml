@@ -17,8 +17,19 @@ meridian-ledger = "meridian.ledger.cli:main"
 
 [dependency-groups]
 backtest = ["polars>=2.2"]
+telemetry = [
+  "opentelemetry-api>=1.46",
+  "opentelemetry-exporter-otlp-proto-http>=1.46",
+  "opentelemetry-sdk>=1.46",
+  "prometheus-client>=0.27",
+]
 cpp = ["cmake>=3.27", "ninja>=1.11"]
-bus = ["confluent-kafka>=2.16", "psycopg[binary]>=3.3", "pydantic>=2.12"]
+bus = [
+  { include-group = "telemetry" },
+  "confluent-kafka>=2.16",
+  "psycopg[binary]>=3.3",
+  "pydantic>=2.12",
+]
 migrations = ["alembic>=1.20", "psycopg[binary]>=3.3", "sqlalchemy>=2.1"]
 gateway = [
   { include-group = "bus" },
