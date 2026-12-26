@@ -26,6 +26,9 @@ from meridian.simulator.messages import (
 
 _TIMEOUT_SECONDS = 10
 _POLL_SECONDS = 20
+# Less than the 5 seconds after which uvicorn closes an idle connection, so that no submit is sent
+# on one that is closing.
+_KEEPALIVE_SECONDS = 2
 
 
 class SimulatorVenue:
@@ -37,8 +40,15 @@ class SimulatorVenue:
 
     def __init__(self, base_url: str) -> None:
         # Open polls and submits would otherwise share httpx's limit of 100 connections.
-        limits = httpx.Limits(max_connections=None, max_keepalive_connections=100)
-        self._http = httpx.AsyncClient(base_url=base_url, timeout=_TIMEOUT_SECONDS, limits=limits)
+        limits = httpx.Limits(
+            max_connections=None,
+            max_keepalive_connections=100,
+            keepalive_expiry=_KEEPALIVE_SECONDS,
+        )
+        # Never through a proxy from the environment, which could deliver a submit late (ADR 0011).
+        self._http = httpx.AsyncClient(
+            base_url=base_url, timeout=_TIMEOUT_SECONDS, limits=limits, trust_env=False
+        )
         self._lookup_ids: dict[VenueOrderRef, str] = {}
         """Orders the Simulator said it lacks, with what a submit of them now has to carry."""
         self._cursor: int | None = None

@@ -225,6 +225,19 @@ def test_a_submit_overtaken_by_a_lookup_never_arrives(tmp_path: Path) -> None:
     run(scenario)
 
 
+def test_requests_never_go_through_a_proxy_from_the_environment(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def scenario() -> None:
+        async with running(tmp_path / "tape") as session:
+            for name in ("HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"):
+                monkeypatch.setenv(name, "http://127.0.0.1:9")  # Nothing listens there.
+            async with SimulatorVenue(str(session.http.base_url)) as venue:
+                await venue.submit(limit(ALICE, "buy", Side.BUY, "50"))
+
+    run(scenario)
+
+
 def test_a_repeated_submit_places_one_order(tmp_path: Path) -> None:
     async def scenario() -> None:
         async with running(tmp_path / "tape") as session:

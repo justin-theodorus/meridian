@@ -68,6 +68,22 @@ def test_unusable_submit_limit_is_refused(
         GatewaySettings.from_env()
 
 
+def test_simulator_is_connected_only_when_its_url_is_given(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("MERIDIAN_SIMULATOR_URL", raising=False)
+    assert GatewaySettings.from_env().simulator_url is None
+
+    monkeypatch.setenv("MERIDIAN_SIMULATOR_URL", "http://simulator.test:8100")
+    assert GatewaySettings.from_env().simulator_url == "http://simulator.test:8100"
+
+
+@pytest.mark.parametrize("value", ["", "simulator:8100", "http://", "ftp://simulator"])
+def test_unusable_simulator_url_is_refused(value: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("MERIDIAN_SIMULATOR_URL", value)
+
+    with pytest.raises(ValueError, match="MERIDIAN_SIMULATOR_URL"):
+        GatewaySettings.from_env()
+
+
 def test_ledger_url_is_read_from_the_environment(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("MERIDIAN_LEDGER_URL", "http://ledger.test")
 

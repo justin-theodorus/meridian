@@ -1,5 +1,5 @@
 from collections.abc import AsyncIterator, Mapping
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, nullcontext
 
 from fastapi import FastAPI, Request, status
 from fastapi.exceptions import RequestValidationError
@@ -27,6 +27,7 @@ from meridian.gateway.binance_testnet import (
 from meridian.gateway.database import AccountNotFoundError, GatewayDatabase
 from meridian.gateway.marks import MarkSource, NoMarks
 from meridian.gateway.settings import GatewaySettings
+from meridian.gateway.simulator_venue import SimulatorVenue
 from meridian.gateway.venue import Venue, VenueAdapter
 
 
@@ -39,7 +40,8 @@ def create_app(
     """Build the gateway, reading its settings from the environment unless they are given.
 
     Submits for an Account whose Venue has no adapter are refused. The Binance testnet always has
-    one, which `venues` adds to. `binance_testnet` replaces the client of the real testnet.
+    one, and the Simulator has one if the settings say where it is. `venues` adds to these or
+    replaces them. `binance_testnet` replaces the client of the real testnet.
     `mark_source` gives the Mids that risk limits are checked at.
     """
     settings = settings or GatewaySettings.from_env()
@@ -47,14 +49,18 @@ def create_app(
     vault = CredentialVault(settings.master_key)
     binance_testnet = binance_testnet or BinanceTestnet()
     binance_route = BinanceRoute(binance_testnet, AccountReader(database, vault))
-    order_router = OrderRouter(database, {Venue.BINANCE_TESTNET: binance_route, **(venues or {})})
+    simulator = SimulatorVenue(settings.simulator_url) if settings.simulator_url else None
+    adapters: dict[Venue, VenueAdapter] = {Venue.BINANCE_TESTNET: binance_route}
+    if simulator is not None:
+        adapters[Venue.SIMULATOR] = simulator
+    order_router = OrderRouter(database, {**adapters, **(venues or {})})
     ledger = LedgerClient(settings.ledger_url)
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         await database.open()
         try:
-            async with ledger, order_router.running():
+            async with ledger, simulator or nullcontext(), order_router.running():
                 yield
         finally:
             await database.close()
