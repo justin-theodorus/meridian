@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Start the stack in its own Compose project on a fake Binance, use it as an Operator, a User and a
-# Bot, follow an Order's fill from the Simulator over the bus to the Ledger and back, watch the market, and
-# remove the stack again with its volumes.
+# Bot, follow an Order's fill from the Simulator over the bus to the Ledger and back, watch the
+# market, and remove the stack again with its volumes.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
