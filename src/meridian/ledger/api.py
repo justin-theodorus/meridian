@@ -1,6 +1,7 @@
-"""The Ledger's internal read API. Its only caller is the gateway, which decides who may read what.
+"""The Ledger's internal API: reading the books, and Reconciliation.
 
-It has no authentication, so never publish its port.
+Its only caller is the gateway, which decides who may do what. It has no authentication, so never
+publish its port.
 """
 
 from collections.abc import AsyncIterator
@@ -9,16 +10,24 @@ from typing import Annotated, cast
 from uuid import UUID
 
 import psycopg
-from fastapi import APIRouter, Depends, FastAPI, Request
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request, status
 from psycopg.rows import DictRow, dict_row
 from psycopg_pool import ConnectionPool
 
 from meridian.environment import required_env
 from meridian.ledger._scope import refuse_role_that_escapes_isolation
 from meridian.ledger.books import AssetBalance, Position, read_balances, read_positions
+from meridian.ledger.reconciliation import (
+    NewReconciliation,
+    PeriodNotBookedError,
+    Reconciliation,
+    read_reconciliation,
+    reconcile,
+)
 
 # Shorter than the gateway waits for an answer.
 CONNECTION_TIMEOUT_SECONDS = 3.0
+# Only the transaction that saves a Reconciliation asks to write.
 SESSION_OPTIONS = "-c default_transaction_read_only=on -c statement_timeout=5s"
 
 router = APIRouter(prefix="/accounts/{account_id}")
@@ -69,6 +78,26 @@ def get_balances(account_id: UUID, pool: Pool) -> list[AssetBalance]:
 def get_positions(account_id: UUID, pool: Pool) -> list[Position]:
     with pool.connection() as connection:
         return read_positions(connection, account_id)
+
+
+@router.post("/reconciliations")
+def post_reconciliation(
+    account_id: UUID, new: NewReconciliation, pool: Pool
+) -> Reconciliation | None:
+    try:
+        with pool.connection() as connection:
+            return reconcile(connection, account_id, new)
+    except PeriodNotBookedError:
+        raise HTTPException(status.HTTP_409_CONFLICT, "The period is not booked") from None
+
+
+@router.get("/reconciliations/{reconciliation_id}")
+def get_reconciliation(account_id: UUID, reconciliation_id: UUID, pool: Pool) -> Reconciliation:
+    with pool.connection() as connection:
+        found = read_reconciliation(connection, account_id, reconciliation_id)
+    if found is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Reconciliation not found")
+    return found
 
 
 async def _health() -> dict[str, str]:
