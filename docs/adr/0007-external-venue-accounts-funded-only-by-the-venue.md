@@ -17,3 +17,13 @@ A reset that takes nothing from Meridian, because the Account has no open Order 
 One Journal entry empties the Account's holdings and Trading clearing accounts into the Funding account and takes the new Venue grant out of it. Its positions start over at zero with it. Fees and realized P&L stay, because a reset does not undo what was paid and earned.
 
 A Reconciliation period follows a Journal entry instead of starting at a time. The time in the reset event is when the reset was detected, so a fill from before the reset is only told from one after it by where the Ledger booked it. The first period follows the opening Venue grant. Accounts without a Venue grant have no periods, because their Venue is never reset.
+
+## Reconciling within one period
+
+A Reconciliation compares the whole of the current period and nothing else. The gateway names the period by the time of its latest Venue grant, and the Ledger refuses to compare if its own current period started at another time. The gateway also asks the Venue for the oldest Order that it must know, as above. So a reset that the gateway can recognize but that is not booked everywhere yet gives no report instead of a wrong one. For an uploaded CSV this check is skipped while the Venue is unreachable, because a CSV is of most use then. A CSV does not say when it was exported, so the User must take one from after the latest reset.
+
+The Venue's trade history can start before the period: with trades from before the Account was created, or from between a reset and its detection. The Venue grant already includes those. A fill booked in an earlier period is told by its booking. One that was never booked is told by the Venue's time, because there is nothing else to go by, and the report says how many fills were left out. If the clocks differ, or an outside trade falls between reading the balances and saving the grant, a fill can be left out wrongly, but the balances then still show it.
+
+Fills on their way between the Venue, the gateway and the Ledger look like differences for a moment. A comparison that finds differences is therefore made again, and only the last one is kept. An Account that trades without a pause can still show some that are not real.
+
+Simulator-routed Accounts are not reconciled this way, because they have no Reconciliation period and the Simulator keeps no balances.

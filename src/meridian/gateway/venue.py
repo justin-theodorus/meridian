@@ -11,6 +11,8 @@ from enum import StrEnum
 from typing import Protocol
 from uuid import UUID
 
+from meridian.ledger import VenueRecords
+
 
 class Venue(StrEnum):
     SIMULATOR = "simulator"
@@ -130,6 +132,24 @@ class VenueRejectedError(Exception):
     def __init__(self, reason: str) -> None:
         super().__init__(reason)
         self.reason = reason
+
+
+class VenueResetPendingError(Exception):
+    """A Venue reset may have happened that is not booked everywhere yet, so asking again helps.
+
+    Reconciliation never compares across one (ADR 0007).
+    """
+
+
+class VenueRecordKeeper(Protocol):
+    """An external Venue, whose own records Reconciliation compares the Ledger with."""
+
+    async def records(self, account_id: UUID) -> VenueRecords:
+        """The Account's balances and fills. Raises what `check_for_reset` does."""
+
+    async def check_for_reset(self, account_id: UUID) -> None:
+        """Raise `VenueResetPendingError` if the Venue seems to have been reset since the latest
+        Venue grant."""
 
 
 class VenueAdapter(Protocol):

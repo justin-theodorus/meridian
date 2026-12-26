@@ -20,7 +20,7 @@ from pydantic import AwareDatetime, BaseModel, Field, TypeAdapter, ValidationErr
 from websockets.asyncio.client import ClientConnection, connect
 from websockets.exceptions import WebSocketException
 
-from meridian.gateway.venue import OrderType, VenueCredentials, VenueOrder
+from meridian.gateway.venue import OrderType, Side, VenueCredentials, VenueOrder
 
 TESTNET_URL = "https://testnet.binance.vision"
 TESTNET_WEBSOCKET_URL = "wss://ws-api.testnet.binance.vision/ws-api/v3"
@@ -115,6 +115,7 @@ class Trade(BaseModel):
     quantity: Decimal = Field(alias="qty", gt=0)
     fee: Decimal = Field(alias="commission")
     fee_asset: str = Field(alias="commissionAsset", min_length=1)
+    is_buyer: bool = Field(alias="isBuyer")
     traded_at: AwareDatetime = Field(alias="time")
 
 
@@ -126,6 +127,7 @@ class ExecutionReport(BaseModel):
     client_order_id: str = Field(alias="c")
     canceled_client_order_id: str = Field(alias="C", default="")
     """On a cancel, the order's own ID, because `client_order_id` is then the cancel request's."""
+    side: str = Field(alias="S")
     type: str = Field(alias="o")
     time_in_force: str = Field(alias="f")
     execution_type: str = Field(alias="x")
@@ -156,6 +158,7 @@ class ExecutionReport(BaseModel):
                 "qty": self.quantity,
                 "commission": self.fee,
                 "commissionAsset": self.fee_asset,
+                "isBuyer": self.side == Side.BUY,
                 "time": self.transaction_time,
             }
         )

@@ -1,8 +1,8 @@
 """Reconciliation periods: the spans Reconciliation never compares across (ADR 0007).
 
 A period holds the Journal entries after `follows_entry_id`, up to and including the one that the
-next period follows. Tell a fill's period by that and never by its time, because the Venue does not
-say when it was reset.
+next period follows. Tell a booked fill's period by that and never by its time, because the Venue
+does not say when it was reset.
 """
 
 from datetime import datetime
