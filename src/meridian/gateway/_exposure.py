@@ -17,11 +17,11 @@ from meridian.gateway.venue import Side, Symbol
 # Singapore has no daylight saving time.
 _SINGAPORE = timezone(timedelta(hours=8))
 # Holds the product of two amounts of 18 digits, which Decimal's default of 28 would round.
-_PRECISION = 60
+EXACT_PRECISION = 60
 _ZERO = Decimal(0)
 
 
-def trading_day(moment: datetime) -> date:
+def trading_day_of(moment: datetime) -> date:
     """The Trading day `moment` falls in, which starts at 00:00 Singapore time."""
     return moment.astimezone(_SINGAPORE).date()
 
@@ -53,7 +53,7 @@ class Exposure:
         signed = quantity if side is Side.BUY else -quantity
         held = self.position_qty
         is_closing = held * signed < 0
-        with localcontext(prec=_PRECISION):
+        with localcontext(prec=EXACT_PRECISION):
             position = held + signed
             closed = min(quantity, abs(held)) if is_closing else _ZERO
             gain = (price - self.average_cost) * closed * (1 if held > 0 else -1)
@@ -65,7 +65,7 @@ class Exposure:
                 average_cost = price
             else:
                 average_cost = self.average_cost
-        day, realized = self._realized_with(gain, trading_day(filled_at))
+        day, realized = self._realized_with(gain, trading_day_of(filled_at))
         return replace(
             self.with_opened(side, -quantity),
             position_qty=position,
@@ -88,13 +88,13 @@ class Exposure:
         # A Venue's clock may be slightly ahead, so its fills can already carry the next day.
         if self.trading_day is not None and self.trading_day >= today:
             realized = self.realized_pnl_today
-        mark = self.mark(mid)
-        if self.position_qty == 0 or mark is None:
+        price = self.valuation_price(mid)
+        if self.position_qty == 0 or price is None:
             return realized
-        with localcontext(prec=_PRECISION):
-            return realized + (mark - self.average_cost) * self.position_qty
+        with localcontext(prec=EXACT_PRECISION):
+            return realized + (price - self.average_cost) * self.position_qty
 
-    def mark(self, mid: Decimal | None) -> Decimal | None:
+    def valuation_price(self, mid: Decimal | None) -> Decimal | None:
         """The Mid, or the Account's last fill price while there is none."""
         return self.last_fill_price if mid is None else mid
 

@@ -186,11 +186,44 @@ def test_market_order_is_rejected_while_there_is_no_price_to_value_it_at(
     assert not is_rejected(trader, market_order("BUY", "1"))
 
 
+def test_sell_priced_below_mid_is_valued_at_mid(trader: Trader, fake_marks: FakeMarks) -> None:
+    trader.set_limits(max_order_notional="1000")
+    fake_marks.set("BTCUSDT", "100")
+
+    assert is_rejected(trader, limit_order("SELL", "20", "1"))
+    assert is_rejected(trader, limit_order("SELL", "9", "200"))
+    assert not is_rejected(trader, limit_order("SELL", "10", "1"))
+
+
+@pytest.mark.parametrize(
+    "limits", [{"max_order_notional": "1000"}, {"max_position": {"BTCUSDT": "1000"}}]
+)
+def test_sell_is_rejected_while_there_is_no_price_to_value_it_at(
+    limits: dict[str, Any], trader: Trader
+) -> None:
+    trader.set_limits(**limits)
+
+    assert is_rejected(trader, limit_order("SELL", "1", "0.00000001"))
+
+
 # Max position
 
 
-def test_max_position_counts_open_orders_on_the_same_side(trader: Trader) -> None:
+def test_max_position_values_open_buys_at_their_own_prices_until_there_is_a_mid(
+    trader: Trader,
+) -> None:
     trader.set_limits(max_position={"BTCUSDT": "1000"})
+
+    assert not is_rejected(trader, limit_order("BUY", "8", "100"))
+    assert is_rejected(trader, limit_order("BUY", "80", "10"))
+    assert not is_rejected(trader, limit_order("BUY", "20", "10"))
+
+
+def test_max_position_counts_open_orders_on_the_same_side(
+    trader: Trader, fake_marks: FakeMarks
+) -> None:
+    trader.set_limits(max_position={"BTCUSDT": "1000"})
+    fake_marks.set("BTCUSDT", "100")
 
     assert not is_rejected(trader, limit_order("BUY", "6"))
     assert outcome(trader, limit_order("BUY", "5")) == (
@@ -481,7 +514,7 @@ def test_exposure_survives_a_gateway_restart(
         assert not is_rejected(trader, limit_order("BUY", "4"))
 
 
-def test_deployed_gateway_marks_to_the_last_fill_price_until_it_has_a_mid(
+def test_position_is_marked_to_the_last_fill_price_while_there_is_no_mid(
     trader: Trader, fake_venue: FakeVenue
 ) -> None:
     trader.set_limits(daily_loss_limit="50")

@@ -29,7 +29,7 @@ from meridian.gateway._order_router import OrderRouter
 from meridian.gateway._order_status import OrderStatus, check_transition
 from meridian.gateway._outbox import record_order_change
 from meridian.gateway._rate_limit import SubmitLimiter
-from meridian.gateway._risk import find_breach
+from meridian.gateway._risk import ProposedOrder, find_breach
 from meridian.gateway.database import AccountNotFoundError, Connection
 from meridian.gateway.marks import MarkSource
 from meridian.gateway.venue import (
@@ -154,10 +154,8 @@ async def submit_order(
             account_id,
             exposure,
             marks,
-            side=body.side,
-            price=body.price,
-            quantity=body.quantity,
-            now=now,
+            ProposedOrder(body.side, body.price, body.quantity),
+            now,
         )
         order = _new_order(body, now, breach)
         answer = order.model_dump_json()
@@ -172,19 +170,7 @@ async def submit_order(
         await record_order_change(connection, account_id, order.id)
     if breach is not None:
         return _json(answer, status.HTTP_201_CREATED)
-    background.add_task(
-        order_router.send,
-        venue,
-        VenueOrder(
-            ref=_venue_ref(account_id, order.id),
-            symbol=order.symbol,
-            side=order.side,
-            type=order.type,
-            time_in_force=order.time_in_force,
-            price=order.price,
-            quantity=order.quantity,
-        ),
-    )
+    background.add_task(order_router.send, venue, _venue_order(account_id, order))
     return _json(answer, status.HTTP_201_CREATED)
 
 
@@ -267,6 +253,18 @@ async def cancel_order(
 def _venue_ref(account_id: UUID, order_id: UUID) -> VenueOrderRef:
     # A UUID is 36 characters, the longest client order ID Binance allows.
     return VenueOrderRef(account_id=account_id, venue_client_order_id=str(order_id))
+
+
+def _venue_order(account_id: UUID, order: Order) -> VenueOrder:
+    return VenueOrder(
+        ref=_venue_ref(account_id, order.id),
+        symbol=order.symbol,
+        side=order.side,
+        type=order.type,
+        time_in_force=order.time_in_force,
+        price=order.price,
+        quantity=order.quantity,
+    )
 
 
 def _json(content: str, status_code: int) -> Response:
