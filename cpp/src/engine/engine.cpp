@@ -32,6 +32,16 @@ struct Engine::State {
             OrderAccepted{order_id, order.symbol, order.side, order.price, order.quantity});
         books[order.symbol].submit(order_id, order, events);
     }
+
+    void apply(std::uint64_t, const BookSnapshot& snapshot) {
+        books[snapshot.symbol].apply(snapshot);
+    }
+
+    void apply(std::uint64_t, const BookUpdate& update) { books[update.symbol].apply(update); }
+
+    void apply(std::uint64_t offset, const Trade& trade) {
+        books[trade.symbol].apply(offset, trade, events);
+    }
 };
 
 namespace {
@@ -42,6 +52,34 @@ void check(const SubmitOrder& order) {
     }
     if (order.quantity.units <= 0) {
         throw std::invalid_argument("Order quantity must be positive");
+    }
+}
+
+void check(const std::vector<PriceLevel>& levels) {
+    for (const auto& level : levels) {
+        if (level.price.units <= 0) {
+            throw std::invalid_argument("Level price must be positive");
+        }
+        if (level.size.units < 0) {
+            throw std::invalid_argument("Level size must not be negative");
+        }
+    }
+}
+
+void check(const BookSnapshot& snapshot) {
+    check(snapshot.levels);
+}
+
+void check(const BookUpdate& update) {
+    check(update.levels);
+}
+
+void check(const Trade& trade) {
+    if (trade.price.units <= 0) {
+        throw std::invalid_argument("Trade price must be positive");
+    }
+    if (trade.size.units <= 0) {
+        throw std::invalid_argument("Trade size must be positive");
     }
 }
 

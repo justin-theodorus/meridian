@@ -8,68 +8,16 @@
 #include <set>
 #include <stdexcept>
 #include <string>
-#include <utility>
 #include <variant>
 #include <vector>
 
+#include "engine_messages.hpp"
+
 namespace {
 
-using meridian::engine::Command;
-using meridian::engine::Engine;
-using meridian::engine::Event;
-using meridian::engine::FillId;
-using meridian::engine::OrderAccepted;
-using meridian::engine::OrderFilled;
-using meridian::engine::OrderId;
-using meridian::engine::Price;
-using meridian::engine::Quantity;
-using meridian::engine::Side;
-using meridian::engine::SubmitOrder;
-using testing::ElementsAre;
-
-const std::string kBtc = "BTCUSDT";
-const std::string kEth = "ETHUSDT";
-
-Command submit(std::uint64_t offset, Side side, std::int64_t price, std::int64_t quantity,
-               const std::string& symbol = kBtc) {
-    return {offset, SubmitOrder{symbol, side, Price{price}, Quantity{quantity}}};
-}
-
-Event accepted(std::uint64_t order, Side side, std::int64_t price, std::int64_t quantity,
-               const std::string& symbol = kBtc) {
-    return OrderAccepted{OrderId{order}, symbol, side, Price{price}, Quantity{quantity}};
-}
-
-struct Fill {
-    std::int64_t price;
-    std::int64_t quantity;
-    std::int64_t remaining;
-};
-
-Event filled(FillId id, std::uint64_t order, Side side, Fill fill,
-             const std::string& symbol = kBtc) {
-    return OrderFilled{id,
-                       OrderId{order},
-                       symbol,
-                       side,
-                       Price{fill.price},
-                       Quantity{fill.quantity},
-                       Quantity{fill.remaining}};
-}
-
-std::vector<Event> process(Engine& engine, const Command& command) {
-    const auto events = engine.process(command);
-    return {events.begin(), events.end()};
-}
-
-std::vector<Event> process_all(Engine& engine, const std::vector<Command>& commands) {
-    std::vector<Event> all;
-    for (const auto& command : commands) {
-        const auto events = engine.process(command);
-        all.insert(all.end(), events.begin(), events.end());
-    }
-    return all;
-}
+using namespace meridian::engine;
+using namespace meridian::engine::testing;
+using ::testing::ElementsAre;
 
 // Crowds a few prices on two symbols so that matches, partial fills and queues are all common.
 std::vector<Command> random_commands(std::uint32_t seed, std::uint64_t count) {

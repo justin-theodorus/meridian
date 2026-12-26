@@ -1,0 +1,56 @@
+#pragma once
+
+#include <cstdint>
+#include <string>
+#include <vector>
+
+#include "meridian/engine/engine.hpp"
+
+// Short builders for the engine's commands and events.
+namespace meridian::engine::testing {
+
+inline const std::string kBtc = "BTCUSDT";
+inline const std::string kEth = "ETHUSDT";
+
+inline Command submit(std::uint64_t offset, Side side, std::int64_t price, std::int64_t quantity,
+                      const std::string& symbol = kBtc) {
+    return {offset, SubmitOrder{symbol, side, Price{price}, Quantity{quantity}}};
+}
+
+inline Event accepted(std::uint64_t order, Side side, std::int64_t price, std::int64_t quantity,
+                      const std::string& symbol = kBtc) {
+    return OrderAccepted{OrderId{order}, symbol, side, Price{price}, Quantity{quantity}};
+}
+
+struct Fill {
+    std::int64_t price;
+    std::int64_t quantity;
+    std::int64_t remaining;
+};
+
+inline Event filled(FillId id, std::uint64_t order, Side side, Fill fill,
+                    const std::string& symbol = kBtc) {
+    return OrderFilled{id,
+                       OrderId{order},
+                       symbol,
+                       side,
+                       Price{fill.price},
+                       Quantity{fill.quantity},
+                       Quantity{fill.remaining}};
+}
+
+inline std::vector<Event> process(Engine& engine, const Command& command) {
+    const auto events = engine.process(command);
+    return {events.begin(), events.end()};
+}
+
+inline std::vector<Event> process_all(Engine& engine, const std::vector<Command>& commands) {
+    std::vector<Event> all;
+    for (const auto& command : commands) {
+        const auto events = engine.process(command);
+        all.insert(all.end(), events.begin(), events.end());
+    }
+    return all;
+}
+
+}  // namespace meridian::engine::testing

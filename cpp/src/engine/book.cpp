@@ -2,65 +2,219 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <iterator>
+#include <string>
 
 namespace meridian::engine {
 namespace {
 
+// The product of two sizes does not fit in 64 bits.
+__extension__ using Int128 = __int128;
+
 Side opposite(Side side) {
     return side == Side::Buy ? Side::Sell : Side::Buy;
+}
+
+Quantity operator+(Quantity left, Quantity right) {
+    return {left.units + right.units};
 }
 
 Quantity operator-(Quantity left, Quantity right) {
     return {left.units - right.units};
 }
 
+// Rounds up, so a Queue estimate only reaches zero here when the level itself does.
+Quantity scale_up(Quantity value, Quantity numerator, Quantity denominator) {
+    const Int128 product = Int128{value.units} * numerator.units;
+    return {static_cast<std::int64_t>((product + denominator.units - 1) / denominator.units)};
+}
+
+// Appends the fills one command causes, numbering them in order.
+class FillWriter {
+public:
+    FillWriter(std::uint64_t tape_offset, const std::string& symbol, std::vector<Event>& events)
+        : tape_offset_(tape_offset), symbol_(symbol), events_(events) {}
+
+    void add(OrderId order_id, Side side, Price price, Quantity quantity, Quantity remaining) {
+        events_.emplace_back(OrderFilled{
+            {tape_offset_, next_index_++}, order_id, symbol_, side, price, quantity, remaining});
+    }
+
+private:
+    std::uint64_t tape_offset_;
+    const std::string& symbol_;
+    std::vector<Event>& events_;
+    std::uint32_t next_index_ = 0;
+};
+
 // Returns what is left of the incoming order.
 template <typename Levels>
-Quantity match(OrderId order_id, const SubmitOrder& order, Levels& levels,
-               std::vector<Event>& events) {
+Quantity match(OrderId order_id, const SubmitOrder& order, Levels& levels, FillWriter& fills) {
     Quantity remaining = order.quantity;
-    std::uint32_t fill_index = 0;
-    const auto emit_fill = [&](OrderId filled_order_id, Side side, Price price, Quantity quantity,
-                               Quantity left_open) {
-        events.emplace_back(OrderFilled{{order_id.tape_offset, fill_index++}, filled_order_id,
-                                        order.symbol, side, price, quantity, left_open});
-    };
+    auto position = levels.begin();
+    // The map orders prices best first, so a limit ahead of a level's price does not reach it.
+    while (remaining.units > 0 && position != levels.end() &&
+           !levels.key_comp()(order.price, position->first)) {
+        const Price price = position->first;
+        auto& level = position->second;
+        Quantity market_taken{};
+        const auto take_market_up_to = [&](Quantity queue_position) {
+            const Quantity quantity = std::min(remaining, queue_position - market_taken);
+            if (quantity.units > 0) {
+                market_taken = market_taken + quantity;
+                remaining = remaining - quantity;
+                fills.add(order_id, order.side, price, quantity, remaining);
+            }
+        };
 
-    while (remaining.units > 0 && !levels.empty()) {
-        const auto best = levels.begin();
-        auto& [price, level] = *best;
-        // The map orders prices best first, so a limit ahead of the best price does not reach it.
-        if (levels.key_comp()(order.price, price)) {
-            break;
+        while (!level.orders.empty()) {
+            auto& resting = level.orders.front();
+            take_market_up_to(resting.ahead);
+            if (remaining.units == 0) {
+                break;
+            }
+            const Quantity quantity = std::min(remaining, resting.remaining);
+            remaining = remaining - quantity;
+            resting.remaining = resting.remaining - quantity;
+            fills.add(order_id, order.side, price, quantity, remaining);
+            fills.add(resting.id, opposite(order.side), price, quantity, resting.remaining);
+            if (resting.remaining.units == 0) {
+                level.orders.pop_front();
+            }
         }
-        auto& resting = level.front();
-        const Quantity quantity = std::min(remaining, resting.remaining);
-        remaining = remaining - quantity;
-        resting.remaining = resting.remaining - quantity;
-        emit_fill(order_id, order.side, price, quantity, remaining);
-        emit_fill(resting.id, opposite(order.side), price, quantity, resting.remaining);
+        take_market_up_to(level.market_size);
 
-        if (resting.remaining.units == 0) {
-            level.pop_front();
-        }
-        if (level.empty()) {
-            levels.erase(best);
-        }
+        position = level.empty() ? levels.erase(position) : std::next(position);
     }
     return remaining;
 }
 
+template <typename Levels>
+void set_market_size(Levels& levels, Price price, Quantity size) {
+    const auto position = levels.try_emplace(price).first;
+    position->second.set_market_size(size);
+    if (position->second.empty()) {
+        levels.erase(position);
+    }
+}
+
+template <typename Levels>
+void replace_market(Levels& levels, Side side, const BookSnapshot& snapshot) {
+    std::map<Price, Quantity> sizes;
+    for (const auto& [price, level] : levels) {
+        sizes.emplace(price, Quantity{0});
+    }
+    for (const auto& level : snapshot.levels) {
+        if (level.side == side) {
+            sizes.insert_or_assign(level.price, level.size);
+        }
+    }
+    for (const auto& [price, size] : sizes) {
+        set_market_size(levels, price, size);
+    }
+}
+
+// Fills in full every order at a better price than the trade.
+template <typename Levels>
+void fill_traded_through(Levels& levels, Side side, Price trade_price, FillWriter& fills) {
+    auto position = levels.begin();
+    while (position != levels.end() && levels.key_comp()(position->first, trade_price)) {
+        auto& [price, level] = *position;
+        for (const auto& resting : level.orders) {
+            fills.add(resting.id, side, price, resting.remaining, Quantity{0});
+        }
+        level.orders.clear();
+        position = level.empty() ? levels.erase(position) : std::next(position);
+    }
+}
+
+// Fills the orders at the trade's price with whatever the trade had left after their queue.
+template <typename Levels>
+void fill_at_trade_price(Levels& levels, Side side, const Trade& trade, FillWriter& fills) {
+    const auto position = levels.find(trade.price);
+    if (position == levels.end()) {
+        return;
+    }
+    auto& level = position->second;
+    Quantity unfilled = trade.size;
+    while (!level.orders.empty()) {
+        auto& resting = level.orders.front();
+        const Quantity quantity = std::min(resting.remaining, unfilled - resting.ahead);
+        if (quantity.units <= 0) {
+            break;
+        }
+        unfilled = unfilled - quantity;
+        resting.remaining = resting.remaining - quantity;
+        fills.add(resting.id, side, trade.price, quantity, resting.remaining);
+        if (resting.remaining.units > 0) {
+            break;
+        }
+        level.orders.pop_front();
+    }
+    level.take_from_queue(trade.size);
+    if (level.empty()) {
+        levels.erase(position);
+    }
+}
+
 }  // namespace
+
+void Book::Level::set_market_size(Quantity size) {
+    for (auto& order : orders) {
+        order.ahead = size < untraded ? scale_up(std::min(order.ahead, untraded), size, untraded)
+                                      : std::min(order.ahead, size);
+    }
+    market_size = size;
+    untraded = size;
+}
+
+void Book::Level::take_from_queue(Quantity size) {
+    untraded = untraded - std::min(untraded, size);
+    for (auto& order : orders) {
+        order.ahead = order.ahead - std::min(order.ahead, size);
+    }
+}
+
+bool Book::Level::empty() const {
+    return market_size.units == 0 && orders.empty();
+}
 
 void Book::submit(OrderId order_id, const SubmitOrder& order, std::vector<Event>& events) {
     const bool is_buy = order.side == Side::Buy;
-    const Quantity remaining = is_buy ? match(order_id, order, asks_, events)
-                                      : match(order_id, order, bids_, events);
+    FillWriter fills(order_id.tape_offset, order.symbol, events);
+    const Quantity remaining =
+        is_buy ? match(order_id, order, asks_, fills) : match(order_id, order, bids_, fills);
     if (remaining.units == 0) {
         return;
     }
     auto& level = is_buy ? bids_[order.price] : asks_[order.price];
-    level.push_back({order_id, remaining});
+    level.orders.push_back({order_id, remaining, level.market_size});
+}
+
+void Book::apply(const BookSnapshot& snapshot) {
+    replace_market(bids_, Side::Buy, snapshot);
+    replace_market(asks_, Side::Sell, snapshot);
+}
+
+void Book::apply(const BookUpdate& update) {
+    for (const auto& level : update.levels) {
+        if (level.side == Side::Buy) {
+            set_market_size(bids_, level.price, level.size);
+        } else {
+            set_market_size(asks_, level.price, level.size);
+        }
+    }
+}
+
+void Book::apply(std::uint64_t tape_offset, const Trade& trade, std::vector<Event>& events) {
+    FillWriter fills(tape_offset, trade.symbol, events);
+    fill_traded_through(bids_, Side::Buy, trade.price, fills);
+    fill_traded_through(asks_, Side::Sell, trade.price, fills);
+    if (trade.aggressor == Side::Sell) {
+        fill_at_trade_price(bids_, Side::Buy, trade, fills);
+    } else {
+        fill_at_trade_price(asks_, Side::Sell, trade, fills);
+    }
 }
 
 }  // namespace meridian::engine
