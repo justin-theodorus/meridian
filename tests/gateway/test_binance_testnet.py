@@ -10,6 +10,7 @@ https://testnet.binance.vision. The tests trade on its Venue account and leave n
 import asyncio
 import hashlib
 import hmac
+import json
 import os
 import time
 from collections.abc import Callable
@@ -21,7 +22,10 @@ from uuid import UUID
 
 import httpx2
 import pytest
+from ledger.service import LedgerService
 
+from meridian.bus import decode_event
+from meridian.gateway import GatewaySettings
 from meridian.gateway._account_reader import AccountReader
 from meridian.gateway._binance_route import BinanceRoute
 from meridian.gateway._vault import CredentialVault
@@ -45,6 +49,7 @@ from .binance_trading import (
 from .conftest import MASTER_KEY, GatewayDatabaseUrls
 from .fake_binance import API_KEY, API_SECRET, FakeBinance
 from .killed_gateway import KillPoint, submit_and_kill
+from .saved_events import outbox
 
 REAL_KEY = os.environ.get("MERIDIAN_TESTNET_API_KEY", "")
 REAL_SECRET = os.environ.get("MERIDIAN_TESTNET_API_SECRET", "")
@@ -95,8 +100,14 @@ def testnet(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> 
             (TESTNET_URL, TESTNET_WEBSOCKET_URL), VenueCredentials(REAL_KEY, REAL_SECRET), 60
         )
     fake: FakeBinance = request.getfixturevalue("fake_binance")
+    fake.settles_fills = True
     monkeypatch.setattr("meridian.gateway._binance_route.SETTLE_SECONDS", 0)
     return Testnet((fake.url, fake.websocket_url), VenueCredentials(API_KEY, API_SECRET), 10)
+
+
+@pytest.fixture
+def gateway_settings(database: GatewayDatabaseUrls, ledger_api: str) -> GatewaySettings:
+    return GatewaySettings(database_url=database.app, master_key=MASTER_KEY, ledger_url=ledger_api)
 
 
 @pytest.fixture
@@ -194,3 +205,24 @@ def test_gateway_killed_during_a_send_places_the_order_once(
     assert len(testnet.orders(ref)) == 1
     assert sum(fill["quantity"] for fill in recorded_fills(database, ref)) == Decimal("0.001")
     assert exposure(database, ref) == ("0.001", "0", "0")
+
+
+def test_clean_account_reconciles_with_zero_differences(
+    run_gateway: RunGateway,
+    testnet: Testnet,
+    database: GatewayDatabaseUrls,
+    ledger: LedgerService,
+) -> None:
+    with run_gateway() as trader:
+        for side in ("BUY", "SELL"):
+            ref = trader.place(MARKET_BUY | {"side": side})
+            wait_for(trader, ref, "FILLED", "0.001", seconds=testnet.seconds)
+        fills = outbox(database, "fills")
+        ledger.book(decode_event(json.dumps(event).encode()) for event in fills)
+        response = trader.client.post(f"/v1/accounts/{trader.account_id}/reconciliations")
+
+    assert response.status_code == 201, response.text
+    report = response.json()
+    assert report["differences"] == {"balances": [], "fills": [], "positions": []}
+    assert report["is_clean"] is True
+    assert report["matched_fills"] == len(fills) - 1  # The first is the opening Venue grant.

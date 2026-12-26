@@ -1,5 +1,6 @@
 """Runs the gateway against a real Postgres, with one migrated database per test."""
 
+import secrets
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass
@@ -97,7 +98,8 @@ def mark_source(fake_marks: FakeMarks) -> MarkSource | None:
 @pytest.fixture
 def fake_binance() -> Iterator[FakeBinance]:
     """The Binance testnet that Binance-routed Accounts trade on in `start_gateway`'s gateway."""
-    with FakeBinance() as server:
+    # Unlike any other test's IDs, because all tests share one Ledger.
+    with FakeBinance(first_id=secrets.randbelow(10**15) + 1) as server:
         yield server
 
 

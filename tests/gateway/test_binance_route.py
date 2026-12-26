@@ -528,12 +528,12 @@ def test_trade_id_that_returns_after_a_venue_reset_is_another_fill(
 ) -> None:
     with run_gateway() as trader:
         first = place(trader, fake_binance)
-        assert fake_binance.fill(first.venue_client_order_id, "1.5")["id"] == 1
+        trade_id = fake_binance.fill(first.venue_client_order_id, "1.5")["id"]
         wait_for(trader, first, "FILLED", "1.5")
         fake_binance.reset()
         place(trader, fake_binance)
         second = place(trader, fake_binance)
-        assert fake_binance.fill(second.venue_client_order_id, "1.5")["id"] == 1
+        assert fake_binance.fill(second.venue_client_order_id, "1.5")["id"] == trade_id
         wait_for(trader, second, "FILLED", "1.5")
 
 

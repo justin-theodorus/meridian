@@ -1,6 +1,7 @@
 """What external Venues gave each Account: the opening Venue grant and one per Venue reset."""
 
 from collections.abc import Mapping
+from datetime import datetime
 from decimal import Decimal
 from uuid import UUID, uuid4
 
@@ -20,3 +21,13 @@ async def save_grant(
         (grant_id, account_id, Jsonb(amounts)),
     )
     return grant_id
+
+
+async def latest_grant_time(connection: Connection, account_id: UUID) -> datetime | None:
+    """When the Account's current Reconciliation period started, by the gateway's record."""
+    cursor = await connection.execute(
+        "SELECT max(granted_at) AS granted_at FROM venue_grants WHERE account_id = %s",
+        (account_id,),
+    )
+    row = await cursor.fetchone()
+    return None if row is None else row["granted_at"]

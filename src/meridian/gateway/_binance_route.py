@@ -31,8 +31,10 @@ from meridian.gateway.venue import (
     VenueOrder,
     VenueOrderRef,
     VenueRejectedError,
+    VenueResetPendingError,
     VenueUpdate,
 )
+from meridian.ledger import VenueFill, VenueRecords
 
 # How far ahead Binance lets a clock run, and how long it waits for its matching engine.
 _CLOCK_TOLERANCE_SECONDS = 1
@@ -43,6 +45,9 @@ SECOND_LOOK_SECONDS = 10.0
 """Binance's lookups lag behind its matching engine, so one made as a stream starts can miss what
 happened just before."""
 RESET_CHECK_SECONDS = 60.0
+RECORDS_INTERVAL_SECONDS = 1.5
+"""Between two readings of a trade history. All Accounts share the testnet's rate limit, and passing
+it would also hold up their Orders and cancels."""
 RECONNECT_SECONDS = 1.0
 MAX_RECONNECT_SECONDS = 60.0
 
@@ -65,6 +70,8 @@ class BinanceRoute:
         self._unsettled: dict[VenueOrderRef, float] = {}
         """When each submit whose outcome is unknown was sent."""
         self._feed: _Feed | None = None
+        self._reading_records = asyncio.Lock()
+        self._records_read_at = float("-inf")
 
     async def submit(self, order: VenueOrder) -> None:
         ref = order.ref
@@ -88,8 +95,7 @@ class BinanceRoute:
             if await self._is_placed(credentials, order):
                 return True
         # A Venue reset would have wiped the Order too, even one that was filled.
-        oldest = await self._accounts.oldest_placed_order(order.ref.account_id)
-        if oldest is not None and not await self._is_placed(credentials, oldest):
+        if not await self._knows_oldest_order(order.ref.account_id):
             raise VenueUnavailableError("there may have been a Venue reset")
         return False
 
@@ -130,6 +136,46 @@ class BinanceRoute:
         credentials = await self._accounts.credentials(account_id)
         trades = await self._testnet.trades(credentials, symbol)
         return {_venue_fill_id(trade): trade for trade in trades}
+
+    async def records(self, account_id: UUID) -> VenueRecords:
+        async with self._reading_records:
+            next_at = self._records_read_at + RECORDS_INTERVAL_SECONDS
+            await asyncio.sleep(max(0, next_at - time.monotonic()))
+            try:
+                return await self._read_records(account_id)
+            finally:
+                self._records_read_at = time.monotonic()
+
+    async def _read_records(self, account_id: UUID) -> VenueRecords:
+        try:
+            balances = await self.balances(account_id)
+            histories = [await self.trade_history(account_id, symbol) for symbol in Symbol]
+        except RequestRefusedError as refusal:
+            raise VenueUnavailableError(refusal.reason) from None
+        # Last, so that a reset before any of these shows.
+        await self.check_for_reset(account_id)
+        return VenueRecords(
+            balances=balances,
+            fills=[
+                _venue_fill(venue_fill_id, trade)
+                for history in histories
+                for venue_fill_id, trade in history.items()
+            ],
+        )
+
+    async def check_for_reset(self, account_id: UUID) -> None:
+        try:
+            is_known = await self._knows_oldest_order(account_id)
+        except RequestRefusedError as refusal:
+            raise VenueUnavailableError(refusal.reason) from None
+        if not is_known:
+            raise VenueResetPendingError
+
+    async def _knows_oldest_order(self, account_id: UUID) -> bool:
+        """False means a Venue reset, or a lookup that lags."""
+        oldest = await self._accounts.oldest_placed_order(account_id)
+        credentials = await self._accounts.credentials(account_id)
+        return oldest is None or await self._is_placed(credentials, oldest)
 
     async def _watch_for_resets(self, updates: asyncio.Queue[VenueUpdate]) -> None:
         """The testnet announces no reset, and an Account without open Orders has no stream."""
@@ -297,6 +343,19 @@ def _fill(ref: VenueOrderRef, trade: Trade) -> FillReported:
     return FillReported(
         ref=ref,
         venue_fill_id=_venue_fill_id(trade),
+        price=trade.price,
+        quantity=trade.quantity,
+        fee=trade.fee,
+        fee_asset=trade.fee_asset,
+        filled_at=trade.traded_at,
+    )
+
+
+def _venue_fill(venue_fill_id: str, trade: Trade) -> VenueFill:
+    return VenueFill(
+        venue_fill_id=venue_fill_id,
+        symbol=Symbol(trade.symbol).value,
+        side="BUY" if trade.is_buyer else "SELL",
         price=trade.price,
         quantity=trade.quantity,
         fee=trade.fee,

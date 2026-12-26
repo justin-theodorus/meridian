@@ -12,6 +12,7 @@ from meridian.gateway import (
     _ledger_reads,
     _market,
     _orders,
+    _reconciliations,
     _risk,
     _sessions,
     _stream,
@@ -41,7 +42,7 @@ from meridian.gateway.database import AccountNotFoundError, GatewayDatabase
 from meridian.gateway.marks import MarkSource, NoMarks
 from meridian.gateway.settings import GatewaySettings
 from meridian.gateway.simulator_venue import SimulatorVenue
-from meridian.gateway.venue import Venue, VenueAdapter
+from meridian.gateway.venue import Venue, VenueAdapter, VenueRecordKeeper, VenueResetPendingError
 
 
 def create_app(
@@ -66,6 +67,7 @@ def create_app(
     adapters: dict[Venue, VenueAdapter] = {Venue.BINANCE_TESTNET: binance_route}
     if simulator is not None:
         adapters[Venue.SIMULATOR] = simulator
+    record_keepers: dict[Venue, VenueRecordKeeper] = {Venue.BINANCE_TESTNET: binance_route}
     ledger = LedgerClient(settings.ledger_url)
     bus = settings.kafka_bootstrap_servers
     tick_feed = None if bus is None else TickFeed(bus)
@@ -95,6 +97,10 @@ def create_app(
     app.state.open_order_canceler = open_order_canceler
     app.state.submit_limiter = SubmitLimiter(settings.submit_limit, settings.submit_window_seconds)
     app.state.ledger = ledger
+    app.state.record_keepers = record_keepers
+    app.state.reconciliation_limiter = SubmitLimiter(
+        _reconciliations.RUNS_AT_ONCE, _reconciliations.RUNS_WINDOW_SECONDS
+    )
     app.state.credential_vault = vault
     app.state.binance_testnet = binance_testnet
     app.state.mark_source = marks
@@ -108,6 +114,7 @@ def create_app(
     app.add_exception_handler(VenueNotConnectedError, _venue_not_connected)
     app.add_exception_handler(CredentialsRefusedError, _credentials_refused)
     app.add_exception_handler(VenueUnavailableError, _venue_unavailable)
+    app.add_exception_handler(VenueResetPendingError, _venue_reset_pending)
     app.add_exception_handler(LedgerUnavailableError, _ledger_unavailable)
     app.add_exception_handler(IllegalTransitionError, _illegal_transition)
     app.add_exception_handler(RequestValidationError, _invalid_request)
@@ -116,6 +123,7 @@ def create_app(
     app.include_router(_api_keys.router)
     app.include_router(_orders.router)
     app.include_router(_ledger_reads.router)
+    app.include_router(_reconciliations.router)
     app.include_router(_risk.router)
     app.include_router(_stream.router)
     app.include_router(_kill_switch.router)
@@ -167,6 +175,16 @@ async def _credentials_refused(_: Request, __: Exception) -> JSONResponse:
 async def _venue_unavailable(_: Request, __: Exception) -> JSONResponse:
     return JSONResponse(
         {"detail": "The Venue is not answering; try again later"},
+        status.HTTP_503_SERVICE_UNAVAILABLE,
+    )
+
+
+async def _venue_reset_pending(_: Request, __: Exception) -> JSONResponse:
+    return JSONResponse(
+        {
+            "detail": "The Account's latest Venue grant or Venue reset is not booked yet; "
+            "try again later"
+        },
         status.HTTP_503_SERVICE_UNAVAILABLE,
     )
 

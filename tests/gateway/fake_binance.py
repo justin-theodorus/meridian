@@ -77,12 +77,15 @@ class BinanceOrder:
 class FakeBinance(ThreadingHTTPServer):
     daemon_threads = True
 
-    def __init__(self) -> None:
+    def __init__(self, first_id: int = 1) -> None:
+        """`first_id` is what order and trade IDs start at, also after a reset."""
         super().__init__(("127.0.0.1", 0), _Handler)
         self.balances: list[dict[str, str]] = [
             {"asset": "BTC", "free": "1.00000000", "locked": "0.00000000"},
             {"asset": "USDT", "free": "9000.50000000", "locked": "999.50000000"},
         ]
+        self.settles_fills = False
+        """Whether fills change the balances."""
         self.keys = {API_KEY: API_SECRET}
         self.next_answer: Answer | None = None
         """Sent instead of checking the next request, which then does nothing."""
@@ -99,8 +102,9 @@ class FakeBinance(ThreadingHTTPServer):
         self.requests = 0
         self.submits: list[dict[str, str]] = []
         self.orders: list[BinanceOrder] = []
-        self._order_ids = count(1)
-        self._trade_ids = count(1)
+        self._first_id = first_id
+        self._order_ids = count(first_id)
+        self._trade_ids = count(first_id)
         self._lock = RLock()
         self._streams: dict[ServerConnection, str] = {}
         self._websocket: Server = serve(self._serve_stream, "127.0.0.1", 0)
@@ -186,10 +190,41 @@ class FakeBinance(ThreadingHTTPServer):
                 "commission": fee,
                 "commissionAsset": fee_asset,
                 "time": _now_ms(),
+                "isBuyer": order.parameters["side"] == "BUY",
             }
             order.trades.append(trade)
+            if self.settles_fills:
+                self._settle(trade)
             self._report(order, "TRADE", trade=trade)
         return trade
+
+    def _settle(self, trade: Mapping[str, Any]) -> None:
+        sign = 1 if trade["isBuyer"] else -1
+        quantity = Decimal(trade["qty"])
+        self.credit(trade["symbol"].removesuffix("USDT"), sign * quantity)
+        self.credit("USDT", -sign * quantity * Decimal(trade["price"]))
+        self.credit(trade["commissionAsset"], -Decimal(trade["commission"]))
+
+    def credit(self, asset: str, amount: Decimal) -> None:
+        """Change what is free of an Asset."""
+        with self._lock:
+            held = {each["asset"]: each for each in self.balances}
+            balance = held.get(asset, {"asset": asset, "free": "0", "locked": "0"})
+            changed = {**balance, "free": f"{Decimal(balance['free']) + amount:.8f}"}
+            self.balances = list({**held, asset: changed}.values())
+
+    def trade_elsewhere(self, side: str = "BUY", quantity: str = "0.5") -> dict[str, Any]:
+        """Trade on the Venue account without Meridian."""
+        parameters = {
+            "symbol": "BTCUSDT",
+            "side": side,
+            "type": "LIMIT",
+            "quantity": quantity,
+            "newClientOrderId": f"elsewhere-{len(self.orders)}",
+        }
+        with self._lock:
+            self.orders.append(BinanceOrder(API_KEY, next(self._order_ids), parameters))
+            return self.fill(parameters["newClientOrderId"], quantity, fee_asset="USDT")
 
     def end(self, client_order_id: str, status: str, reason: str | None = None) -> None:
         with self._lock:
@@ -212,11 +247,11 @@ class FakeBinance(ThreadingHTTPServer):
         """Wipe everything but the API keys, grant `balances` and count IDs from the start again."""
         with self._lock:
             self.orders.clear()
-            self._order_ids, self._trade_ids = count(1), count(1)
+            self._order_ids, self._trade_ids = count(self._first_id), count(self._first_id)
             self.hold(**(balances or {"BTC": "1", "USDT": "10000"}))
 
     def hold(self, *, locked_usdt: str = "0", **free: str) -> None:
-        """Set the balances, which orders do not change here."""
+        """Set the balances, which only fills change here, and only with `settles_fills`."""
         self.balances = [
             {"asset": asset, "free": amount, "locked": locked_usdt if asset == "USDT" else "0"}
             for asset, amount in free.items()
