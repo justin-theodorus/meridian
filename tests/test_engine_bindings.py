@@ -256,3 +256,21 @@ def test_a_refused_command_raises_and_leaves_the_engine_unchanged() -> None:
 def test_prices_that_are_not_64_bit_integers_are_refused(price: object) -> None:
     with pytest.raises(TypeError):
         SubmitOrder(symbol="BTCUSDT", side=Side.BUY, price=price, quantity=1)  # type: ignore[arg-type]
+
+
+def test_events_can_be_made_in_python() -> None:
+    engine = Engine()
+    level = PriceLevel(side=Side.SELL, price=101, size=2)
+    [top] = engine.process(Command(0, BookSnapshot(symbol="BTCUSDT", levels=[level])))
+    _, fill = engine.process(_submit(1, Side.BUY, 101, 1))
+
+    assert top == TopOfBookChanged(symbol="BTCUSDT", bid=None, ask=level)
+    assert fill == OrderFilled(
+        fill_id=FillId(1, 0),
+        order_id=1,
+        symbol="BTCUSDT",
+        side=Side.BUY,
+        price=101,
+        quantity=1,
+        remaining=0,
+    )

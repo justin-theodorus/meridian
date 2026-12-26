@@ -2,7 +2,7 @@
 
 import asyncio
 import os
-from collections.abc import Callable, Iterator
+from collections.abc import Callable
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -11,7 +11,6 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
-from message_bus import mock_bus
 from starlette.testclient import WebSocketDenialResponse
 from starlette.websockets import WebSocketDisconnect
 from tick_bus import send, tick
@@ -36,14 +35,6 @@ REAL_BUS = os.environ.get("MERIDIAN_TEST_BUS")
 @pytest.fixture(autouse=True)
 def _reconnect_quickly(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(_ticks, "RETRY_SECONDS", 0.05)
-
-
-@pytest.fixture
-def tick_bus() -> Iterator[str]:
-    """Each test needs a topic of its own, so none may share a bus."""
-    with mock_bus() as address:
-        send(address, b"creates the topic, so that a gateway need not wait for it")
-        yield address
 
 
 @pytest.fixture

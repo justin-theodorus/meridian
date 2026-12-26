@@ -1,21 +1,17 @@
 """Run a Backtest: `python -m meridian.backtest <tape> --symbol BTCUSDT --out <directory>`."""
 
 import argparse
-import importlib
 import json
 import sys
 from collections.abc import Sequence
 from datetime import datetime
 from pathlib import Path
-from typing import Any
 
+from meridian.backtest.loading import REFERENCE_STRATEGY, load_strategy
 from meridian.backtest.results import BacktestResult
 from meridian.backtest.runner import EmptyTapeRangeError, TapePosition, run_backtest
-from meridian.backtest.strategy import Strategy
 from meridian.engine import QueueModel
 from meridian.tape import TapeCorruptError
-
-REFERENCE_STRATEGY = "meridian.backtest:JoinBestPrices"
 
 
 def main(arguments: Sequence[str] | None = None) -> int:
@@ -25,7 +21,7 @@ def main(arguments: Sequence[str] | None = None) -> int:
         print(f"{options.out} already exists", file=sys.stderr)
         return 1
     try:
-        strategy = _load_strategy(options.strategy, options.params)
+        strategy = load_strategy(options.strategy, options.params)
     except ValueError as error:
         print(error, file=sys.stderr)
         return 1
@@ -81,18 +77,6 @@ def _tape_position(text: str) -> TapePosition:
     if position.tzinfo is None:
         raise argparse.ArgumentTypeError(f"{text} needs a UTC offset, such as {text}Z")
     return position
-
-
-def _load_strategy(name: str, params: Any) -> Strategy:
-    module_name, _, class_name = name.partition(":")
-    try:
-        strategy_class = getattr(importlib.import_module(module_name), class_name)
-        strategy = strategy_class(**params)
-    except (ImportError, AttributeError, TypeError) as error:
-        raise ValueError(f"Cannot create strategy {name}: {error}") from error
-    if not isinstance(strategy, Strategy):
-        raise ValueError(f"{name} is not a Strategy")
-    return strategy
 
 
 def _print_report(result: BacktestResult, directory: Path) -> None:

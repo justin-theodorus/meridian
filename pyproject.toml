@@ -23,6 +23,12 @@ telemetry = [
   "opentelemetry-sdk>=1.46",
   "prometheus-client>=0.27",
 ]
+bot = [
+  { include-group = "backtest" },
+  "httpx>=0.29.0",
+  "pydantic>=2.12",
+  "websockets>=17.4",
+]
 cpp = ["cmake>=3.27", "ninja>=1.11"]
 bus = [
   { include-group = "telemetry" },
@@ -58,6 +64,7 @@ simulator = [
 ]
 dev = [
   { include-group = "backtest" },
+  { include-group = "bot" },
   { include-group = "cpp" },
   { include-group = "gateway" },
   { include-group = "ledger" },

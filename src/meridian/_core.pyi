@@ -213,6 +213,8 @@ class OrderFilled:
     One order's side of a match. remaining is what the order still has open.
     """
 
+    def __init__(self, *, fill_id: FillId, order_id: int, symbol: str, side: Side, price: int, quantity: int, remaining: int) -> None: ...
+
     @property
     def fill_id(self) -> FillId: ...
 
@@ -244,6 +246,8 @@ class TopOfBookChanged:
     """
     The best bid or ask of a symbol's Market liquidity changed its price or size. A side without Market liquidity is None.
     """
+
+    def __init__(self, *, symbol: str, bid: PriceLevel | None, ask: PriceLevel | None) -> None: ...
 
     @property
     def symbol(self) -> str: ...

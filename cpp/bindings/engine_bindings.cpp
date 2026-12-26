@@ -184,13 +184,18 @@ void bind_events(nb::module_& m) {
                 Field{"fill_id", &OrderFilled::fill_id}, Field{"order_id", &OrderFilled::order_id},
                 Field{"symbol", &OrderFilled::symbol}, Field{"side", &OrderFilled::side},
                 Field{"price", &OrderFilled::price}, Field{"quantity", &OrderFilled::quantity},
-                Field{"remaining", &OrderFilled::remaining});
+                Field{"remaining", &OrderFilled::remaining})
+        .def(nb::init<FillId, OrderId, std::string, Side, Price, Quantity, Quantity>(),
+             nb::kw_only(), nb::arg("fill_id"), nb::arg("order_id"), nb::arg("symbol"),
+             nb::arg("side"), nb::arg("price"), nb::arg("quantity"), nb::arg("remaining"));
 
     bind_struct(m, "TopOfBookChanged",
                 "The best bid or ask of a symbol's Market liquidity changed its price or size. A "
                 "side without Market liquidity is None.",
                 Field{"symbol", &TopOfBookChanged::symbol}, Field{"bid", &TopOfBookChanged::bid},
-                Field{"ask", &TopOfBookChanged::ask});
+                Field{"ask", &TopOfBookChanged::ask})
+        .def(nb::init<std::string, std::optional<PriceLevel>, std::optional<PriceLevel>>(),
+             nb::kw_only(), nb::arg("symbol"), nb::arg("bid").none(), nb::arg("ask").none());
 
     bind_struct(m, "OrderCanceled",
                 "An order left the book on request. remaining is what was still open.",
