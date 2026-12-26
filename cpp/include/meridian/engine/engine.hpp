@@ -27,8 +27,13 @@ public:
     // first and, at one price, in queue order: the Market liquidity ahead of a resting Participant
     // order is taken before that order. Each match emits the incoming order's fill, followed by the
     // resting order's when it was a Participant order, both at the resting price.
+    // A limit order stops at its price, a market order only at the end of the book. What is left
+    // rests when the order is GTC and emits an expired event when it is IOC.
     //
-    // A cancel emits a canceled event, or a rejection when the order is not open.
+    // A cancel emits a canceled event.
+    //
+    // An invalid submit, and a cancel of an order that is not open, emit only a rejection that
+    // names the reason, and leave the book as it was.
     //
     // A resting order starts with a Queue estimate of the Market liquidity at its price. A market
     // event moves it and can fill the order, always at the order's own price:
@@ -48,8 +53,8 @@ public:
     // its size and what was left, and the one after it counts in full again.
     //
     // Throws std::invalid_argument, leaving the engine unchanged, when the Tape offset does not
-    // increase (fill IDs would repeat), a price, order quantity or trade size is not positive, or a
-    // level's size is negative.
+    // increase (fill IDs would repeat), or a market event has a price or trade size that is not
+    // positive or a negative level size.
     std::span<const Event> process(const Command& command);
 
     [[nodiscard]] QueueModel queue_model() const noexcept;

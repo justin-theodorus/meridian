@@ -18,7 +18,7 @@ class Book {
 public:
     explicit Book(QueueModel queue_model) : queue_model_(queue_model) {}
 
-    // Matches the order against the other side, then rests any remainder.
+    // Matches a valid order against the other side, then rests or expires any remainder.
     void submit(OrderId order_id, const SubmitOrder& order, std::vector<Event>& events);
 
     void cancel(const CancelOrder& cancel, std::vector<Event>& events);

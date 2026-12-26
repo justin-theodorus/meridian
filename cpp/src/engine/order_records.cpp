@@ -1,6 +1,7 @@
 #include "engine/order_records.hpp"
 
 #include <cstddef>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -11,8 +12,6 @@ namespace meridian::engine {
 namespace {
 
 constexpr std::size_t kAccountIdSize = 16;
-constexpr std::uint8_t kLimitCode = 1;
-constexpr std::uint8_t kGoodTillCanceledCode = 1;
 
 std::string read_symbol(FieldReader& fields) {
     return std::string(fields.read_text(fields.read<std::uint8_t>()));
@@ -34,17 +33,15 @@ Command decode_order_command(const tape::TapeRecordView& record) {
             fields.read_text(fields.read<std::uint8_t>());  // Venue client order ID.
             auto symbol = read_symbol(fields);
             const Side side = fields.read_side();
-            const auto type = fields.read<std::uint8_t>();
-            const auto time_in_force = fields.read<std::uint8_t>();
+            const bool is_market = fields.read_is_market_order();
+            const auto time_in_force = fields.read_time_in_force();
             const Price price{fields.read<std::int64_t>()};
             const Quantity quantity{fields.read<std::int64_t>()};
             fields.finish();
-            if (type != kLimitCode || time_in_force != kGoodTillCanceledCode) {
-                throw std::runtime_error("The order at Tape offset " +
-                                         std::to_string(record.offset) +
-                                         " is not a limit GTC order");
-            }
-            return Command{record.offset, SubmitOrder{std::move(symbol), side, price, quantity}};
+            return Command{record.offset,
+                           SubmitOrder{std::move(symbol), side,
+                                       is_market ? std::nullopt : std::optional(price), quantity,
+                                       time_in_force}};
         }
         case OrderRecordType::Cancel: {
             auto symbol = read_symbol(fields);

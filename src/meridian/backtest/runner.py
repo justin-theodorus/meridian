@@ -24,6 +24,7 @@ from meridian.engine import (
     LockstepReplay,
     OrderAccepted,
     OrderFilled,
+    OrderRejected,
     QueueModel,
     Side,
     SubmitOrder,
@@ -129,10 +130,12 @@ class _Run:
         order_id: int | None = None
         for event in self._replay.submit(order):
             if isinstance(event, OrderAccepted):
-                self._tracker.on_accepted(event)
                 order_id = event.order_id
+                self._tracker.on_accepted(order_id, price=price, quantity=quantity)
             elif isinstance(event, OrderFilled):
                 self._record_fill(event)
+            elif isinstance(event, OrderRejected):
+                raise ValueError(f"the engine rejected {order}: {event.reason.name}")
         return order_id
 
     def replay_all(self, sample_interval_ns: int, timer_interval_ns: int | None) -> None:

@@ -11,6 +11,7 @@ include(GoogleTest)
 
 add_executable(meridian_tests
   core_test.cpp
+  engine_immediate_orders_test.cpp
   engine_market_test.cpp
   engine_replay_test.cpp
   engine_test.cpp

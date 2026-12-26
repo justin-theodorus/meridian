@@ -48,11 +48,11 @@ public:
     // Throws as the constructor does.
     [[nodiscard]] std::optional<LockstepUpdate> advance(std::int64_t deadline_ns);
 
-    // Submits an order right after the last processed record and returns its events.
+    // Submits an order right after the last processed record and returns its events, which for an
+    // invalid order is a rejection.
     //
-    // Throws std::invalid_argument when the symbol is not replayed, when its book is out of sync
-    // because the order would match Market liquidity that may be long gone, or when the engine
-    // refuses the order.
+    // Throws std::invalid_argument when the symbol is not replayed, or when its book is out of sync
+    // because the order would match Market liquidity that may be long gone.
     std::vector<Event> submit(const SubmitOrder& order);
 
     // False before the symbol's first snapshot and from a Gap to the next one. Orders already
