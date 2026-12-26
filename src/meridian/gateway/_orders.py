@@ -31,6 +31,7 @@ from meridian.gateway._dependencies import Caller, Database
 from meridian.gateway._order_router import OrderRouter
 from meridian.gateway._order_status import OrderStatus, check_transition
 from meridian.gateway._outbox import record_order_change
+from meridian.gateway._rate_limit import SubmitLimiter
 from meridian.gateway.database import AccountNotFoundError, Connection
 from meridian.gateway.venue import (
     OrderType,
@@ -130,6 +131,10 @@ def _order_router(request: Request) -> OrderRouter:
     return cast(OrderRouter, request.app.state.order_router)
 
 
+def _submit_limiter(request: Request) -> SubmitLimiter:
+    return cast(SubmitLimiter, request.app.state.submit_limiter)
+
+
 Router = Annotated[OrderRouter, Depends(_order_router)]
 
 
@@ -141,12 +146,16 @@ async def submit_order(
     caller: Caller,
     database: Database,
     order_router: Router,
+    submit_limiter: Annotated[SubmitLimiter, Depends(_submit_limiter)],
     background: BackgroundTasks,
 ) -> Response:
     """Save the Order as PENDING_SEND, answer, then send it to the Account's Venue.
 
     The answer is stored with the Order, so a retry gets it back unchanged even when the Order has
     moved on since. List the Orders to see the current status.
+
+    An Account that submits too fast gets 429 with a Retry-After header, and nothing is saved.
+    Retries of a saved Order are not limited.
     """
     async with database.account_transaction(caller, account_id) as connection:
         venue, now = await _venue_and_time(connection, account_id)
@@ -156,6 +165,7 @@ async def submit_order(
             return await _original_answer(connection, account_id, idempotency_key, body)
         # Raising rolls the insert back, so the Idempotency key stays unused.
         order_router.require_connected(venue)
+        submit_limiter.count(account_id)
         await record_order_change(connection, account_id, order.id)
     background.add_task(
         order_router.send,

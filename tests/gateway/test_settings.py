@@ -35,3 +35,34 @@ def test_malformed_master_key_is_refused_without_repeating_it(
     with pytest.raises(ValueError, match="64 hexadecimal") as error:
         GatewaySettings.from_env()
     assert value not in str(error.value)
+
+
+def test_submit_limit_is_read_from_the_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("MERIDIAN_GATEWAY_SUBMIT_LIMIT", "5")
+    monkeypatch.setenv("MERIDIAN_GATEWAY_SUBMIT_WINDOW_SECONDS", "60")
+
+    settings = GatewaySettings.from_env()
+
+    assert (settings.submit_limit, settings.submit_window_seconds) == (5, 60)
+
+
+def test_submit_limit_has_a_default(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("MERIDIAN_GATEWAY_SUBMIT_LIMIT", raising=False)
+    monkeypatch.delenv("MERIDIAN_GATEWAY_SUBMIT_WINDOW_SECONDS", raising=False)
+
+    settings = GatewaySettings.from_env()
+
+    assert (settings.submit_limit, settings.submit_window_seconds) == (100, 10)
+
+
+@pytest.mark.parametrize(
+    "name", ["MERIDIAN_GATEWAY_SUBMIT_LIMIT", "MERIDIAN_GATEWAY_SUBMIT_WINDOW_SECONDS"]
+)
+@pytest.mark.parametrize("value", ["", "0", "-1", "1.5", "many", "1000001"])
+def test_unusable_submit_limit_is_refused(
+    name: str, value: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv(name, value)
+
+    with pytest.raises(ValueError, match=name):
+        GatewaySettings.from_env()

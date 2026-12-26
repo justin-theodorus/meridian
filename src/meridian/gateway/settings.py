@@ -5,12 +5,23 @@ from typing import Self
 
 from meridian.environment import required_env
 
+DEFAULT_SUBMIT_LIMIT = 100
+DEFAULT_SUBMIT_WINDOW_SECONDS = 10
+_MAX_POSITIVE_INT = 1_000_000
+
 
 def _key_from_env(name: str) -> bytes:
     value = required_env(name)
     if not re.fullmatch(r"[0-9a-fA-F]{64}", value):
         raise ValueError(f"{name} must be 64 hexadecimal digits")
     return bytes.fromhex(value)
+
+
+def _positive_int_from_env(name: str, default: int) -> int:
+    value = os.environ.get(name, str(default))
+    if not re.fullmatch(r"[0-9]{1,7}", value) or not 1 <= int(value) <= _MAX_POSITIVE_INT:
+        raise ValueError(f"{name} must be a whole number from 1 to {_MAX_POSITIVE_INT}")
+    return int(value)
 
 
 @dataclass(frozen=True, slots=True)
@@ -21,6 +32,9 @@ class GatewaySettings:
     """Encrypts every Account's Venue credentials, which are lost without it."""
     is_cookie_secure: bool = True
     """Turn off only to serve the dashboard over plain HTTP from a host other than localhost."""
+    submit_limit: int = DEFAULT_SUBMIT_LIMIT
+    """How many Orders each Account may submit at once, refilled evenly over the window."""
+    submit_window_seconds: int = DEFAULT_SUBMIT_WINDOW_SECONDS
 
     @classmethod
     def from_env(cls) -> Self:
@@ -31,4 +45,10 @@ class GatewaySettings:
             database_url=required_env("MERIDIAN_GATEWAY_DATABASE_URL"),
             master_key=_key_from_env("MERIDIAN_GATEWAY_MASTER_KEY"),
             is_cookie_secure=cookie_secure == "true",
+            submit_limit=_positive_int_from_env(
+                "MERIDIAN_GATEWAY_SUBMIT_LIMIT", DEFAULT_SUBMIT_LIMIT
+            ),
+            submit_window_seconds=_positive_int_from_env(
+                "MERIDIAN_GATEWAY_SUBMIT_WINDOW_SECONDS", DEFAULT_SUBMIT_WINDOW_SECONDS
+            ),
         )
