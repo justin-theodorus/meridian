@@ -16,6 +16,7 @@ from itertools import count
 from threading import RLock, Thread
 from typing import Any, Self
 from urllib.parse import parse_qsl, urlencode, urlsplit
+from zlib import crc32
 
 from websockets.exceptions import ConnectionClosed
 from websockets.sync.server import Server, ServerConnection, serve
@@ -87,6 +88,8 @@ class FakeBinance(ThreadingHTTPServer):
         self.settles_fills = False
         """Whether fills change the balances."""
         self.keys = {API_KEY: API_SECRET}
+        self.account_ids = {API_KEY: 354937868}
+        """The testnet account of each API key. A key that is not here has one of its own."""
         self.next_answer: Answer | None = None
         """Sent instead of checking the next request, which then does nothing."""
         self.next_order_answer: Answer | None = None
@@ -282,7 +285,7 @@ class FakeBinance(ThreadingHTTPServer):
                 )
             match method, url.path:
                 case "GET", "/api/v3/account":
-                    return self._account(parameters)
+                    return self._account(api_key, parameters)
                 case "POST", "/api/v3/order":
                     return self._place(api_key, parameters)
                 case "GET", "/api/v3/order":
@@ -295,7 +298,7 @@ class FakeBinance(ThreadingHTTPServer):
                     return self._trades(api_key, parameters)
             return 404, b""
 
-    def _account(self, parameters: Mapping[str, str]) -> Answer:
+    def _account(self, api_key: str, parameters: Mapping[str, str]) -> Answer:
         balances = [
             balance
             for balance in self.balances
@@ -308,7 +311,7 @@ class FakeBinance(ThreadingHTTPServer):
                 "accountType": "SPOT",
                 "balances": balances,
                 "permissions": ["SPOT"],
-                "uid": 354937868,
+                "uid": self.account_ids.get(api_key, crc32(api_key.encode())),
             }
         )
 

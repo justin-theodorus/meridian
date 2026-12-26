@@ -61,7 +61,8 @@ def test_credentials_the_testnet_refuses_create_nothing(
         (302, b""),
         (400, b"[]"),
         (200, b"not json"),
-        (200, b'{"balances": [{"asset": "BTC", "free": "NaN", "locked": "0"}]}'),
+        (200, b'{"uid": 1, "balances": [{"asset": "BTC", "free": "NaN", "locked": "0"}]}'),
+        (200, b'{"balances": [{"asset": "BTC", "free": "1", "locked": "0"}]}'),
     ],
 )
 def test_testnet_trouble_is_not_blamed_on_the_credentials(
