@@ -21,7 +21,7 @@ from meridian.backtest import (
     Trading,
     run_backtest,
 )
-from meridian.engine import OrderFilled, QueueModel, Side, TopOfBookChanged, Trade
+from meridian.engine import FeeRates, OrderFilled, QueueModel, Side, TopOfBookChanged, Trade
 from meridian.marketdata import MarketRecord
 from meridian.marketdata import Side as MarketSide
 
@@ -52,6 +52,7 @@ class Script(Strategy):
         self.ticks: list[Tick] = []
         self.returned: list[object] = []
         self.calls: list[tuple[str, int]] = []
+        self.fills: list[OrderFilled] = []
 
     def on_tick(self, tick: Tick, trading: Trading) -> None:
         self.calls.append((type(tick).__name__, trading.now_ns))
@@ -62,6 +63,7 @@ class Script(Strategy):
 
     def on_fill(self, fill: OrderFilled, trading: Trading) -> None:
         self.calls.append(("fill", trading.now_ns))
+        self.fills.append(fill)
 
     def on_timer(self, trading: Trading) -> None:
         self.calls.append(("timer", trading.now_ns))
@@ -116,6 +118,7 @@ def test_an_order_meets_the_book_as_the_last_record_left_it(tmp_path: Path) -> N
             "price": Decimal(101),
             "quantity": Decimal(1),
             "remaining": Decimal(0),
+            "fee": Decimal(0),
         }
     ]
     assert before.trades["timestamp"].dt.epoch("ns").to_list() == [10]
@@ -397,6 +400,203 @@ def test_pnl_is_marked_to_the_mid_and_measured_from_the_curve(tmp_path: Path) ->
     )
 
 
+def test_fees_are_charged_on_every_fill_and_taken_off_the_pnl(tmp_path: Path) -> None:
+    tape = write_market_tape(
+        tmp_path / "tape",
+        [
+            (10, snapshot(bid("99", "5"), ask("101", "5"))),
+            (20, trade(BUY, "111", "1")),
+        ],
+    )
+
+    # Buys 2 at 101 on arrival, then sells 1 at 110 while resting. The Mid stays at 100.
+    def orders(trading: Trading) -> object:
+        return buy(101, 2)(trading), sell(110)(trading)
+
+    strategy = Script({0: orders})
+
+    free = run_backtest(Script({0: orders}), tape, [BTC])
+    charged = run_backtest(strategy, tape, [BTC], fee_rates=FeeRates(maker=50_000, taker=100_000))
+
+    assert free.summary.pnl == Decimal(-2 * 101 + 110 + 100)
+    assert free.summary.fees == 0
+    assert charged.trades["fee"].to_list() == [Decimal("0.202"), Decimal("0.055")]
+    assert [fill.fee for fill in strategy.fills] == [20_200_000, 5_500_000]
+    assert charged.summary.fees == Decimal("0.257")
+    assert charged.summary.pnl == free.summary.pnl - Decimal("0.257")
+    assert charged.pnl_curve["pnl"].to_list()[-1] == charged.summary.pnl
+    assert charged.summary.turnover == free.summary.turnover
+    assert charged.summary.maker_fee_rate == Decimal("0.0005")
+    assert charged.summary.taker_fee_rate == Decimal("0.001")
+    assert charged.summary.output_hash != free.summary.output_hash
+
+
+def test_latency_lets_an_order_meet_the_book_of_its_arrival(tmp_path: Path) -> None:
+    tape = write_market_tape(
+        tmp_path / "tape",
+        [
+            (100, snapshot(bid("99", "5"), ask("101", "5"))),
+            (109, update(ask("101", "0"), ask("102", "5"))),
+            (110, update(ask("102", "0"), ask("103", "5"))),
+            (120, trade(BUY, "103", "1")),
+        ],
+    )
+
+    def fills(latency_ns: int) -> list[tuple[object, ...]]:
+        strategy = Script({0: buy(105)})
+        result = run_backtest(strategy, tape, [BTC], latency_ns=latency_ns)
+        assert strategy.returned == [fill.order_id for fill in strategy.fills]
+        assert result.summary.latency_ns == latency_ns
+        return result.trades.select(
+            pl.col("timestamp").dt.epoch("ns"), "tape_offset", "price"
+        ).rows()
+
+    assert fills(0) == [(100, 0, Decimal(101))]
+    # Before the record stamped at the moment of arrival, after every earlier one.
+    assert fills(9) == [(109, 0, Decimal(101))]
+    assert fills(10) == [(110, 1, Decimal(102))]
+    assert fills(11) == [(111, 2, Decimal(103))]
+
+
+def test_an_order_misses_the_trades_before_its_arrival(tmp_path: Path) -> None:
+    tape = write_market_tape(
+        tmp_path / "tape",
+        [
+            (100, snapshot(ask("105", "5"))),
+            (110, trade(SELL, "100", "1")),
+            (120, trade(SELL, "100", "1")),
+        ],
+    )
+    strategy = Script({0: buy(100)})
+
+    result = run_backtest(strategy, tape, [BTC], latency_ns=15)
+
+    assert result.trades["tape_offset"].to_list() == [2]
+    assert strategy.calls == [
+        ("TopOfBookChanged", 100),
+        ("Trade", 110),
+        ("fill", 120),
+        ("Trade", 120),
+    ]
+
+
+def test_an_order_arrives_between_the_records_the_strategy_does_not_see(tmp_path: Path) -> None:
+    tape = write_market_tape(
+        tmp_path / "tape",
+        [
+            (100, snapshot(bid("99", "5"), ask("101", "5"))),
+            (105, update(ask("101", "5"), ask("102", "5"))),
+            (115, update(bid("90", "5"))),
+            (200, trade(BUY, "101", "1")),
+        ],
+    )
+    strategy = Script({0: buy(101)})
+
+    run_backtest(strategy, tape, [BTC], latency_ns=10)
+
+    assert strategy.calls == [("TopOfBookChanged", 100), ("fill", 110), ("Trade", 200)]
+
+
+def test_delayed_orders_arrive_in_the_order_they_were_sent(tmp_path: Path) -> None:
+    class SendsOnEveryCallback(Script):
+        timer_interval_ns = 10
+
+        def on_timer(self, trading: Trading) -> None:
+            super().on_timer(trading)
+            self.returned.append(buy(102)(trading))
+
+        def on_fill(self, fill: OrderFilled, trading: Trading) -> None:
+            super().on_fill(fill, trading)
+            if len(self.fills) == 1:
+                self.returned.append(buy(101)(trading))
+
+    tape = write_market_tape(
+        tmp_path / "tape",
+        [(100, snapshot(ask("101", "3"), ask("102", "5"))), (125, trade(BUY, "102", "1"))],
+    )
+    strategy = SendsOnEveryCallback({0: buy(101)})
+
+    result = run_backtest(strategy, tape, [BTC], latency_ns=10)
+
+    # The fill at 110 comes before the timer at 110. What the timer sends at 120 arrives too late.
+    assert strategy.calls == [
+        ("TopOfBookChanged", 100),
+        ("fill", 110),
+        ("timer", 110),
+        ("fill", 120),
+        ("fill", 120),
+        ("timer", 120),
+        ("Trade", 125),
+    ]
+    assert strategy.returned == [1, 2, 3, 4]
+    assert [fill.order_id for fill in strategy.fills] == [1, 2, 3]
+    assert result.trades["order_id"].to_list() == [1, 2, 3]
+    assert (result.summary.orders, result.summary.refused_orders) == (3, 0)
+    assert result.summary.fill_ratio == 1
+
+
+def test_a_delayed_order_keeps_its_id_over_partial_fills(tmp_path: Path) -> None:
+    tape = write_market_tape(
+        tmp_path / "tape",
+        [
+            (100, snapshot(ask("105", "5"))),
+            (120, trade(SELL, "100", "1")),
+            (130, trade(SELL, "100", "1")),
+        ],
+    )
+    strategy = Script({0: buy(100, 2)})
+
+    run_backtest(strategy, tape, [BTC], latency_ns=10)
+
+    assert [(fill.order_id, fill.remaining) for fill in strategy.fills] == [(1, ONE), (1, 0)]
+
+
+@pytest.mark.parametrize("latency_ns", [10, 6 * SECOND])
+def test_an_order_that_finds_no_current_book_on_arrival_is_refused(
+    tmp_path: Path, latency_ns: int
+) -> None:
+    # The book is lost to the Gap at first, and by the later arrival to an outage.
+    tape = write_market_tape(
+        tmp_path / "tape",
+        [
+            (100, snapshot(bid("99", "5"), ask("101", "5"))),
+            *([(105, gap())] if latency_ns == 10 else []),
+            (10 * SECOND, trade(BUY, "110", "1")),
+        ],
+    )
+    strategy = Script({0: buy(101)})
+
+    result = run_backtest(strategy, tape, [BTC], latency_ns=latency_ns)
+
+    assert strategy.returned == [1]
+    assert strategy.fills == []
+    assert (result.summary.orders, result.summary.refused_orders) == (0, 1)
+
+
+def test_the_output_hash_repeats_with_fees_and_latency(tmp_path: Path) -> None:
+    session = random_session(seed=18, count=600)
+    tape = write_market_tape(tmp_path / "tape", session)
+    split = write_market_tape(tmp_path / "split", session, segment_bytes=2000)
+
+    def run(source: Path, *, taker: int = 100_000, latency_ns: int = 3 * SECOND) -> BacktestResult:
+        return run_backtest(
+            JoinBestPrices(order_quantity=ONE, max_exposure=5 * ONE),
+            source,
+            [BTC, ETH],
+            fee_rates=FeeRates(maker=50_000, taker=taker),
+            latency_ns=latency_ns,
+        )
+
+    first, second, from_split = run(tape), run(tape), run(split)
+
+    assert first.summary.fills > 20
+    assert first.summary.fees > 0
+    assert first.summary == second.summary == from_split.summary
+    assert first.trades.equals(second.trades)
+    assert first.pnl_curve.equals(from_split.pnl_curve)
+    assert run(tape, latency_ns=4 * SECOND).summary.output_hash != first.summary.output_hash
+
+
 def test_a_backtest_that_never_trades_has_no_ratios(tmp_path: Path) -> None:
     tape = write_market_tape(tmp_path / "tape", [(i, snapshot(bid("99", "5"))) for i in range(50)])
 
@@ -468,7 +668,9 @@ def test_a_range_starts_with_the_book_of_the_records_before_it(tmp_path: Path) -
 def test_results_are_read_back_from_parquet(tmp_path: Path) -> None:
     tape = write_market_tape(tmp_path / "tape", random_session(seed=2, count=300))
     strategy = JoinBestPrices(order_quantity=ONE, max_exposure=3 * ONE)
-    result = run_backtest(strategy, tape, [BTC])
+    result = run_backtest(
+        strategy, tape, [BTC], fee_rates=FeeRates(maker=50_000, taker=100_000), latency_ns=10
+    )
 
     result.write(tmp_path / "out")
 
@@ -481,9 +683,10 @@ def test_results_are_read_back_from_parquet(tmp_path: Path) -> None:
     )
     assert row["symbols"] == [BTC]
     assert row["queue_model"] == "proportional"
+    assert (row["maker_fee_rate"], row["latency_ns"]) == (Decimal("0.0005"), 10)
     assert row["tape_hash"] == result.summary.tape_hash
     assert row["output_hash"] == result.summary.output_hash
-    for name in ("pnl", "max_drawdown", "sharpe", "turnover", "fill_ratio", "fills"):
+    for name in ("pnl", "max_drawdown", "sharpe", "turnover", "fees", "fill_ratio", "fills"):
         assert row[name] == getattr(result.summary, name)
         assert row[name] is not None
     with pytest.raises(FileExistsError):
@@ -523,9 +726,13 @@ def test_mistakes_in_the_arguments_are_refused(tmp_path: Path) -> None:
         run_backtest(Script(), tape, [BTC], sample_interval_ns=0)
     with pytest.raises(ValueError, match="timer_interval_ns"):
         run_backtest(slow_timer, tape, [BTC])
+    with pytest.raises(ValueError, match="latency_ns"):
+        run_backtest(Script(), tape, [BTC], latency_ns=-1)
+    with pytest.raises(ValueError, match="fee rate"):
+        run_backtest(Script(), tape, [BTC], fee_rates=FeeRates(maker=-1))
     with pytest.raises(ValueError, match="ETHUSDT is not replayed"):
         run_backtest(Script({0: buy(1, symbol=ETH)}), tape, [BTC])
-    with pytest.raises(ValueError, match="PRICE_NOT_POSITIVE"):
+    with pytest.raises(ValueError, match="must be positive"):
         run_backtest(Script({0: buy(0)}), tape, [BTC])
 
 

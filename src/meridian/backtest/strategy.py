@@ -40,6 +40,10 @@ class Trading(Protocol):
         Raises ValueError when the price or quantity is not positive.
 
         Fills arrive through `Strategy.on_fill`, always after the calling callback returns.
+
+        In a Backtest with latency the order reaches the engine later, so the ID does not say that
+        it was taken. The strategy is not told of one that finds no current book on arrival; the
+        Backtest's summary counts it as refused.
         """
 
 
@@ -59,7 +63,11 @@ class Strategy:
         """A subscribed trade or top-of-book change. Fills it caused were delivered before it."""
 
     def on_fill(self, fill: OrderFilled, trading: Trading) -> None:
-        """One of the strategy's own orders was filled, in part or in full."""
+        """One of the strategy's own orders was filled, in part or in full.
+
+        `fill.fee` is in the symbol's Quote asset. A Bot's is 0 when the Venue charged the fee in
+        another Asset, because that has no exact value in the Quote asset.
+        """
 
     def on_timer(self, trading: Trading) -> None:
         """The timer interval has passed, and every earlier Tape record has been delivered."""

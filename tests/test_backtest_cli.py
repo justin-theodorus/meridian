@@ -1,3 +1,4 @@
+from decimal import Decimal
 from pathlib import Path
 
 import polars as pl
@@ -69,6 +70,44 @@ def test_it_runs_under_the_chosen_queue_model(
     (summary,) = pl.read_parquet(tmp_path / "run" / "summary.parquet").rows(named=True)
     assert summary["queue_model"] == "pessimistic"
     assert "Queue model    pessimistic" in capsys.readouterr().out
+
+
+def test_it_charges_fees_and_delays_orders(
+    tape: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    options = ["--maker-fee", "0.00075", "--taker-fee", "0.001", "--latency-ms", "1.5"]
+
+    assert main([str(tape), "--symbol", BTC, "--out", str(tmp_path / "run"), *options]) == 0
+
+    (summary,) = pl.read_parquet(tmp_path / "run" / "summary.parquet").rows(named=True)
+    assert summary["maker_fee_rate"] == Decimal("0.00075")
+    assert summary["taker_fee_rate"] == Decimal("0.001")
+    assert summary["latency_ns"] == 1_500_000
+    assert summary["fees"] > 0
+    report = capsys.readouterr().out
+    assert "(maker 0.075%, taker 0.1%)" in report
+    assert "latency        1.5 ms" in report
+
+
+@pytest.mark.parametrize(
+    "option",
+    [
+        ["--maker-fee", "1.1"],
+        ["--maker-fee", "-0.1"],
+        ["--taker-fee", "0.000000001"],
+        ["--taker-fee", "nan"],
+        ["--latency-ms", "soon"],
+        ["--latency-ms", "0.0000001"],
+        ["--latency-ms", "1e999999"],
+    ],
+)
+def test_it_refuses_fees_and_latencies_it_cannot_use(
+    tape: Path, tmp_path: Path, option: list[str], capsys: pytest.CaptureFixture[str]
+) -> None:
+    with pytest.raises(SystemExit):
+        main([str(tape), "--symbol", BTC, "--out", str(tmp_path / "run"), *option])
+
+    assert f"{option[1]} is not" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize(

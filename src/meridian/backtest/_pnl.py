@@ -24,6 +24,7 @@ class PnlTracker:
         self._double_marks: dict[str, int] = {}
         self._limits: dict[int, int] = {}
         self._traded = 0
+        self._fees = 0
         self._ordered_at_limit = 0
         self._filled_at_limit = 0
         self.order_count = 0
@@ -35,7 +36,8 @@ class PnlTracker:
 
     def on_fill(self, fill: OrderFilled) -> None:
         signed = fill.quantity if fill.side is Side.BUY else -fill.quantity
-        self._cash -= signed * fill.price
+        self._cash -= signed * fill.price + fill.fee * UNITS_PER_ONE
+        self._fees += fill.fee
         self._positions[fill.symbol] = self._positions.get(fill.symbol, 0) + signed
         # Only until the book first has a Mid.
         self._double_marks.setdefault(fill.symbol, 2 * fill.price)
@@ -50,11 +52,15 @@ class PnlTracker:
             self._double_marks[top.symbol] = top.bid.price + top.ask.price
 
     def pnl(self) -> int:
-        """Realized plus unrealized P&L in units of 1e-8 of the Quote asset."""
+        """Realized plus unrealized P&L after fees, in units of 1e-8 of the Quote asset."""
         double_value = sum(
             quantity * self._double_marks[symbol] for symbol, quantity in self._positions.items()
         )
         return _rounded(2 * self._cash + double_value, 2 * UNITS_PER_ONE)
+
+    def fees(self) -> int:
+        """The fees of all fills in units of 1e-8 of the Quote asset."""
+        return self._fees
 
     def turnover(self) -> int:
         """The value of all fills in units of 1e-8 of the Quote asset."""

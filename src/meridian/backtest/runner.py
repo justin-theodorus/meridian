@@ -21,10 +21,10 @@ from meridian.backtest.results import (
 )
 from meridian.backtest.strategy import Strategy
 from meridian.engine import (
+    FeeRates,
     LockstepReplay,
     OrderAccepted,
     OrderFilled,
-    OrderRejected,
     QueueModel,
     Side,
     SubmitOrder,
@@ -36,6 +36,8 @@ type TapePosition = int | datetime
 DEFAULT_SAMPLE_INTERVAL_NS = 60 * 10**9
 # Binance sends book updates every 100 ms, so a book this old means the recorder lost it.
 MAX_BOOK_AGE_NS = 5 * 10**9
+NO_FEES = FeeRates()
+_NEVER_NS = 2**63 - 1
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 
 
@@ -51,6 +53,8 @@ def run_backtest(
     start: TapePosition | None = None,
     until: TapePosition | None = None,
     queue_model: QueueModel = QueueModel.PROPORTIONAL,
+    fee_rates: FeeRates = NO_FEES,
+    latency_ns: int = 0,
     sample_interval_ns: int = DEFAULT_SAMPLE_INTERVAL_NS,
 ) -> BacktestResult:
     """Replay the symbols' records from `start` up to but excluding `until`.
@@ -67,10 +71,19 @@ def run_backtest(
     `queue_model` says how cancels at a resting order's price move its Queue estimate. The
     pessimistic one bounds how much of the result rests on that guess.
 
+    `fee_rates` are charged on every fill in the Quote asset, and P&L is after them.
+
+    `latency_ns` is the event time an order needs to reach the engine. It arrives before the first
+    record stamped at or after that moment, meets the book as it is then, and is refused if that
+    book is not current. Only orders are delayed: the strategy sees records and fills at once. An
+    order that would arrive after the last record never does.
+
     Pass a fresh strategy to every run, because a strategy keeps its state.
     """
     if sample_interval_ns <= 0:
         raise ValueError("sample_interval_ns must be positive")
+    if latency_ns < 0:
+        raise ValueError("latency_ns must not be negative")
     timer_interval_ns = strategy.timer_interval_ns
     if timer_interval_ns is not None and timer_interval_ns <= 0:
         raise ValueError("timer_interval_ns must be positive")
@@ -81,6 +94,7 @@ def run_backtest(
         trades=strategy.subscription.trades,
         top_of_book=strategy.subscription.top_of_book,
         queue_model=queue_model,
+        fee_rates=fee_rates,
         **_tape_range(start, until),
     )
     start_ns = replay.next_timestamp_ns
@@ -88,11 +102,18 @@ def run_backtest(
         raise EmptyTapeRangeError(
             f"No market records of {', '.join(sorted(symbols))} in the Tape range"
         )
-    run = _Run(strategy, replay, sorted(set(symbols)), start_ns, queue_model)
+    run = _Run(strategy, replay, sorted(set(symbols)), start_ns, queue_model, fee_rates, latency_ns)
     # After the warm-up, whose records are not counted either.
     started = time.perf_counter()
     run.replay_all(sample_interval_ns, timer_interval_ns)
     return run.result(params, sample_interval_ns, time.perf_counter() - started)
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class _OrderInFlight:
+    id: int
+    arrival_ns: int
+    order: SubmitOrder
 
 
 class _Run:
@@ -105,12 +126,21 @@ class _Run:
         symbols: list[str],
         start_ns: int,
         queue_model: QueueModel,
+        fee_rates: FeeRates,
+        latency_ns: int,
     ) -> None:
         self._strategy = strategy
         self._replay = replay
         self._symbols = symbols
         self._now_ns = start_ns
         self._queue_model = queue_model
+        self._fee_rates = fee_rates
+        self._latency_ns = latency_ns
+        # In order of arrival, because the latency never changes.
+        self._in_flight: deque[_OrderInFlight] = deque()
+        self._delayed_count = 0
+        # What the strategy calls each open order that arrived late, by the engine's ID.
+        self._delayed_ids: dict[int, int] = {}
         self._tracker = PnlTracker()
         self._undelivered: deque[OrderFilled] = deque()
         self._refused_orders = 0
@@ -122,31 +152,29 @@ class _Run:
         return self._now_ns
 
     def submit(self, *, symbol: str, side: Side, price: int, quantity: int) -> int | None:
-        book_age_ns = self._now_ns - self._replay.book_timestamp_ns(symbol)
-        if not self._replay.is_synced(symbol) or book_age_ns > MAX_BOOK_AGE_NS:
+        order = SubmitOrder(symbol=symbol, side=side, price=price, quantity=quantity)
+        if price <= 0 or quantity <= 0:
+            raise ValueError("price and quantity must be positive")
+        if not self._has_current_book(symbol):
             self._refused_orders += 1
             return None
-        order = SubmitOrder(symbol=symbol, side=side, price=price, quantity=quantity)
-        order_id: int | None = None
-        for event in self._replay.submit(order):
-            if isinstance(event, OrderAccepted):
-                order_id = event.order_id
-                self._tracker.on_accepted(order_id, price=price, quantity=quantity)
-            elif isinstance(event, OrderFilled):
-                self._record_fill(event)
-            elif isinstance(event, OrderRejected):
-                raise ValueError(f"the engine rejected {order}: {event.reason.name}")
-        return order_id
+        if self._latency_ns == 0:
+            return self._match(order)
+        self._delayed_count += 1
+        arrival_ns = self._now_ns + self._latency_ns
+        self._in_flight.append(_OrderInFlight(self._delayed_count, arrival_ns, order))
+        return self._delayed_count
 
     def replay_all(self, sample_interval_ns: int, timer_interval_ns: int | None) -> None:
         strategy, replay = self._strategy, self._replay
         next_sample_ns = self._now_ns + sample_interval_ns
-        next_timer_ns = None if timer_interval_ns is None else self._now_ns + timer_interval_ns
+        next_timer_ns = _NEVER_NS if timer_interval_ns is None else self._now_ns + timer_interval_ns
         while True:
-            deadline_ns = (
-                next_sample_ns if next_timer_ns is None else min(next_sample_ns, next_timer_ns)
-            )
-            while (update := replay.advance(deadline_ns)) is not None:
+            # Worked out for every update, because the strategy may have just sent an order.
+            next_arrival_ns = self._in_flight[0].arrival_ns if self._in_flight else _NEVER_NS
+            deadline_ns = min(next_sample_ns, next_timer_ns, next_arrival_ns)
+            update = replay.advance(deadline_ns)
+            if update is not None:
                 self._now_ns = update.timestamp_ns
                 for fill in update.fills:
                     self._record_fill(fill)
@@ -154,9 +182,11 @@ class _Run:
                 if (tick := update.tick) is not None:
                     strategy.on_tick(tick, self)
                     self._deliver_fills()
+                continue
             if replay.next_timestamp_ns is None:
                 return
             self._now_ns = deadline_ns
+            self._take_arrivals()
             if deadline_ns == next_sample_ns:
                 self._samples.append((deadline_ns, self._pnl()))
                 next_sample_ns += sample_interval_ns
@@ -196,6 +226,9 @@ class _Run:
             start_ns=self._samples[0][0],
             end_ns=end_ns,
             queue_model=self._queue_model.name.lower(),
+            maker_fee_rate=_decimal(self._fee_rates.maker),
+            taker_fee_rate=_decimal(self._fee_rates.taker),
+            latency_ns=self._latency_ns,
             tape_hash=f"{replay.tape_hash:016x}",
             output_hash=f"{replay.output_hash:016x}",
             pnl=_decimal(final_pnl),
@@ -203,6 +236,7 @@ class _Run:
             # Without the curve's last stretch, which is shorter than the others.
             sharpe=sharpe([pnl for _, pnl in self._samples], sample_interval_ns),
             turnover=_decimal(tracker.turnover()),
+            fees=_decimal(tracker.fees()),
             fill_ratio=tracker.fill_ratio(),
             orders=tracker.order_count,
             refused_orders=self._refused_orders,
@@ -216,8 +250,38 @@ class _Run:
             self._tracker.mark(self._replay.top_of_book(symbol))
         return self._tracker.pnl()
 
+    def _has_current_book(self, symbol: str) -> bool:
+        book_age_ns = self._now_ns - self._replay.book_timestamp_ns(symbol)
+        return self._replay.is_synced(symbol) and book_age_ns <= MAX_BOOK_AGE_NS
+
+    def _take_arrivals(self) -> None:
+        while self._in_flight and self._in_flight[0].arrival_ns <= self._now_ns:
+            arrived = self._in_flight.popleft()
+            if self._has_current_book(arrived.order.symbol):
+                self._match(arrived.order, delayed_id=arrived.id)
+                self._deliver_fills()
+            else:
+                self._refused_orders += 1
+
+    def _match(self, order: SubmitOrder, delayed_id: int | None = None) -> int:
+        """Hand the order to the engine and return the engine's ID for it."""
+        accepted, *fills = self._replay.submit(order)
+        if not isinstance(accepted, OrderAccepted) or accepted.price is None:
+            raise ValueError(f"the engine did not accept {order}: {accepted}")
+        self._tracker.on_accepted(
+            accepted.order_id, price=accepted.price, quantity=accepted.quantity
+        )
+        if delayed_id is not None:
+            self._delayed_ids[accepted.order_id] = delayed_id
+        for fill in fills:
+            if isinstance(fill, OrderFilled):
+                self._record_fill(fill)
+        return accepted.order_id
+
     def _record_fill(self, fill: OrderFilled) -> None:
         self._tracker.on_fill(fill)
+        if self._latency_ns:
+            fill = self._with_delayed_id(fill)
         self._undelivered.append(fill)
         self._trades.append(
             (
@@ -230,7 +294,23 @@ class _Run:
                 _decimal(fill.price),
                 _decimal(fill.quantity),
                 _decimal(fill.remaining),
+                _decimal(fill.fee),
             )
+        )
+
+    def _with_delayed_id(self, fill: OrderFilled) -> OrderFilled:
+        order_id = self._delayed_ids[fill.order_id]
+        if fill.remaining == 0:
+            del self._delayed_ids[fill.order_id]
+        return OrderFilled(
+            fill_id=fill.fill_id,
+            order_id=order_id,
+            symbol=fill.symbol,
+            side=fill.side,
+            price=fill.price,
+            quantity=fill.quantity,
+            remaining=fill.remaining,
+            fee=fill.fee,
         )
 
     def _deliver_fills(self) -> None:
