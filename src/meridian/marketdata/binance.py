@@ -6,6 +6,7 @@ discard those the snapshot already covers, and treat any skipped update ID as a 
 fresh snapshot. Trades pass straight through.
 """
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 
 from meridian.marketdata._binance_messages import (
@@ -15,7 +16,18 @@ from meridian.marketdata._binance_messages import (
 )
 from meridian.marketdata._events import BookSnapshot, BookUpdate, Gap, MarketEvent
 
-__all__ = ["BinanceMessageError", "BinanceNormalizer"]
+__all__ = ["BinanceMessageError", "BinanceNormalizer", "received_book_sequence"]
+
+
+def received_book_sequence(raw: str | bytes) -> tuple[str, int] | None:
+    """Return the symbol and final Venue sequence of a diff-depth message, or None for any other."""
+    try:
+        message = parse_stream_message(raw, receive_ts_ns=0)
+    except BinanceMessageError:
+        return None
+    if isinstance(message, BookUpdate):
+        return message.symbol, message.last_venue_sequence
+    return None
 
 
 @dataclass(slots=True)
@@ -24,8 +36,10 @@ class _BookSync:
 
     Synced, book_venue_sequence is the book's update ID. Awaiting a snapshot, it is None and held
     keeps the contiguous run of updates received since the last Gap, to apply once a snapshot lands.
+    resumed_after is the last Venue sequence an earlier run received, until the first update.
     """
 
+    resumed_after: int | None = None
     book_venue_sequence: int | None = None
     held: list[BookUpdate] = field(default_factory=list)
 
@@ -71,19 +85,37 @@ class _BookSync:
             return self.book_venue_sequence + 1
         if self.held:
             return self.held[-1].last_venue_sequence + 1
+        if self.resumed_after is not None:
+            return self.resumed_after + 1
         return None
 
 
 class BinanceNormalizer:
-    """Normalizes one Binance connection's messages; each symbol keeps its own book sync state."""
+    """Normalizes Binance messages; each symbol keeps its own book sync state.
 
-    def __init__(self) -> None:
-        self._books: dict[str, _BookSync] = {}
+    Keep one instance across reconnects, so updates missed while disconnected become a Gap. To do
+    the same across restarts, pass resume_after: the last book Venue sequence received per symbol.
+    Resumed symbols still need a fresh snapshot.
+    """
+
+    def __init__(self, resume_after: Mapping[str, int] | None = None) -> None:
+        self._books = {
+            symbol: _BookSync(resumed_after=venue_sequence)
+            for symbol, venue_sequence in (resume_after or {}).items()
+        }
 
     def awaiting_snapshot(self, symbol: str) -> bool:
         """True until a usable snapshot arrives, and again after every Gap."""
         book = self._books.get(symbol)
         return book is None or book.book_venue_sequence is None
+
+    def ready_for_snapshot(self, symbol: str) -> bool:
+        """True while a snapshot is needed and updates are held for it to bridge to.
+
+        A snapshot requested earlier could miss updates sent before the stream delivered its first.
+        """
+        book = self._books.get(symbol)
+        return book is not None and book.book_venue_sequence is None and bool(book.held)
 
     def on_message(self, raw: str | bytes, receive_ts_ns: int) -> tuple[MarketEvent, ...]:
         """Normalize a diff-depth or trade stream message, bare or in a combined-stream envelope.

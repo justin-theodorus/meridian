@@ -313,6 +313,39 @@ def test_first_update_beyond_a_fresh_snapshot_is_a_gap() -> None:
     assert normalizer.awaiting_snapshot("BTCUSDT")
 
 
+def test_first_update_after_resuming_past_the_last_received_one_is_a_gap() -> None:
+    normalizer = BinanceNormalizer(resume_after={"BTCUSDT": 100})
+
+    missed = normalizer.on_message(depth_update(111, 114), RECEIVED_NS)
+    resynced = normalizer.on_snapshot("BTCUSDT", snapshot(112), RECEIVED_NS)
+
+    assert missed == (Gap("BTCUSDT", RECEIVED_NS, 101, 110),)
+    assert venue_sequences(resynced) == [("snapshot", 112, 112), ("update", 111, 114)]
+
+
+def test_resuming_without_missing_an_update_needs_a_snapshot_but_is_no_gap() -> None:
+    normalizer = BinanceNormalizer(resume_after={"BTCUSDT": 100})
+
+    held = normalizer.on_message(depth_update(101, 105), RECEIVED_NS)
+
+    assert held == ()
+    assert normalizer.awaiting_snapshot("BTCUSDT")
+
+
+def test_ready_for_a_snapshot_only_while_awaiting_one_with_updates_held() -> None:
+    normalizer = BinanceNormalizer(resume_after={"BTCUSDT": 100})
+
+    before_any_update = normalizer.ready_for_snapshot("BTCUSDT")
+    normalizer.on_message(depth_update(101, 105), RECEIVED_NS)
+    held = normalizer.ready_for_snapshot("BTCUSDT")
+    normalizer.on_snapshot("BTCUSDT", snapshot(103), RECEIVED_NS)
+    synced = normalizer.ready_for_snapshot("BTCUSDT")
+    normalizer.on_message(depth_update(110, 112), RECEIVED_NS)
+    after_gap = normalizer.ready_for_snapshot("BTCUSDT")
+
+    assert (before_any_update, held, synced, after_gap) == (False, True, False, True)
+
+
 def test_trades_pass_through_while_the_book_awaits_a_snapshot() -> None:
     normalizer = BinanceNormalizer()
 
