@@ -16,6 +16,7 @@ from itertools import count
 from threading import RLock, Thread
 from typing import Any, Self
 from urllib.parse import parse_qsl, urlencode, urlsplit
+from zlib import crc32
 
 from websockets.exceptions import ConnectionClosed
 from websockets.sync.server import Server, ServerConnection, serve
@@ -87,6 +88,8 @@ class FakeBinance(ThreadingHTTPServer):
         self.settles_fills = False
         """Whether fills change the balances."""
         self.keys = {API_KEY: API_SECRET}
+        self.account_ids = {API_KEY: 354937868}
+        """The testnet account of each API key. A key that is not here has one of its own."""
         self.next_answer: Answer | None = None
         """Sent instead of checking the next request, which then does nothing."""
         self.next_order_answer: Answer | None = None
@@ -99,6 +102,8 @@ class FakeBinance(ThreadingHTTPServer):
         """How many of the coming order lookups miss what happened since the order was placed."""
         self.missed_lookups = 0
         """How many of the coming order lookups answer that there is no such order."""
+        self.fill_before_cancel: str | None = None
+        """The quantity that the next order to be canceled fills just before its cancel arrives."""
         self.requests = 0
         self.submits: list[dict[str, str]] = []
         self.orders: list[BinanceOrder] = []
@@ -280,7 +285,7 @@ class FakeBinance(ThreadingHTTPServer):
                 )
             match method, url.path:
                 case "GET", "/api/v3/account":
-                    return self._account(parameters)
+                    return self._account(api_key, parameters)
                 case "POST", "/api/v3/order":
                     return self._place(api_key, parameters)
                 case "GET", "/api/v3/order":
@@ -293,7 +298,7 @@ class FakeBinance(ThreadingHTTPServer):
                     return self._trades(api_key, parameters)
             return 404, b""
 
-    def _account(self, parameters: Mapping[str, str]) -> Answer:
+    def _account(self, api_key: str, parameters: Mapping[str, str]) -> Answer:
         balances = [
             balance
             for balance in self.balances
@@ -306,7 +311,7 @@ class FakeBinance(ThreadingHTTPServer):
                 "accountType": "SPOT",
                 "balances": balances,
                 "permissions": ["SPOT"],
-                "uid": 354937868,
+                "uid": self.account_ids.get(api_key, crc32(api_key.encode())),
             }
         )
 
@@ -351,6 +356,9 @@ class FakeBinance(ThreadingHTTPServer):
         return _error(400, -2013, "Order does not exist.")
 
     def _cancel(self, api_key: str, parameters: Mapping[str, str]) -> Answer:
+        quantity, self.fill_before_cancel = self.fill_before_cancel, None
+        if quantity is not None:
+            self.fill(parameters["origClientOrderId"], quantity)
         for order in self._of(api_key, parameters):
             is_named = order.client_order_id == parameters["origClientOrderId"]
             if is_named and order.status not in FINAL:

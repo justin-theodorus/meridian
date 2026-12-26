@@ -100,6 +100,9 @@ def create_app(
     app.state.order_router = order_router
     app.state.open_order_canceler = open_order_canceler
     app.state.submit_limiter = SubmitLimiter(settings.submit_limit, settings.submit_window_seconds)
+    app.state.credential_check_limiter = SubmitLimiter(
+        settings.credential_check_limit, settings.credential_check_window_seconds
+    )
     app.state.ledger = ledger
     app.state.record_keepers = record_keepers
     app.state.funding_limiter = SubmitLimiter(

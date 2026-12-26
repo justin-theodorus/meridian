@@ -393,12 +393,14 @@ def test_reports_stay_within_their_account(
     run_gateway: RunGateway,
     create_user: Callable[..., None],
     book: Callable[[], None],
+    fake_binance: FakeBinance,
 ) -> None:
+    fake_binance.keys["OtherKey"] = "OtherSecret"
     with run_gateway() as trader:
         book()
         report_url = f"{url(trader)}/{reconcile(trader)['id']}"
         key = trader.client.post(f"/v1/accounts/{trader.account_id}/api-keys").json()["secret"]
-        own_other = create_account(trader.client, VenueCredentials(API_KEY, API_SECRET))
+        own_other = create_account(trader.client, VenueCredentials("OtherKey", "OtherSecret"))
         report_id = report_url.rpartition("/")[2]
 
         client = trader.client

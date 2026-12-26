@@ -1,4 +1,7 @@
-"""Limits how fast each Account may submit Orders, so that a runaway Bot cannot flood its Venue."""
+"""Limits how fast each Account may submit Orders, so that a runaway Bot cannot flood its Venue.
+
+Other routes use the same limiter for what else one Account or User could overload.
+"""
 
 import time
 from collections.abc import Callable
@@ -14,7 +17,7 @@ class SubmitLimitExceededError(Exception):
 
 
 class SubmitLimiter:
-    """Allows each Account `limit` new Orders at once, refilled evenly over `window_seconds`.
+    """Allows each Account or User `limit` requests at once, refilled over `window_seconds`.
 
     It is kept in memory, so a restart forgets it and each gateway process counts separately.
     """
@@ -25,14 +28,14 @@ class SubmitLimiter:
         self._window_ns = window_seconds * _NS_PER_SECOND
         self._refill_ns = self._window_ns // limit
         self._clock = clock
-        # When each Account will have its whole limit back.
+        # When each Account or User will have its whole limit back.
         self._full_at_ns: dict[UUID, int] = {}
 
-    def count(self, account_id: UUID) -> None:
-        """Count one submit, or raise if the Account has none left. A refusal costs nothing."""
+    def count(self, owner_id: UUID) -> None:
+        """Count one request, or raise if the owner has none left. A refusal costs nothing."""
         now = self._clock()
-        full_at = max(self._full_at_ns.get(account_id, now), now) + self._refill_ns
+        full_at = max(self._full_at_ns.get(owner_id, now), now) + self._refill_ns
         wait_ns = full_at - now - self._window_ns
         if wait_ns > 0:
             raise SubmitLimitExceededError(-(-wait_ns // _NS_PER_SECOND))
-        self._full_at_ns[account_id] = full_at
+        self._full_at_ns[owner_id] = full_at

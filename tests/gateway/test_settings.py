@@ -37,6 +37,17 @@ def test_malformed_master_key_is_refused_without_repeating_it(
     assert value not in str(error.value)
 
 
+def test_credential_check_limit_is_read_from_the_environment(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("MERIDIAN_GATEWAY_CREDENTIAL_CHECK_LIMIT", "3")
+    monkeypatch.setenv("MERIDIAN_GATEWAY_CREDENTIAL_CHECK_WINDOW_SECONDS", "120")
+
+    settings = GatewaySettings.from_env()
+
+    assert (settings.credential_check_limit, settings.credential_check_window_seconds) == (3, 120)
+
+
 def test_submit_limit_is_read_from_the_environment(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("MERIDIAN_GATEWAY_SUBMIT_LIMIT", "5")
     monkeypatch.setenv("MERIDIAN_GATEWAY_SUBMIT_WINDOW_SECONDS", "60")
@@ -56,12 +67,16 @@ def test_submit_limit_has_a_default(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.mark.parametrize(
-    "name", ["MERIDIAN_GATEWAY_SUBMIT_LIMIT", "MERIDIAN_GATEWAY_SUBMIT_WINDOW_SECONDS"]
+    "name",
+    [
+        "MERIDIAN_GATEWAY_SUBMIT_LIMIT",
+        "MERIDIAN_GATEWAY_SUBMIT_WINDOW_SECONDS",
+        "MERIDIAN_GATEWAY_CREDENTIAL_CHECK_LIMIT",
+        "MERIDIAN_GATEWAY_CREDENTIAL_CHECK_WINDOW_SECONDS",
+    ],
 )
 @pytest.mark.parametrize("value", ["", "0", "-1", "1.5", "many", "1000001"])
-def test_unusable_submit_limit_is_refused(
-    name: str, value: str, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_unusable_limit_is_refused(name: str, value: str, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv(name, value)
 
     with pytest.raises(ValueError, match=name):

@@ -241,13 +241,11 @@ def test_cancel_asked_for_by_the_user_is_reported_under_the_orders_own_id(
 
 
 def test_cancel_that_a_fill_beat_changes_nothing(
-    run_gateway: RunGateway, fake_binance: FakeBinance, monkeypatch: pytest.MonkeyPatch
+    run_gateway: RunGateway, fake_binance: FakeBinance
 ) -> None:
-    monkeypatch.setattr("meridian.gateway._binance_route.RECONNECT_SECONDS", 0.5)
     with run_gateway() as trader:
         ref = place(trader, fake_binance)
-        fake_binance.disconnect()
-        fake_binance.fill(ref.venue_client_order_id, "1.5")
+        fake_binance.fill_before_cancel = "1.5"
         assert trader.cancel(ref).status_code == 202
         wait_for(trader, ref, "FILLED", "1.5")
 

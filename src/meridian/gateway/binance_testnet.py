@@ -80,6 +80,7 @@ class _Balance(BaseModel):
 
 
 class _AccountInformation(BaseModel):
+    uid: int | None = None
     balances: list[_Balance]
 
 
@@ -90,6 +91,8 @@ class _Error(BaseModel):
 
 @dataclass(frozen=True, slots=True)
 class Holdings:
+    venue_account_id: str | None
+    """The same for every API key of the Venue account. None if the testnet left it out."""
     totals: dict[str, Decimal]
     """Everything the Venue account holds per Asset, including what open orders lock."""
     has_locked: bool
@@ -191,6 +194,7 @@ class BinanceTestnet:
             raise _unusable("account information") from None
         totals = {balance.asset: balance.free + balance.locked for balance in account.balances}
         return Holdings(
+            venue_account_id=None if account.uid is None else str(account.uid),
             totals={asset: total for asset, total in totals.items() if total},
             has_locked=any(balance.locked for balance in account.balances),
         )

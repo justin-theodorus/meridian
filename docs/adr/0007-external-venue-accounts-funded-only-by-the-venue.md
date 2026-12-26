@@ -2,6 +2,12 @@
 
 An Account routed to the Binance testnet can only hold what the testnet grants it, so it never receives Cash movements or FX conversions, and SGD and IDR exist only in Simulator-routed Accounts. This keeps Reconciliation strict: every Asset in an external Account must match the Venue exactly. When the testnet resets, a Journal entry closes the old balances against the Funding account and opens the new Venue grant, open Orders become CANCELED with reason "venue reset", and a new Reconciliation period starts. Without this, the first unannounced reset would report drift that no bug caused.
 
+## What may back an Account
+
+A Venue account backs at most one Account. Two Accounts on it would each take its full balance as their Venue grant, and neither could match the Venue once one of them trades. The testnet's `uid` tells Venue accounts apart, because one Venue account can have several API keys. It is stored with the Account under a unique constraint, which holds across Users and when two creations race. The refusal is the same whoever owns the other Account. Accounts created before the ID was stored have none and are not covered, because a migration cannot ask the testnet for it. An Account is never deleted, so it keeps its Venue account for good, also after its API key is revoked.
+
+A Venue account that holds SGD or IDR cannot back an Account. Leaving that Asset out of the Venue grant would hide a difference from the Venue, and taking it in would break the rule above. This is checked only at creation, so a Venue reset that grants either is still booked as it is.
+
 ## Recognizing a Venue reset
 
 The testnet announces no reset and does not promise the same balances each time, so comparing balances with the last Venue grant is not enough. The sign is that the testnet no longer knows the oldest Order that it must know: one that is open, or that was filled since the last grant. The gateway looks it up every minute, asks twice because lookups can lag, and then checks that the balances agree: nothing is locked by an Order that seems to be gone, and the fills since the last grant no longer show.
