@@ -2,8 +2,10 @@
 
 import asyncio
 import logging
+import re
 from collections.abc import AsyncGenerator, Callable, Collection
 from contextlib import aclosing
+from ipaddress import ip_address
 from types import TracebackType
 from typing import Self
 from urllib.parse import urlencode, urlsplit
@@ -48,14 +50,35 @@ class SubmitUnansweredError(Exception):
 def require_http_url(url: str) -> str:
     parts = urlsplit(url)
     if parts.scheme not in ("http", "https") or not parts.hostname:
-        raise ValueError(f"the gateway needs an http or https URL, not {url!r}")
+        # Not echoed, because it may hold a password.
+        raise ValueError("the gateway needs an http or https URL")
     return url
+
+
+def require_api_key(api_key: str) -> str:
+    # Checked here because websockets puts a header it refuses, key and all, into its error.
+    if not re.fullmatch(r"[!-~]+", api_key):
+        raise ValueError("the API key has a space, a line break or another unusual character")
+    return api_key
+
+
+def _is_exposed(url: str) -> bool:
+    """Whether others on the network could read what is sent there."""
+    parts = urlsplit(url)
+    host = parts.hostname or ""
+    try:
+        is_local = ip_address(host).is_loopback
+    except ValueError:
+        is_local = host == "localhost"
+    return parts.scheme == "http" and not is_local
 
 
 class GatewayClient:
     def __init__(self, gateway_url: str, account_id: UUID, api_key: str) -> None:
-        require_http_url(gateway_url)
-        self._headers = {"Authorization": f"Bearer {api_key}"}
+        if _is_exposed(require_http_url(gateway_url)):
+            logger.warning("The API key travels unencrypted; use https beyond a private network")
+        self._headers = {"Authorization": f"Bearer {require_api_key(api_key)}"}
+        self._account_id = account_id
         self._orders_path = f"/v1/accounts/{account_id}/orders"
         # http becomes ws, and https wss.
         self._stream_url = "ws" + gateway_url.rstrip("/").removeprefix("http")
@@ -98,10 +121,13 @@ class GatewayClient:
                 )
             except httpx.TransportError as error:
                 problem = repr(error)
+            except asyncio.CancelledError:
+                logger.warning("Stopped during submit %s, which may be placed", idempotency_key)
+                raise
             else:
                 if not response.is_server_error:
                     return _placed_order(response)
-                problem = f"HTTP {response.status_code}"
+                problem = f"HTTP {response.status_code}: {response.text}"
             delay = backoff.next_delay()
             if clock() + delay > deadline:
                 raise SubmitUnansweredError(
@@ -122,7 +148,9 @@ class GatewayClient:
         cursor: str | None = None
 
         def path() -> str:
-            return "/v1/stream" if cursor is None else f"/v1/stream?after={cursor}"
+            # Named so that an API key of another Account is refused at once.
+            query = {"account_id": str(self._account_id)}
+            return f"/v1/stream?{urlencode(query if cursor is None else query | {'after': cursor})}"
 
         async with aclosing(self._messages(path)) as messages:
             async for text in messages:

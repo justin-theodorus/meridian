@@ -15,8 +15,6 @@ from uuid import UUID, uuid4
 from meridian.backtest import Strategy
 from meridian.backtest.runner import MAX_BOOK_AGE_NS
 from meridian.bot._messages import (
-    NOT_SENT_YET,
-    REJECTED,
     Fill,
     FillMessage,
     Order,
@@ -27,8 +25,9 @@ from meridian.bot._messages import (
 from meridian.bot.gateway import GatewayClient
 from meridian.engine import FillId, OrderFilled, Side, SubmitOrder, TopOfBookChanged
 
-OUTCOME_TIMEOUT_SECONDS = 5.0
-"""How long a submit waits to hear whether the Venue took the Order."""
+OUTCOME_TIMEOUT_SECONDS = 15.0
+"""How long a submit waits to hear whether the Venue took the Order. The gateway gives the Venue 10
+seconds to answer."""
 MAX_BACKLOG = 10_000
 """Received messages the strategy has not handled yet, some minutes' worth."""
 _NS_PER_SECOND = 10**9
@@ -60,8 +59,8 @@ async def run_bot(
 
     `submit` returns once the Venue has taken the Order. It returns None if anything refused it,
     and does so by itself in the case where `run_backtest` does: while the last tick the strategy
-    was given has no book, or is older than `MAX_BOOK_AGE_NS`. That age is measured from when the
-    Simulator published it, so this machine's clock must be right.
+    was given has no book, or the top of the book last changed more than `MAX_BOOK_AGE_NS` ago.
+    That is measured from when the Simulator published it, so this machine's clock must be right.
 
     A submit the gateway does not answer is repeated with its Idempotency key for a minute. Then
     `SubmitUnansweredError` ends the Bot, because the strategy cannot be told what it holds.
@@ -90,7 +89,7 @@ class _Book:
 
     top: TopOfBookChanged | None
     is_synced: bool
-    as_of_ns: int
+    changed_ns: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -112,7 +111,7 @@ class _Bot:
         self._received: asyncio.Queue[_Received] = asyncio.Queue()
         self._is_account_followed = asyncio.Event()
         self._outcomes: dict[UUID, Order] | None = None
-        """Orders that have left PENDING_SEND since the submit in progress began, if one is."""
+        """Orders whose Venue has answered since the submit in progress began, if one is."""
         self._has_outcome = asyncio.Event()
         self._placing: asyncio.Task[None] | None = None
         self._is_stopping = False
@@ -130,14 +129,13 @@ class _Bot:
             async with asyncio.TaskGroup() as tasks:
                 tasks.create_task(self._follow_account())
                 tasks.create_task(self._follow_market())
-                tasks.create_task(self._run_strategy(thread))
+                tasks.create_task(self._run_strategy_until_stopped(thread))
         except ExceptionGroup as failures:
-            # The first one cancelled the others.
+            # The first one cancelled the others, but two can fail at the same time.
+            for other in failures.exceptions[1:]:
+                logger.error("The Bot also failed with this", exc_info=other)
             raise failures.exceptions[0] from None
         finally:
-            self._is_stopping = True
-            if self._placing is not None:
-                self._placing.cancel()
             # Not on the event loop, which a submit in progress needs to end.
             await asyncio.to_thread(thread.shutdown)
 
@@ -176,11 +174,20 @@ class _Bot:
         self._received.put_nowait(_Received(time.time_ns(), message))
 
     def _note_outcome(self, order: Order) -> None:
-        if self._outcomes is not None and order.status != NOT_SENT_YET:
+        if self._outcomes is not None and not order.is_undecided:
             self._outcomes[order.id] = order
             self._has_outcome.set()
 
     # On the event loop: when the strategy is called
+
+    async def _run_strategy_until_stopped(self, thread: ThreadPoolExecutor) -> None:
+        try:
+            await self._run_strategy(thread)
+        finally:
+            # At once, while the streams are still closing, so that no further submit starts.
+            self._is_stopping = True
+            if self._placing is not None:
+                self._placing.cancel()
 
     async def _run_strategy(self, thread: ThreadPoolExecutor) -> None:
         async def call[**P](callback: Callable[P, None], *args: P.args, **_: P.kwargs) -> None:
@@ -227,13 +234,13 @@ class _Bot:
         finally:
             self._outcomes = None
             self._placing = None
-        if outcome is not None and outcome.status == REJECTED:
-            logger.warning("Order %s was rejected: %s", order_id, outcome.reason)
+        if outcome is not None and outcome.has_ended_early and not outcome.filled_quantity:
+            logger.warning("Order %s ended %s: %s", order_id, outcome.status, outcome.reason)
             return None
         return order_id
 
     async def _outcome(self, order_id: UUID) -> Order | None:
-        """The Order as it left PENDING_SEND, or None if that takes too long."""
+        """The Order once its Venue has answered, or None if that takes too long."""
         try:
             async with asyncio.timeout(OUTCOME_TIMEOUT_SECONDS):
                 while self._outcomes is not None and order_id not in self._outcomes:
@@ -272,9 +279,9 @@ class _Bot:
         book = self._books.get(symbol)
         if book is None or not book.is_synced:
             return "there is no current book"
-        age_ns = time.time_ns() - book.as_of_ns
+        age_ns = time.time_ns() - book.changed_ns
         if age_ns > MAX_BOOK_AGE_NS:
-            return f"the last tick is {age_ns / _NS_PER_SECOND:.1f} s old"
+            return f"the top of the book last changed {age_ns / _NS_PER_SECOND:.1f} s ago"
         return None
 
     def _call_timer(self, deadline_ns: int) -> None:
@@ -302,12 +309,16 @@ class _Bot:
         previous = self._books.get(tick.symbol)
         last_top = None if previous is None else previous.top
         top = tick.top_of_book()
+        # Trades alone do not show that the book still moves.
+        is_repeat = previous is not None and previous.is_synced and top == last_top
         self._books[tick.symbol] = _Book(
             # A book that went out of sync is not an event in a Backtest either.
             top=last_top if top is None else top,
             is_synced=top is not None,
+            changed_ns=previous.changed_ns
+            if previous is not None and is_repeat
             # The earlier one, so that a Simulator whose clock is ahead cannot hide an old tick.
-            as_of_ns=min(tick.published_ns, received_ns),
+            else min(tick.published_ns, received_ns),
         )
         subscription = self._strategy.subscription
         if subscription.trades:

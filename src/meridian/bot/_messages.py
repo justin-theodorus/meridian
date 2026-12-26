@@ -14,8 +14,9 @@ from meridian.engine import Trade as TradeEvent
 _DECIMAL_PLACES = 8
 _EPOCH = datetime.fromtimestamp(0, UTC)
 
-NOT_SENT_YET = "PENDING_SEND"
 REJECTED = "REJECTED"
+_UNDECIDED = frozenset({"PENDING_SEND", "PENDING_CANCEL"})
+"""The Venue may not have answered the submit yet: an Order can be canceled before it does."""
 _ENDED_EARLY = frozenset({"CANCELED", "EXPIRED", REJECTED})
 
 
@@ -92,6 +93,11 @@ class Order(_Message):
     id: UUID
     status: str
     reason: str | None
+    filled_quantity: _Units
+
+    @property
+    def is_undecided(self) -> bool:
+        return self.status in _UNDECIDED
 
     @property
     def has_ended_early(self) -> bool:

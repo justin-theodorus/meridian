@@ -326,6 +326,41 @@ def test_a_book_ages_while_no_tick_comes(
     assert network.submits == []
 
 
+def test_trades_alone_do_not_keep_a_book_current(
+    bot: Bot, market: Market, tick_bus: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    probe, _ = bot
+    monkeypatch.setattr(runner, "MAX_BOOK_AGE_NS", 1000 * MS)
+    frozen = tick(BTC, "90", "60001", published_at=datetime.now(UTC))
+    send(tick_bus, frozen)
+    time.sleep(1.2)
+
+    refused = probe.at_next_tick(buy())
+    trades = (public_trade("60000"),)
+    now = datetime.now(UTC)
+    send(tick_bus, frozen.model_copy(update={"published_at": now, "trades": trades}))
+    assert refused.result(TIMEOUT_SECONDS) is None
+
+    assert do(probe, market, buy()) is not None
+
+
+def test_an_order_that_is_canceled_and_then_rejected_has_no_id(
+    bot: Bot, market: Market, trader: Trader, fake_venue: FakeVenue
+) -> None:
+    probe, _ = bot
+    fake_venue.next_submit_error = VenueRejectedError("no current book")
+    fake_venue.hold_acknowledgements()
+    submitted = probe.at_next_tick(buy())
+    market.move()
+    assert fake_venue.submit_arrived.wait(TIMEOUT_SECONDS)
+    refuse_by_kill_switch(trader, fake_venue)
+    [order] = trader.list()
+    assert order["status"] == "PENDING_CANCEL"
+    fake_venue.release_acknowledgements()
+
+    assert submitted.result(TIMEOUT_SECONDS) is None
+
+
 def test_an_invalid_order_ends_the_bot_as_it_ends_a_backtest(bot: Bot, market: Market) -> None:
     probe, running = bot
     with pytest.raises(ValueError, match="must be positive"):
@@ -397,6 +432,17 @@ def test_a_wrong_api_key_ends_the_bot(trader: Trader, network: Network) -> None:
     with (
         running_bot(Probe(), network.url, trader.account_id, "wrong") as running,
         pytest.raises(GatewayRefusedError, match="401"),
+    ):
+        running.result(TIMEOUT_SECONDS)
+
+
+def test_the_api_key_of_another_account_ends_the_bot(
+    trader: Trader, new_trader: Callable[[str], Trader], network: Network
+) -> None:
+    other = new_trader("bob")
+    with (
+        running_bot(Probe(), network.url, other.account_id, new_api_key(trader)) as running,
+        pytest.raises(GatewayRefusedError),
     ):
         running.result(TIMEOUT_SECONDS)
 

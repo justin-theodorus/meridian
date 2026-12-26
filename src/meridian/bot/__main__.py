@@ -14,7 +14,12 @@ from collections.abc import Coroutine, Sequence
 from uuid import UUID
 
 from meridian.backtest.loading import REFERENCE_STRATEGY, load_strategy
-from meridian.bot.gateway import GatewayRefusedError, SubmitUnansweredError, require_http_url
+from meridian.bot.gateway import (
+    GatewayRefusedError,
+    SubmitUnansweredError,
+    require_api_key,
+    require_http_url,
+)
 from meridian.bot.runner import FellBehindError, run_bot
 from meridian.environment import MissingSettingError, required_env
 
@@ -31,7 +36,7 @@ async def _until_stopped(bot: Coroutine[None, None, None]) -> None:
 def main(arguments: Sequence[str] | None = None) -> int:
     options = _parser().parse_args(arguments)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
-    # It logs every request.
+    # httpx logs every request.
     logging.getLogger("httpx").setLevel(logging.WARNING)
     try:
         bot = run_bot(
@@ -39,7 +44,7 @@ def main(arguments: Sequence[str] | None = None) -> int:
             options.symbols,
             gateway_url=require_http_url(required_env("MERIDIAN_GATEWAY_URL")),
             account_id=UUID(required_env("MERIDIAN_ACCOUNT_ID")),
-            api_key=required_env("MERIDIAN_API_KEY"),
+            api_key=require_api_key(required_env("MERIDIAN_API_KEY")),
         )
     except (MissingSettingError, ValueError) as error:
         print(error, file=sys.stderr)

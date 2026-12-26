@@ -109,6 +109,7 @@ def test_the_reference_strategy_trades_live_without_changes(
     ("environment", "arguments", "message"),
     [
         ({"MERIDIAN_API_KEY": ""}, [], "MERIDIAN_API_KEY is not set"),
+        ({"MERIDIAN_API_KEY": "secret\r"}, [], "unusual character"),
         ({"MERIDIAN_ACCOUNT_ID": "mine"}, [], "UUID"),
         ({}, ["--strategy", "pathlib:Path"], "is not a Strategy"),
         ({"MERIDIAN_GATEWAY_URL": "gateway:8000"}, [], "http or https URL"),
@@ -132,4 +133,6 @@ def test_it_says_what_is_wrong_before_it_trades(
 
     assert main(["--symbol", "BTCUSDT", *arguments]) == 1
 
-    assert message in capsys.readouterr().err
+    error = capsys.readouterr().err
+    assert message in error
+    assert "secret" not in error
