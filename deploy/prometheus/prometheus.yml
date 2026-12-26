@@ -1,0 +1,26 @@
+global:
+  scrape_interval: 5s
+  evaluation_interval: 5s
+
+rule_files:
+  - rules.yml
+
+# Meridian's services serve metrics on MERIDIAN_METRICS_PORT, which is never published to the host.
+scrape_configs:
+  - job_name: gateway
+    static_configs: [{ targets: ["gateway:9464"] }]
+  - job_name: gateway-relay
+    static_configs: [{ targets: ["gateway-relay:9464"] }]
+  - job_name: ledger
+    static_configs: [{ targets: ["ledger:9464"] }]
+  - job_name: ledger-api
+    static_configs: [{ targets: ["ledger-api:9464"] }]
+  - job_name: simulator
+    static_configs: [{ targets: ["simulator:9464"] }]
+  - job_name: redpanda
+    metrics_path: /public_metrics
+    static_configs: [{ targets: ["redpanda:9644"] }]
+  - job_name: tempo
+    static_configs: [{ targets: ["tempo:3200"] }]
+  - job_name: prometheus
+    static_configs: [{ targets: ["127.0.0.1:9090"] }]

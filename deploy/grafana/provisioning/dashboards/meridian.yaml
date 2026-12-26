@@ -1,0 +1,9 @@
+apiVersion: 1
+providers:
+  - name: meridian
+    folder: Meridian
+    type: file
+    # Change a dashboard in the repo, not in Grafana.
+    allowUiUpdates: false
+    options:
+      path: /etc/grafana/dashboards

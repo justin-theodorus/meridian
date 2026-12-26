@@ -15,10 +15,11 @@ GATEWAY_RELAY_PASSWORD=$(openssl rand -hex 24)
 GATEWAY_MASTER_KEY=$(openssl rand -hex 32)
 LEDGER_OWNER_PASSWORD=$(openssl rand -hex 24)
 LEDGER_APP_PASSWORD=$(openssl rand -hex 24)
-export LEDGER_OWNER_PASSWORD LEDGER_APP_PASSWORD
+GRAFANA_ADMIN_PASSWORD=$(openssl rand -hex 24)
+export LEDGER_OWNER_PASSWORD LEDGER_APP_PASSWORD GRAFANA_ADMIN_PASSWORD
 export GATEWAY_OWNER_PASSWORD GATEWAY_APP_PASSWORD GATEWAY_OPERATOR_PASSWORD GATEWAY_RELAY_PASSWORD
 export GATEWAY_MASTER_KEY
-export GATEWAY_PORT=0 GATEWAY_COOKIE_SECURE=false
+export GATEWAY_PORT=0 GRAFANA_PORT=0 GATEWAY_COOKIE_SECURE=false
 
 clean_up() {
   local status=$?
@@ -31,7 +32,8 @@ trap clean_up EXIT
 fail() { echo "smoke test: $1" >&2; exit 1; }
 field() { python3 -c 'import json, sys; print(json.load(sys.stdin)[sys.argv[1]])' "$1"; }
 
-docker compose up --build --detach --wait gateway gateway-relay simulator ledger ledger-api
+docker compose up --build --detach --wait \
+  gateway gateway-relay simulator ledger ledger-api tempo prometheus grafana
 url="http://$(docker compose port gateway 8000)"
 password=$(openssl rand -hex 16)
 docker compose run --rm -T gateway-cli create-user smoke --role user <<<"$password"
@@ -58,16 +60,20 @@ order_status() {
 import json, sys
 print(next(order["status"] for order in json.load(sys.stdin) if order["id"] == sys.argv[1]))' "$1"
 }
-order_id=$(submit_order 0)
-for attempt in $(seq 60); do
-  order=$(order_status "$order_id")
-  case $order in
-    FILLED) break ;;
-    REJECTED) order_id=$(submit_order "$attempt") ;;
-  esac
-  sleep 1
-done
-[ "$order" = FILLED ] || fail "the Order did not fill: $(request "$account/orders")"
+fill_order() {
+  local attempt order
+  order_id=$(submit_order "$1-0")
+  for attempt in $(seq 60); do
+    order=$(order_status "$order_id")
+    case $order in
+      FILLED) return ;;
+      REJECTED) order_id=$(submit_order "$1-$attempt") ;;
+    esac
+    sleep 1
+  done
+  fail "the Order did not fill: $(request "$account/orders")"
+}
+fill_order first
 
 unpublished() {
   docker compose exec -T gateway-db psql -U gateway_owner -d gateway -qtA -v ON_ERROR_STOP=1 \
@@ -117,6 +123,19 @@ PYTHON
 [ "$market" = "BTCUSDT 100 101 100.5" ] || fail "the market stream sent '$market'"
 published=$(docker compose --profile cli config --format json |
   python3 -c 'import json, sys; print(*(n for n, s in json.load(sys.stdin)["services"].items() if s.get("ports")))')
-[ "$published" = gateway ] || fail "published to the host: $published"
+[ "$published" = "gateway grafana" ] || fail "published to the host: $published"
+
+observability() {
+  python3 deploy/check_observability.py "http://$(docker compose port grafana 3000)" "$@"
+}
+observability stack "$order_id"
+observability no-secrets "$order_id" <<<"$password $api_key $(awk '/meridian_session/ {print $7}' "$work/c")"
+[ "$(as_bot "$url/metrics")" = 404 ] || fail "the gateway publishes metrics to the host"
+observability lag 0
+docker compose stop ledger
+fill_order second
+observability lag 1
+docker compose start ledger
+observability lag 0
 echo
 echo "smoke test passed"

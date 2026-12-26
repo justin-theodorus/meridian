@@ -1,0 +1,13 @@
+groups:
+  - name: consumer-lag
+    rules:
+      # Events a consumer has not committed yet. From the broker's side, so that it keeps growing
+      # while the consumer is down. A consumer that never committed anything is behind by all.
+      - record: meridian:consumer_lag:events
+        labels: { consumer: ledger, topic: fills }
+        expr: |
+          sum(redpanda_kafka_max_offset{redpanda_namespace="kafka", redpanda_topic="fills"})
+          - (
+            sum(redpanda_kafka_consumer_group_committed_offset{redpanda_group="ledger", redpanda_topic="fills"})
+            or sum(redpanda_kafka_max_offset{redpanda_namespace="kafka", redpanda_topic="fills"}) * 0
+          )

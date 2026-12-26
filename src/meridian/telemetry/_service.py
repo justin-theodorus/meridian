@@ -9,6 +9,9 @@ from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import BatchSpanProcessor
 from prometheus_client import start_http_server
 
+# With its retries. Well inside the 10 seconds Docker gives a stopping container.
+_EXPORT_TIMEOUT_SECONDS = 2
+
 
 @contextmanager
 def telemetry(service: str) -> Iterator[None]:
@@ -28,7 +31,9 @@ def _exported_traces(service: str) -> Iterator[None]:
         yield
         return
     provider = TracerProvider(resource=Resource.create({SERVICE_NAME: service}))
-    provider.add_span_processor(BatchSpanProcessor(OTLPSpanExporter()))
+    provider.add_span_processor(
+        BatchSpanProcessor(OTLPSpanExporter(timeout=_EXPORT_TIMEOUT_SECONDS))
+    )
     trace.set_tracer_provider(provider)
     try:
         yield

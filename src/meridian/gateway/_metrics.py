@@ -49,5 +49,5 @@ for _venue in Venue:
     VENUE_STREAM_FAILURES.labels(_venue.value)
     for _outcome in SendOutcome:
         ORDER_SENDS.labels(_venue.value, _outcome)
-for _topic in Topic:
+for _topic in (Topic.ORDERS, Topic.FILLS):
     PUBLISH_DELAY.labels(_topic.value)

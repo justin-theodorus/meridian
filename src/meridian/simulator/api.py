@@ -26,7 +26,7 @@ from meridian.simulator.messages import (
     UpdateBatch,
 )
 from meridian.simulator.tape_codec import SubmitCommand
-from meridian.telemetry import HttpTelemetry
+from meridian.telemetry import FASTAPI_TELEMETRY_OFF, HttpTelemetry
 
 MAX_WAIT_SECONDS = 30
 
@@ -34,7 +34,7 @@ router = APIRouter(prefix="/v1")
 
 
 def create_app(simulator: Simulator) -> FastAPI:
-    app = FastAPI(title="Meridian live Simulator")
+    app = FastAPI(title="Meridian live Simulator", telemetry=FASTAPI_TELEMETRY_OFF)
     app.add_middleware(HttpTelemetry)
     app.state.simulator = simulator
     app.add_exception_handler(OrderRejectedError, _rejected)

@@ -3,6 +3,7 @@
 import time
 
 from fastapi import Request
+from fastapi.telemetry import TelemetryConfig
 from opentelemetry.trace import SpanKind, Status, StatusCode, use_span
 from prometheus_client import Histogram
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
@@ -11,6 +12,15 @@ from meridian.telemetry._tracing import start_span
 
 _METHODS = frozenset({"DELETE", "GET", "HEAD", "OPTIONS", "PATCH", "POST", "PUT"})
 _FIRST_SERVER_ERROR = 500
+
+FASTAPI_TELEMETRY_OFF: TelemetryConfig = {
+    "tracing": False,
+    "metrics": False,
+    "logs": False,
+    "auto_configure": False,
+}
+"""For every app. FastAPI's own telemetry records paths, queries and exception messages, which can
+hold secrets, and continues a trace that a client names."""
 
 REQUEST_DURATION = Histogram(
     "http_server_request_duration_seconds",

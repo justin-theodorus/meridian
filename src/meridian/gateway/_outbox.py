@@ -37,7 +37,7 @@ async def record_order_change(connection: Connection, account_id: UUID, order_id
     row = await cursor.fetchone()
     if row is None:
         raise RuntimeError(f"the changed Order {order_id} was not found")
-    traceparent = order_traceparent(row.pop("traceparent"))
+    traceparent = order_traceparent(row["traceparent"])
     await _append(connection, Topic.ORDERS, OrderEvent(event_id=uuid4(), **row), traceparent)
 
 
@@ -54,7 +54,7 @@ async def record_new_fill(connection: Connection, account_id: UUID, fill_id: UUI
     row = await cursor.fetchone()
     if row is None:
         raise RuntimeError(f"the new fill {fill_id} was not found")
-    traceparent = order_traceparent(row.pop("traceparent"))
+    traceparent = order_traceparent(row["traceparent"])
     await _append(connection, Topic.FILLS, FillEvent(event_id=uuid4(), **row), traceparent)
 
 

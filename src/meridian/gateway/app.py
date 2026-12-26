@@ -44,7 +44,7 @@ from meridian.gateway.marks import MarkSource, NoMarks
 from meridian.gateway.settings import GatewaySettings
 from meridian.gateway.simulator_venue import SimulatorVenue
 from meridian.gateway.venue import Venue, VenueAdapter, VenueRecordKeeper, VenueResetPendingError
-from meridian.telemetry import HttpTelemetry, telemetry
+from meridian.telemetry import FASTAPI_TELEMETRY_OFF, HttpTelemetry, telemetry
 
 
 def create_app(
@@ -93,7 +93,7 @@ def create_app(
         finally:
             await database.close()
 
-    app = FastAPI(title="Meridian gateway", lifespan=lifespan)
+    app = FastAPI(title="Meridian gateway", lifespan=lifespan, telemetry=FASTAPI_TELEMETRY_OFF)
     app.add_middleware(HttpTelemetry)
     app.state.settings = settings
     app.state.database = database

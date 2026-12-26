@@ -5,7 +5,7 @@ any of them may carry an API key, a session token or Venue credentials. Keep it 
 metrics: only IDs, names from a fixed list and numbers.
 """
 
-from meridian.telemetry._http import HttpTelemetry, received_at
+from meridian.telemetry._http import FASTAPI_TELEMETRY_OFF, HttpTelemetry, received_at
 from meridian.telemetry._service import telemetry
 from meridian.telemetry._tracing import (
     current_traceparent,
@@ -17,6 +17,7 @@ from meridian.telemetry._tracing import (
 )
 
 __all__ = [
+    "FASTAPI_TELEMETRY_OFF",
     "HttpTelemetry",
     "current_traceparent",
     "describe_span",
