@@ -115,7 +115,7 @@ class Pace(Enum):
 
 @dataclass(frozen=True, slots=True)
 class Verdict:
-    """Which Queue model's fills were closer to the testnet's, judged on Orders that rested."""
+    """Which Queue model's fills were closer to the testnet's, by `Comparison.judged`."""
 
     mismatch: Mapping[QueueModel, float]
     stretches_won: Mapping[QueueModel, int]
@@ -150,6 +150,17 @@ class Comparison:
         return tuple(each for each in self.orders if each.rested)
 
     @property
+    def judged(self) -> tuple[ComparedOrder, ...]:
+        """The Orders that judge the Queue models.
+
+        They rested in both markets, and the comparison covers the whole hour after their arrival.
+        Fills after it ended are unknown, so a later Order would look better under both models.
+        """
+        return tuple(
+            each for each in self.rested if each.order.arrival_ns + JUDGED_NS <= self.end_ns
+        )
+
+    @property
     def wiped(self) -> int:
         """Orders that a Venue reset ended."""
         return sum(
@@ -162,13 +173,13 @@ class Comparison:
 
     @property
     def verdict(self) -> Verdict | None:
-        """None without an Order that rested in both markets."""
-        rested = self.rested
-        if not rested:
+        """None without an Order to judge by."""
+        judged = self.judged
+        if not judged:
             return None
-        testnet = fmean(each.average_share(each.testnet) for each in rested)
+        testnet = fmean(each.average_share(each.testnet) for each in judged)
         simulated = [
-            fmean(each.average_share(each.simulated[model]) for each in rested)
+            fmean(each.average_share(each.simulated[model]) for each in judged)
             for model in QUEUE_MODELS
         ]
         pace = Pace.BETWEEN
@@ -176,7 +187,7 @@ class Comparison:
             pace = Pace.SOONER
         elif testnet < min(simulated):
             pace = Pace.LATER
-        return Verdict(_mismatches(rested), _stretches_won(rested), pace)
+        return Verdict(_mismatches(judged), _stretches_won(judged), pace)
 
 
 def compare_run(
@@ -189,11 +200,16 @@ def compare_run(
     """
     if not run.orders:
         raise NothingToCompareError("the testnet took no Order in this time")
-    replays = {
-        model: replay_orders(tape, run.orders, model, until_ns=until_ns) for model in QUEUE_MODELS
-    }
     # Whether the Simulator takes an Order depends on the Tape alone, so any replay will do.
-    replay = replays[QueueModel.PROPORTIONAL]
+    replay = replay_orders(tape, run.orders, QueueModel.PROPORTIONAL, until_ns=until_ns)
+    # A recorder may still be adding to the Tape, and both models must see the same records.
+    until_offset = replay.last_tape_offset + 1
+    replays = {
+        QueueModel.PROPORTIONAL: replay,
+        QueueModel.PESSIMISTIC: replay_orders(
+            tape, run.orders, QueueModel.PESSIMISTIC, until_offset=until_offset
+        ),
+    }
     end_ns = min(run.known_until_ns, replay.last_record_ns)
     compared = tuple(
         _compared(order, replays, end_ns)

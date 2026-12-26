@@ -82,7 +82,7 @@ async def _read_run(gateway: GatewayClient, start_ns: int | None, until_ns: int 
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="python -m meridian.realism",
-        description="Compare an Account's testnet fills with a Backtest of the same Orders.",
+        description="Compare an Account's testnet fills with the Simulator's for the same Orders.",
     )
     parser.add_argument("tape", type=Path, help="the recorder's Tape directory")
     parser.add_argument("--out", type=Path, required=True, help="new directory for the report")

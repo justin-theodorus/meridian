@@ -9,7 +9,6 @@ from typing import Any
 
 import polars as pl
 
-from meridian.backtest._pnl import UNITS_PER_ONE
 from meridian.backtest.results import DECIMAL, TIMESTAMP
 from meridian.engine import QueueModel
 from meridian.realism._comparison import (
@@ -28,6 +27,7 @@ REPORT_FILE = "report.md"
 ORDERS_FILE = "orders.parquet"
 _NS_PER_SECOND = 10**9
 _BASIS_POINTS = 10_000
+_UNITS_PER_ONE = 10**8
 
 type Market = Callable[[ComparedOrder], Outcome]
 """Finds an Order's outcome in one market."""
@@ -48,13 +48,14 @@ What makes the comparison as fair as it can be:
   other Orders.
 - **The same time.** Fills count until the Order ended at the testnet or the comparison ended,
   whichever came first, in both markets.
-- **One difference between the Backtests.** Both use the same Tape and the same arrivals, so only
+- **One difference between the replays.** Both use the same Tape and the same arrivals, so only
   the Queue model tells their fills apart.
 - **Only Orders that rested in both markets judge the Queue models.** One that filled on arrival in
-  either never waited in its queue. It shows that the two markets had different prices. On arrival
-  means before the testnet's answer came, in both markets.
+  either says nothing about its queue. On arrival means before the testnet's answer came, in both
+  markets.
 - **The same hour for each Order.** The mismatch looks at the hour after an Order's arrival, so that
-  an Order sent early in the run weighs as much as one sent late.
+  an Order sent early in the run weighs as much as one sent late. Orders from the last hour of the
+  comparison are not used for the answer.
 
 What stays unfair:
 
@@ -65,6 +66,9 @@ What stays unfair:
   reacts.
 - When an Order reached the testnet is an estimate: halfway between its submit and the answer. The
   Tape's times are those of the recorder's clock, and a testnet fill's is Binance's.
+- An Order that filled after a wait shorter than the testnet's answer cannot be told from one that
+  filled on arrival, so it is left out. If one Queue model has many more fills on arrival than the
+  other in the table of the run, the answer misses that part of their difference.
 - An Order that was canceled counts as open until the gateway learned of it.
 - An Order that was canceled at the testnet stays open in the Simulator. Its own later fills are
   left out, but it can still take trades from the Bot's other Orders.
@@ -84,7 +88,7 @@ def write_report(comparison: Comparison, directory: Path) -> None:
 
 
 def render_report(comparison: Comparison) -> str:
-    rested = comparison.rested
+    judged = comparison.judged
     sections = [
         "# Simulator realism report",
         _answer(comparison.verdict),
@@ -93,8 +97,8 @@ def render_report(comparison: Comparison) -> str:
         _run_table(comparison),
         "## All compared Orders",
         _results_table(comparison.orders),
-        "## Orders that rested in both markets",
-        _results_table(rested) if rested else "None.",
+        "## Orders that judge the Queue models",
+        _results_table(judged) if judged else "None.",
         _how_to_read(),
         _FAIRNESS.rstrip(),
     ]
@@ -105,12 +109,12 @@ def _answer(verdict: Verdict | None) -> str:
     if verdict is None:
         return (
             "**This run cannot say which Queue model tracks the testnet better**, because no Order "
-            "rested in both markets."
+            "rested in both markets with a whole hour of the comparison after its arrival."
         )
     if not verdict.stretches_won:
         return (
             "**This run cannot say which Queue model tracks the testnet better**, because the "
-            f"Orders that rested in both markets span less than "
+            "Orders that judge them span less than "
             f"{STRETCHES * MIN_STRETCH_NS / _NS_PER_SECOND / 60:.0f} minutes."
         )
     won = " and ".join(
@@ -160,10 +164,14 @@ def _run_table(comparison: Comparison) -> str:
         ("End of the comparison", _time(comparison.end_ns)),
         ("Orders compared", str(len(comparison.orders))),
         ("Orders that rested in both markets", str(len(comparison.rested))),
-        ("Filled on arrival at the testnet only", str(_on_arrival(comparison, at_testnet=True))),
-        (
-            "Filled on arrival in the Simulator only",
-            str(_on_arrival(comparison, at_testnet=False)),
+        ("Of these, with the whole hour after their arrival compared", str(len(comparison.judged))),
+        ("Filled on arrival at the testnet", _on_arrival(comparison, _testnet)),
+        *(
+            (
+                f"Filled on arrival in the Simulator, {_name(model)}",
+                _on_arrival(comparison, _simulated(model)),
+            )
+            for model in QUEUE_MODELS
         ),
         ("Left out: not taken by the testnet", str(comparison.not_taken)),
         ("Left out: the testnet's answer was lost or late", str(comparison.unknown_arrival)),
@@ -180,13 +188,8 @@ def _run_table(comparison: Comparison) -> str:
     return _table(["", ""], rows)
 
 
-def _on_arrival(comparison: Comparison, *, at_testnet: bool) -> int:
-    # The Queue model has no say in what fills at once.
-    pairs = [
-        (each.testnet.filled_on_arrival, each.simulated[QueueModel.PROPORTIONAL].filled_on_arrival)
-        for each in comparison.orders
-    ]
-    return pairs.count((at_testnet, not at_testnet))
+def _on_arrival(comparison: Comparison, market: Market) -> str:
+    return str(sum(market(each).filled_on_arrival for each in comparison.orders))
 
 
 def _results_table(orders: Sequence[ComparedOrder]) -> str:
@@ -331,7 +334,7 @@ def _outcome_values(outcome: Outcome) -> tuple[object, ...]:
     price = outcome.average_price
     return (
         _decimal(outcome.filled_quantity),
-        None if price is None else price / UNITS_PER_ONE,
+        None if price is None else price / _UNITS_PER_ONE,
         outcome.filled_on_arrival,
         outcome.fills[-1].at_ns if outcome.fills else None,
     )
@@ -406,4 +409,4 @@ def _time(timestamp_ns: int) -> str:
 
 
 def _decimal(units: int) -> Decimal:
-    return Decimal(units) / UNITS_PER_ONE
+    return Decimal(units) / _UNITS_PER_ONE

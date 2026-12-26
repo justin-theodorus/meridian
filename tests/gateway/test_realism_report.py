@@ -16,9 +16,11 @@ from tick_bus import send, tick
 
 from meridian.backtest import JoinBestPrices
 from meridian.gateway import GatewaySettings, _stream, _ticks
+from meridian.gateway._order_router import RESET_REASON
 from meridian.gateway.venue import VenueCredentials
 from meridian.marketdata import MarketRecord, Side
 from meridian.realism.__main__ import main
+from meridian.realism._live_run import VENUE_RESET_REASON
 
 from .binance_trading import RunGateway, StartGateway, gateway_runner, wait_until
 from .fake_binance import API_KEY, API_SECRET, FakeBinance
@@ -123,6 +125,10 @@ def test_one_command_reports_on_a_finished_run(
     assert counted[0] >= ORDERS
     assert "| Orders filled in full in both markets |  | 12 | 12 |" in report
     assert trader.account_id not in report
+
+
+def test_the_report_knows_a_venue_reset_by_the_gateways_reason() -> None:
+    assert VENUE_RESET_REASON == RESET_REASON
 
 
 def test_an_account_on_the_simulator_is_refused(

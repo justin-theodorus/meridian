@@ -1,4 +1,4 @@
-"""Backtests a run's Orders: each reaches the Simulator when it reached the Venue."""
+"""Replays a run's Orders: each reaches the Simulator when it reached the Venue."""
 
 import os
 from collections.abc import Mapping, Sequence
@@ -21,6 +21,7 @@ class Replay:
     refused: frozenset[UUID]
     """Orders that found no current book, which a Backtest refuses too."""
     last_record_ns: int
+    last_tape_offset: int
     gaps: int
     tape_hash: str
     output_hash: str
@@ -32,8 +33,9 @@ def replay_orders(
     queue_model: QueueModel,
     *,
     until_ns: int | None = None,
+    until_offset: int | None = None,
 ) -> Replay:
-    """Replay the Tape from the first arrival up to but excluding `until_ns`.
+    """Replay the Tape from the first arrival up to but excluding `until_ns` or `until_offset`.
 
     An order arrives before the first record stamped at or after its arrival, as one with latency
     does in `run_backtest`. One that would arrive after the last record is in neither `fills` nor
@@ -50,6 +52,7 @@ def replay_orders(
         top_of_book=False,
         from_timestamp_ns=orders[0].arrival_ns,
         until_timestamp_ns=until_ns,
+        until_offset=until_offset,
         queue_model=queue_model,
     )
     if replay.next_timestamp_ns is None:
@@ -89,6 +92,7 @@ def replay_orders(
         fills={order_id: tuple(each) for order_id, each in fills.items()},
         refused=frozenset(refused),
         last_record_ns=replay.last_timestamp_ns,
+        last_tape_offset=replay.last_tape_offset,
         gaps=replay.gap_count,
         tape_hash=f"{replay.tape_hash:016x}",
         output_hash=f"{replay.output_hash:016x}",

@@ -23,6 +23,7 @@ from meridian.realism import (
     render_report,
     write_report,
 )
+from meridian.realism._replay import replay_orders
 
 SECOND = 10**9
 ROUND = 600
@@ -122,7 +123,7 @@ def lost_answer(number: int, arrives: float) -> History:
     return [submitted, accepted.model_copy(update={"order": late})]
 
 
-def run_of(*histories: History, known_until: float = 10_000) -> LiveRun:
+def run_of(*histories: History, known_until: float = 20_000) -> LiveRun:
     history = [message for history in histories for message in history]
     return live_run(history, int(known_until * SECOND))
 
@@ -141,13 +142,19 @@ def rounds_filled_after(waits: Sequence[float]) -> LiveRun:
 SOON, LATE = PROPORTIONAL_FILL - 0.5, PESSIMISTIC_FILL - 0.5
 
 
+def market_of(tmp_path: Path, rounds: int) -> Path:
+    """A market that goes on for an hour after the last round, so that every Order is judged."""
+    end = START + rounds * ROUND + 3600
+    return market(tmp_path, rounds, (end * SECOND, update(bid("90", "2"))))
+
+
 @pytest.mark.parametrize(
     ("wait", "closer"), [(SOON, QueueModel.PROPORTIONAL), (LATE, QueueModel.PESSIMISTIC)]
 )
 def test_the_model_that_fills_when_the_testnet_does_wins(
     wait: float, closer: QueueModel, tmp_path: Path
 ) -> None:
-    comparison = compare_run(rounds_filled_after([wait] * 12), market(tmp_path, 12))
+    comparison = compare_run(rounds_filled_after([wait] * 12), market_of(tmp_path, 12))
 
     verdict = comparison.verdict
     assert verdict is not None
@@ -161,7 +168,7 @@ def test_the_model_that_fills_when_the_testnet_does_wins(
 
 
 def test_a_run_that_favors_both_models_gives_no_answer(tmp_path: Path) -> None:
-    comparison = compare_run(rounds_filled_after([SOON, LATE] * 6), market(tmp_path, 12))
+    comparison = compare_run(rounds_filled_after([SOON, LATE] * 6), market_of(tmp_path, 12))
 
     assert comparison.verdict is not None
     assert comparison.verdict.closer is None
@@ -169,15 +176,41 @@ def test_a_run_that_favors_both_models_gives_no_answer(tmp_path: Path) -> None:
 
 
 def test_a_short_run_gives_no_answer(tmp_path: Path) -> None:
-    comparison = compare_run(rounds_filled_after([SOON] * 9), market(tmp_path, 9))
+    comparison = compare_run(rounds_filled_after([SOON] * 9), market_of(tmp_path, 9))
 
     assert comparison.verdict is not None
     assert comparison.verdict.closer is None
     assert "span less than 100 minutes" in render_report(comparison)
 
 
+def test_orders_with_less_than_an_hour_left_do_not_judge_the_models(tmp_path: Path) -> None:
+    comparison = compare_run(rounds_filled_after([SOON] * 12), market(tmp_path, 12))
+
+    assert len(comparison.rested) == 12
+    assert [each.order.id.int for each in comparison.judged] == [0, 1, 2, 3, 4, 5]
+    assert comparison.verdict is not None
+    assert comparison.verdict.closer is None
+
+
+def test_both_models_see_the_same_records_while_the_tape_grows(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tape = market(tmp_path, 1)
+
+    def replay_then_record(*args: Any, **kwargs: Any) -> Any:
+        replay = replay_orders(*args, **kwargs)
+        write_market_tape(tape, [((START + 5000) * SECOND, update(bid("90", "3")))])
+        return replay
+
+    monkeypatch.setattr("meridian.realism._comparison.replay_orders", replay_then_record)
+
+    replays = compare_run(run_of(live_order(1, START + 0.5)), tape).replays
+
+    assert len({replay.tape_hash for replay in replays.values()}) == 1
+
+
 def test_a_testnet_outside_both_models_is_said_to_be_another_market(tmp_path: Path) -> None:
-    comparison = compare_run(rounds_filled_after([0.5] * 12), market(tmp_path, 12))
+    comparison = compare_run(rounds_filled_after([0.5] * 12), market_of(tmp_path, 12))
 
     assert comparison.verdict is not None
     assert comparison.verdict.closer is QueueModel.PROPORTIONAL

@@ -17,6 +17,7 @@ Linux). Arrivals, the Tape and the testnet's fills are lined up by the clock.
    it can also hold order commands, which a Backtest refuses.
 
    ```sh
+   mkdir -p data/tapes
    MERIDIAN_TAPE_DIR=data/tapes/realism uv run python -m meridian.recorder
    ```
 
@@ -69,12 +70,13 @@ Linux). Arrivals, the Tape and the testnet's fills are lined up by the clock.
    Exposure; it then sends no more until some fill.
 
    Let it run for a day if possible. The report cuts the run into ten equally long stretches and
-   gives no answer for less than 100 minutes. A stretch in which no Order was sent counts for
-   neither Queue model, so the Bot must not sit at its largest Exposure for long.
+   gives no answer for less than 100 minutes, not counting the comparison's last hour, whose Orders
+   are too young to judge. A stretch in which no Order was sent counts for neither Queue model, so
+   the Bot must not sit at its largest Exposure for long.
 
 5. **Stop the Bot** with Ctrl-C and leave the recorder and the gateway running for another hour,
-   because the report judges each Order by the hour after its arrival. Do not cancel the open Orders
-   before the report is made.
+   because the report judges each Order by the hour after its arrival. Then stop the recorder. Do
+   not cancel the open Orders before the report is made.
 
 6. **Look for Gaps** in that time:
 
@@ -89,8 +91,8 @@ Linux). Arrivals, the Tape and the testnet's fills are lined up by the clock.
    ```
 
    With a Gap or a Venue reset in the run, add `--from` and `--until` (such as
-   `2027-01-20T08:00:00Z`) to compare the longest time without one. An Order sent before `--from` is
-   left out even if it was still open then.
+   `2027-01-20T08:00:00Z`) to compare the longest time without one. It must be more than 160 minutes
+   long to give an answer. An Order sent before `--from` is left out even if it was still open then.
 
 `report.md` is the report and `orders.parquet` has one row per Order. If the gateway is on another
 machine than the Tape, reach it through an SSH tunnel; the API key is sent unencrypted over http.

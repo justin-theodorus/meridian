@@ -1,4 +1,4 @@
-"""The Simulator realism report: a Bot's testnet fills against those of a Backtest (ADR 0018)."""
+"""The Simulator realism report: a Bot's testnet fills against simulated ones (ADR 0018)."""
 
 from meridian.realism._comparison import (
     ComparedOrder,
