@@ -1,0 +1,20 @@
+# Added to compose.yaml by smoke-test.sh, so that the Simulator has a market wherever the test runs.
+services:
+  simulator:
+    environment:
+      MERIDIAN_STREAM_URL: ws://fake-binance:9000
+      MERIDIAN_REST_URL: http://fake-binance:9000
+    depends_on:
+      fake-binance: { condition: service_started }
+
+  # In the Simulator's image, which has the library it needs.
+  fake-binance:
+    image: meridian-simulator
+    build:
+      context: .
+      dockerfile: deploy/simulator.Dockerfile
+    command: ["/app/.venv/bin/python", "/fake_binance.py", "9000"]
+    volumes:
+      - ./tests/fake_binance.py:/fake_binance.py:ro
+    healthcheck:
+      disable: true

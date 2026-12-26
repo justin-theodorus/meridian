@@ -54,6 +54,8 @@ services:
       MERIDIAN_GATEWAY_SUBMIT_LIMIT: ${GATEWAY_SUBMIT_LIMIT:-100}
       MERIDIAN_GATEWAY_SUBMIT_WINDOW_SECONDS: ${GATEWAY_SUBMIT_WINDOW_SECONDS:-10}
       MERIDIAN_LEDGER_URL: http://ledger-api:8200
+      # Directly, never through a proxy: one that resends a request could place an Order twice.
+      MERIDIAN_SIMULATOR_URL: http://simulator:8100
     ports:
       - "127.0.0.1:${GATEWAY_PORT:-8000}:8000"
     healthcheck:
@@ -63,6 +65,17 @@ services:
       start_interval: 1s
     depends_on:
       gateway-migrate: { condition: service_completed_successfully }
+
+  # The Venue of Simulator-routed Accounts. It has no authentication, so no port is published to
+  # the host.
+  simulator:
+    image: meridian-simulator
+    build:
+      context: .
+      dockerfile: deploy/simulator.Dockerfile
+    restart: unless-stopped
+    volumes:
+      - simulator:/data
 
   # Publishes the gateway's outbox to the bus.
   gateway-relay:
@@ -183,6 +196,10 @@ services:
       gateway-migrate: { condition: service_completed_successfully }
 
 volumes:
+  # Remove and restore these two together. A new Tape gives out fill IDs again that the gateway
+  # already has, and it would drop the new fills as repeats.
   gateway-db:
+  simulator:
+
   ledger-db:
   redpanda:

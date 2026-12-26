@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import sys
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
@@ -81,11 +82,12 @@ class FakeBinance:
     """Without ticks, only what the test sends reaches the stream."""
     is_refusing_streams: bool = False
     port: int = 0
+    """Any free one if 0."""
     _connections: set[ServerConnection] = field(default_factory=set)
 
     @asynccontextmanager
     async def running(self, host: str = "127.0.0.1") -> AsyncIterator[None]:
-        async with serve(self._handle, host, 0, process_request=self._respond) as server:
+        async with serve(self._handle, host, self.port, process_request=self._respond) as server:
             self.port = next(iter(server.sockets)).getsockname()[1]
             ticker = asyncio.create_task(self._tick())
             try:
@@ -143,3 +145,12 @@ class FakeBinance:
             return response
         self.snapshots_served.append(symbol)
         return connection.respond(200, snapshot(self.venue_sequence[symbol]))
+
+
+async def _run_until_killed(port: int) -> None:
+    async with FakeBinance(port=port).running(host="0.0.0.0"):
+        await asyncio.Event().wait()
+
+
+if __name__ == "__main__":
+    asyncio.run(_run_until_killed(int(sys.argv[1])))
