@@ -63,6 +63,31 @@ std::vector<std::pair<std::int64_t, std::int64_t>> depth(Engine& engine, std::ui
     return levels;
 }
 
+// Market events and orders on one symbol, crowded around a narrow spread so they interact.
+std::vector<Command> random_commands(std::uint32_t seed, std::uint64_t count) {
+    std::mt19937 random(seed);
+    const auto pick = [&random](std::uint32_t choices) {
+        return static_cast<std::int64_t>(random() % choices);
+    };
+    std::vector<Command> commands;
+    for (std::uint64_t offset = 0; offset < count; ++offset) {
+        const auto side = pick(2) == 0 ? Side::Buy : Side::Sell;
+        const auto price = (side == Side::Buy ? 95 : 100) + pick(6);
+        const auto size = 1 + pick(20);
+        const auto kind = pick(10);
+        if (kind == 0) {
+            commands.push_back(snapshot(offset, {bid(99, size), ask(101, size)}));
+        } else if (kind < 4) {
+            commands.push_back(update(offset, {{side, Price{price}, Quantity{size - 1}}}));
+        } else if (kind < 7) {
+            commands.push_back(trade(offset, side, price, size));
+        } else {
+            commands.push_back(submit(offset, side, price, size));
+        }
+    }
+    return commands;
+}
+
 TEST(MarketLiquidity, MatchesASnapshot) {
     const auto book = snapshot(1, {bid(99, 5), ask(101, 7), bid(98, 6), ask(102, 8)});
     Engine asks;
@@ -349,6 +374,30 @@ TEST(MixedBook, SharesOneTradeBetweenOrdersInArrivalOrder) {
                             filled({4, 1}, 3, Side::Buy, {100, 1, 2})));
 }
 
+TEST(MixedBook, FillsTheSameFromOneTradeAsFromItsParts) {
+    const auto filled_after = [](const std::vector<std::int64_t>& trade_sizes) {
+        Engine engine;
+        engine.process(submit(1, Side::Buy, 100, 5));
+        engine.process(update(2, {bid(100, 10)}));
+        engine.process(submit(3, Side::Buy, 100, 5));
+        std::map<OrderId, std::int64_t> quantities;
+        std::uint64_t offset = 4;
+        for (const auto size : trade_sizes) {
+            for (const auto& event : engine.process(trade(offset++, Side::Sell, 100, size))) {
+                const auto& fill = std::get<OrderFilled>(event);
+                quantities[fill.order_id] += fill.quantity.units;
+            }
+        }
+        return quantities;
+    };
+
+    // The first order takes 5 of the volume, so 10 more must trade before the second one fills.
+    EXPECT_THAT(filled_after({13}), ElementsAre(Pair(OrderId{1}, 5)));
+    EXPECT_THAT(filled_after({12, 1}), ElementsAre(Pair(OrderId{1}, 5)));
+    EXPECT_THAT(filled_after({12, 4}), ElementsAre(Pair(OrderId{1}, 5), Pair(OrderId{3}, 1)));
+    EXPECT_THAT(filled_after({16}), ElementsAre(Pair(OrderId{1}, 5), Pair(OrderId{3}, 1)));
+}
+
 TEST(MixedBook, MatchesParticipantOrdersInsideTheMarketSpread) {
     Engine engine;
     engine.process(snapshot(1, {bid(98, 10), ask(103, 10)}));
@@ -381,32 +430,17 @@ TEST(MixedBook, TakesMarketLiquidityAheadOfAnOrderBeforeTheOrder) {
 }
 
 TEST(MixedBook, ReplaysTheSameCommandsToTheSameEventsAndHash) {
-    std::mt19937 random(5);
-    const auto pick = [&random](std::uint32_t choices) {
-        return static_cast<std::int64_t>(random() % choices);
-    };
-    std::vector<Command> commands;
-    for (std::uint64_t offset = 0; offset < 5000; ++offset) {
-        const auto side = pick(2) == 0 ? Side::Buy : Side::Sell;
-        const auto price = (side == Side::Buy ? 95 : 100) + pick(6);
-        const auto size = 1 + pick(20);
-        const auto kind = pick(10);
-        if (kind == 0) {
-            commands.push_back(snapshot(offset, {bid(99, size), ask(101, size)}));
-        } else if (kind < 4) {
-            commands.push_back(update(offset, {{side, Price{price}, Quantity{size - 1}}}));
-        } else if (kind < 7) {
-            commands.push_back(trade(offset, side, price, size));
-        } else {
-            commands.push_back(submit(offset, side, price, size));
-        }
-    }
+    const auto commands = random_commands(5, 5000);
     Engine first;
     Engine second;
 
-    const auto events = process_all(first, commands);
-    EXPECT_EQ(events, process_all(second, commands));
+    EXPECT_EQ(process_all(first, commands), process_all(second, commands));
     EXPECT_EQ(first.output_hash(), second.output_hash());
+}
+
+TEST(MixedBook, NeverFillsAnOrderBeyondItsQuantity) {
+    Engine engine;
+    const auto events = process_all(engine, random_commands(6, 5000));
 
     std::map<OrderId, std::int64_t> open;
     for (const auto& event : events) {

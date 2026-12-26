@@ -25,9 +25,9 @@ private:
     struct RestingOrder {
         OrderId id;
         Quantity remaining;
-        // The Queue estimate. Never decreases from one order to the next at a price, because a
-        // newer order joins behind everything there.
-        Quantity ahead;
+        // Never decreases from one order to the next at a price, because a newer order joins behind
+        // everything there.
+        Quantity queue_estimate;
     };
 
     struct Level {
@@ -40,8 +40,6 @@ private:
         std::list<RestingOrder> orders;
 
         void set_market_size(Quantity size);
-        // Lowers the Queue estimates by a trade of this size.
-        void take_from_queue(Quantity size);
         [[nodiscard]] bool empty() const;
     };
 

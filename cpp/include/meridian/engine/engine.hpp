@@ -34,6 +34,7 @@ public:
     // - A trade at a worse price for the order went through it and fills it in full.
     // - A snapshot or update that shrinks the level by more than the trades since the last one
     //   shrinks the estimate in proportion (the proportional Queue model). It never fills an order.
+    //   A trade must come before the update that shows it, or its size counts twice.
     //
     // Participant orders never change Market liquidity, so until Consumed liquidity is modeled two
     // orders in a row can fill against the same recorded size.

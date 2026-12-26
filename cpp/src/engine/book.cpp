@@ -69,7 +69,7 @@ Quantity match(OrderId order_id, const SubmitOrder& order, Levels& levels, FillW
 
         while (!level.orders.empty()) {
             auto& resting = level.orders.front();
-            take_market_up_to(resting.ahead);
+            take_market_up_to(resting.queue_estimate);
             if (remaining.units == 0) {
                 break;
             }
@@ -128,7 +128,8 @@ void fill_traded_through(Levels& levels, Side side, Price trade_price, FillWrite
     }
 }
 
-// Fills the orders at the trade's price with whatever the trade had left after their queue.
+// Runs the trade down the queue at its price: the Market liquidity ahead of each order, then the
+// order. What fills one order never reaches the next.
 template <typename Levels>
 void fill_at_trade_price(Levels& levels, Side side, const Trade& trade, FillWriter& fills) {
     const auto position = levels.find(trade.price);
@@ -136,22 +137,20 @@ void fill_at_trade_price(Levels& levels, Side side, const Trade& trade, FillWrit
         return;
     }
     auto& level = position->second;
+    level.untraded = level.untraded - std::min(level.untraded, trade.size);
+
     Quantity unfilled = trade.size;
-    while (!level.orders.empty()) {
-        auto& resting = level.orders.front();
-        const Quantity quantity = std::min(resting.remaining, unfilled - resting.ahead);
-        if (quantity.units <= 0) {
-            break;
+    for (auto resting = level.orders.begin(); resting != level.orders.end();) {
+        const Quantity queue_taken = std::min(resting->queue_estimate, unfilled);
+        const Quantity quantity = std::min(resting->remaining, unfilled - queue_taken);
+        resting->queue_estimate = resting->queue_estimate - queue_taken;
+        if (quantity.units > 0) {
+            unfilled = unfilled - quantity;
+            resting->remaining = resting->remaining - quantity;
+            fills.add(resting->id, side, trade.price, quantity, resting->remaining);
         }
-        unfilled = unfilled - quantity;
-        resting.remaining = resting.remaining - quantity;
-        fills.add(resting.id, side, trade.price, quantity, resting.remaining);
-        if (resting.remaining.units > 0) {
-            break;
-        }
-        level.orders.pop_front();
+        resting = resting->remaining.units == 0 ? level.orders.erase(resting) : std::next(resting);
     }
-    level.take_from_queue(trade.size);
     if (level.empty()) {
         levels.erase(position);
     }
@@ -161,18 +160,12 @@ void fill_at_trade_price(Levels& levels, Side side, const Trade& trade, FillWrit
 
 void Book::Level::set_market_size(Quantity size) {
     for (auto& order : orders) {
-        order.ahead = size < untraded ? scale_up(std::min(order.ahead, untraded), size, untraded)
-                                      : std::min(order.ahead, size);
+        order.queue_estimate =
+            size < untraded ? scale_up(std::min(order.queue_estimate, untraded), size, untraded)
+                            : std::min(order.queue_estimate, size);
     }
     market_size = size;
     untraded = size;
-}
-
-void Book::Level::take_from_queue(Quantity size) {
-    untraded = untraded - std::min(untraded, size);
-    for (auto& order : orders) {
-        order.ahead = order.ahead - std::min(order.ahead, size);
-    }
 }
 
 bool Book::Level::empty() const {
