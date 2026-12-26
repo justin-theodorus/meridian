@@ -1,4 +1,6 @@
-"""What each topic carries, as JSON. Every message is keyed by the event's Account ID.
+"""What the topics of Account events carry, as JSON, keyed by the event's Account ID.
+
+The `ticks` topic is different; see `meridian.bus.ticks`.
 
 An event may be delivered more than once, always with the same `event_id`. The first deliveries of
 one Account's events on one topic arrive in the order the changes were committed; there is no order
@@ -23,6 +25,8 @@ class Topic(StrEnum):
     ORDERS = "orders"
     FILLS = "fills"
     """All a Venue does to an Account's balances, in one order: fills, Venue grants and resets."""
+    TICKS = "ticks"
+    """The market, keyed by symbol."""
 
 
 class _Event(BaseModel):

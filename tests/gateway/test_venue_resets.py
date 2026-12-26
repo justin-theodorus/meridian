@@ -3,15 +3,19 @@
 import asyncio
 import time
 from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from typing import Any
 from uuid import UUID
 
+import psycopg
 import pytest
 
 from meridian.gateway._account_reader import AccountReader
+from meridian.gateway._exposure import Exposure, trading_day_of
 from meridian.gateway._reset_detection import find_reset
 from meridian.gateway.binance_testnet import BinanceTestnet
-from meridian.gateway.venue import ResetReported, VenueCredentials, VenueOrderRef
+from meridian.gateway.venue import ResetReported, Side, Symbol, VenueCredentials, VenueOrderRef
 
 from .binance_trading import (
     RunGateway,
@@ -23,6 +27,7 @@ from .binance_trading import (
 )
 from .conftest import GatewayDatabaseUrls
 from .fake_binance import API_KEY, API_SECRET, FakeBinance
+from .fake_marks import FakeMarks
 from .saved_events import outbox, query
 from .trader import LIMIT_BUY, Trader
 
@@ -382,3 +387,51 @@ def test_reset_keeps_what_was_lost_today(
         trader.set_limits(daily_loss_limit="10000")
         refused = trader.submit()
         assert refused.json()["status"] == "REJECTED", refused.text
+
+
+def test_reset_after_part_of_an_overnight_position_was_closed_keeps_the_loss_of_that_part(
+    run_gateway: RunGateway,
+    fake_binance: FakeBinance,
+    fake_marks: FakeMarks,
+    database: GatewayDatabaseUrls,
+) -> None:
+    fake_marks.set_opening("BTCUSDT", "50000")
+    fake_marks.set("BTCUSDT", "50000")
+    with run_gateway() as trader:
+        bought = place(trader, fake_binance, quantity="2")
+        fake_binance.fill(bought.venue_client_order_id, "2", price="60000")
+        wait_for(trader, bought, "FILLED")
+        with psycopg.connect(database.owner) as connection:
+            connection.execute("UPDATE exposures SET trading_day = trading_day - 1")
+        sold = place(trader, fake_binance, side="SELL", quantity="1")
+        fake_binance.fill(sold.venue_client_order_id, "1", price="49000")
+        wait_for(trader, sold, "FILLED")
+        fake_binance.reset()
+        wait_for_reset(database)
+
+        trader.set_limits(daily_loss_limit="1000.01")
+        assert trader.submit().json()["status"] == "PENDING_SEND"
+        trader.set_limits(daily_loss_limit="1000")
+        assert trader.submit().json()["status"] == "REJECTED"
+
+
+def test_reset_does_not_change_the_daily_loss_of_an_overnight_position_traded_today() -> None:
+    marks = FakeMarks()
+    marks.set_opening("BTCUSDT", "190")
+    marks.set("BTCUSDT", "180")
+    now = datetime.now(UTC)
+    today = trading_day_of(now)
+    one, zero = Decimal(1), Decimal(0)
+    unused = Exposure(Symbol.BTCUSDT, zero, zero, zero, zero, zero, None, None, zero, zero)
+    overnight = unused.with_fill(Side.BUY, Decimal(100), one, now - timedelta(days=1))
+    traded = overnight.with_fill(Side.BUY, Decimal(200), one, now).with_fill(
+        Side.SELL, Decimal(180), one, now
+    )
+
+    for held, daily_pnl in ((overnight, -10), (traded, -30)):
+        assert held.daily_pnl(today, marks) == daily_pnl
+        wiped = held.after_venue_reset(today, marks)
+        assert wiped.position_qty == 0
+        marks.set("BTCUSDT", "500")
+        assert wiped.daily_pnl(today, marks) == daily_pnl
+        marks.set("BTCUSDT", "180")

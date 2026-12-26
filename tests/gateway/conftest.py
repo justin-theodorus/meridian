@@ -12,6 +12,7 @@ from postgres_cluster import PostgresCluster
 from meridian.gateway import GatewaySettings, create_app
 from meridian.gateway.binance_testnet import BinanceTestnet
 from meridian.gateway.cli import main
+from meridian.gateway.marks import MarkSource
 from meridian.gateway.venue import Venue, VenueAdapter
 
 from .fake_binance import FakeBinance
@@ -88,6 +89,12 @@ def fake_marks() -> FakeMarks:
 
 
 @pytest.fixture
+def mark_source(fake_marks: FakeMarks) -> MarkSource | None:
+    """What replaces the ticks of `start_gateway`'s gateway. None takes them from its bus."""
+    return fake_marks
+
+
+@pytest.fixture
 def fake_binance() -> Iterator[FakeBinance]:
     """The Binance testnet that Binance-routed Accounts trade on in `start_gateway`'s gateway."""
     with FakeBinance() as server:
@@ -118,7 +125,7 @@ def start_gateway(
     venues: Mapping[Venue, VenueAdapter],
     fake_venue: FakeVenue,
     binance_testnet: BinanceTestnet,
-    fake_marks: FakeMarks,
+    mark_source: MarkSource | None,
 ) -> Callable[[], AbstractContextManager[Callable[[], TestClient]]]:
     """Run a gateway for the length of a `with`, giving what makes its HTTP clients.
 
@@ -131,7 +138,7 @@ def start_gateway(
             gateway_settings,
             venues,
             binance_testnet=binance_testnet,
-            mark_source=fake_marks,
+            mark_source=mark_source,
         )
         try:
             with TestClient(app) as running:

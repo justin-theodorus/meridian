@@ -39,7 +39,12 @@ ledger = [
   "uvicorn>=0.58",
 ]
 recorder = ["httpx>=0.29.0", "websockets>=17.4"]
-simulator = [{ include-group = "recorder" }, "fastapi>=0.168", "uvicorn>=0.58"]
+simulator = [
+  { include-group = "bus" },
+  { include-group = "recorder" },
+  "fastapi>=0.168",
+  "uvicorn>=0.58",
+]
 dev = [
   { include-group = "backtest" },
   { include-group = "cpp" },

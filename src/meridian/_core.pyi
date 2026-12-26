@@ -439,6 +439,11 @@ class LiveEngine:
         Raises the failure that stopped the engine, if one did.
         """
 
+    def top_of_book(self, symbol: str) -> TopOfBookChanged:
+        """
+        The best bid and ask of Market liquidity as last known, both None before there are any.
+        """
+
     @property
     def progress(self) -> tuple[int, int]:
         """

@@ -5,6 +5,7 @@
 #include <exception>
 #include <filesystem>
 #include <functional>
+#include <map>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -72,6 +73,10 @@ public:
     // are never split between two calls. Rethrows the failure that stopped the engine.
     [[nodiscard]] std::vector<OrderEvent> take_events();
 
+    // The best bid and ask of Market liquidity as last known, both nullopt before there are any.
+    // It keeps no history, so a caller that asks now and then sees only the latest.
+    [[nodiscard]] TopOfBookChanged top_of_book(const std::string& symbol) const;
+
     // Two engines that got equally far through one Tape report the same, however often either one
     // restarted.
     [[nodiscard]] EngineProgress progress() const;
@@ -99,6 +104,7 @@ private:
     QueueModel queue_model_ = QueueModel::Proportional;
     EngineProgress progress_;
     std::vector<OrderEvent> events_;
+    std::map<std::string, TopOfBookChanged> tops_;
     std::exception_ptr failure_;
 
     std::thread thread_;

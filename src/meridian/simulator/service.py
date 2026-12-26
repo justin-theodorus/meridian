@@ -12,6 +12,7 @@ from meridian.recorder import RecorderConfig, follow_feed
 from meridian.simulator.api import create_app
 from meridian.simulator.core import DEFAULT_SEGMENT_BYTES, Simulator
 from meridian.simulator.feed import SimulatorFeed
+from meridian.simulator.ticks import publish_ticks
 
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8100
@@ -29,11 +30,13 @@ class SimulatorConfig:
     """Smaller Tape segments make shorter pauses when one is closed, but more files."""
     queue_model: QueueModel | None = None
     """None takes the Tape's, which is proportional for a new one."""
+    kafka_bootstrap_servers: str | None = None
+    """The bus to publish ticks to. Without it there are none, and orders match all the same."""
 
     @classmethod
     def from_env(cls, env: Mapping[str, str]) -> Self:
         """Read the recorder's variables, plus MERIDIAN_SIMULATOR_HOST, _PORT, _SEGMENT_BYTES and
-        _QUEUE_MODEL.
+        _QUEUE_MODEL, and MERIDIAN_KAFKA_BOOTSTRAP_SERVERS.
         """
         port = env.get("MERIDIAN_SIMULATOR_PORT", str(DEFAULT_PORT))
         if not port.isdecimal() or not 0 < int(port) < 2**16:
@@ -50,6 +53,7 @@ class SimulatorConfig:
             port=int(port),
             segment_bytes=int(segment_bytes),
             queue_model=_queue_model(env.get("MERIDIAN_SIMULATOR_QUEUE_MODEL")),
+            kafka_bootstrap_servers=env.get("MERIDIAN_KAFKA_BOOTSTRAP_SERVERS") or None,
         )
 
 
@@ -88,11 +92,13 @@ async def serve(config: SimulatorConfig, stop: asyncio.Event) -> None:
             server.should_exit = True
 
         feed = SimulatorFeed(simulator, config.feed.symbols)
+        background_work = [follow_feed(config.feed, feed), simulator.failed(), stop_server()]
+        if config.kafka_bootstrap_servers is not None:
+            background_work.append(
+                publish_ticks(simulator, config.feed.symbols, config.kafka_bootstrap_servers)
+            )
         async with asyncio.TaskGroup() as tasks:
-            background = [
-                tasks.create_task(work)
-                for work in (follow_feed(config.feed, feed), simulator.failed(), stop_server())
-            ]
+            background = [tasks.create_task(work) for work in background_work]
             await server.serve()
             for task in background:
                 task.cancel()

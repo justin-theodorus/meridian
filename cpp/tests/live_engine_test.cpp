@@ -28,6 +28,7 @@ using ::testing::IsEmpty;
 
 // Record types and layouts as src/meridian/simulator/tape_codec.py and
 // src/meridian/marketdata/tape_codec.py document them.
+constexpr std::uint16_t kBookSnapshot = 16;
 constexpr std::uint16_t kTrade = 18;
 constexpr std::uint16_t kSubmit = 256;
 constexpr std::uint16_t kCancel = 257;
@@ -72,6 +73,20 @@ Record trade_record(std::uint64_t offset, Side aggressor, std::int64_t price, st
     append_le(payload, price);
     append_le(payload, size);
     return {offset, timestamp_of(offset), kTrade, payload};
+}
+
+Record snapshot_record(std::uint64_t offset, const std::vector<PriceLevel>& levels) {
+    std::string payload;
+    append_le(payload, std::int64_t{6});
+    append_text(payload, kBtc);
+    append_le(payload, std::uint64_t{7});
+    append_le(payload, static_cast<std::uint32_t>(levels.size()));
+    for (const auto& level : levels) {
+        append_le(payload, static_cast<std::uint8_t>(level.side == Side::Buy ? 1 : 2));
+        append_le(payload, level.price.units);
+        append_le(payload, level.size.units);
+    }
+    return {offset, timestamp_of(offset), kBookSnapshot, payload};
 }
 
 Record queue_model_record(std::uint64_t offset, std::uint8_t code) {
@@ -193,6 +208,26 @@ TEST(LiveEngine, ReportsTheSameProgressOnceItHasReplayedTheTape) {
     EXPECT_EQ(live.progress().matched_to, session().size());
     EXPECT_EQ(recovered.progress(), live.progress());
     EXPECT_NE(live.progress().output_hash, LiveEngine(empty.path(), [] {}).progress().output_hash);
+}
+
+TEST(LiveEngine, KeepsTheLatestTopOfBookAcrossARestart) {
+    const TapeDirectory tape;
+    const std::vector<Record> records = {
+        snapshot_record(0, {bid(100, 1), ask(102, 2)}),
+        // Participant orders are not part of it.
+        submit_record(1, Side::Buy, 101, 5), snapshot_record(2, {bid(99, 3)})};
+    LiveEngine live(tape.path(), [] {});
+    EXPECT_EQ(Event{live.top_of_book(kBtc)}, top_of_book(std::nullopt, std::nullopt));
+
+    for (const auto& record : records) {
+        push(live, record);
+    }
+    live.stop();
+    tape.write_segment(records);
+
+    EXPECT_EQ(Event{live.top_of_book(kBtc)}, top_of_book(bid(99, 3), std::nullopt));
+    EXPECT_EQ(LiveEngine(tape.path(), [] {}).top_of_book(kBtc), live.top_of_book(kBtc));
+    EXPECT_EQ(live.top_of_book(kEth).symbol, kEth);
 }
 
 TEST(LiveEngine, SignalsNewEventsWhileItRuns) {

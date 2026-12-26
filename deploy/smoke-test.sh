@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Start the stack in its own Compose project on a fake Binance, use it as an Operator, a User and a
-# Bot, follow an Order's fill from the Simulator over the bus to the Ledger and back, and remove the
-# stack again with its volumes.
+# Bot, follow an Order's fill from the Simulator over the bus to the Ledger and back, watch the
+# market, and remove the stack again with its volumes.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -102,6 +102,19 @@ held=$(python3 -c 'import json, sys; print(*(b["asset"] + "=" + b["holding"] for
 position=$(python3 -c 'import json, sys; print(*(p["symbol"] + "=" + p["quantity"] for p in json.load(sys.stdin)))' <"$work/body")
 [ "$position" = "BTCUSDT=0.1" ] || fail "the gateway returned the positions '$position'"
 [ "$(as_bot "$url/accounts/$account_id/balances")" = 404 ] || fail "the gateway forwarded a Ledger path"
+# The gateway's image has a WebSocket client.
+market=$(docker compose exec -T -e API_KEY="$api_key" gateway python - <<'PYTHON'
+import json, os
+from websockets.sync.client import connect
+
+headers = {"Authorization": f"Bearer {os.environ['API_KEY']}"}
+with connect("ws://127.0.0.1:8000/v1/market?symbol=BTCUSDT", additional_headers=headers) as market:
+    while (tick := json.loads(market.recv(timeout=30)))["mid"] is None or not tick["trades"]:
+        pass
+print(tick["symbol"], tick["bid"]["price"], tick["ask"]["price"], tick["mid"])
+PYTHON
+)
+[ "$market" = "BTCUSDT 100 101 100.5" ] || fail "the market stream sent '$market'"
 published=$(docker compose --profile cli config --format json |
   python3 -c 'import json, sys; print(*(n for n, s in json.load(sys.stdin)["services"].items() if s.get("ports")))')
 [ "$published" = gateway ] || fail "published to the host: $published"

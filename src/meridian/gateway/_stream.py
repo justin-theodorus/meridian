@@ -21,10 +21,8 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import Decimal, localcontext
 from typing import Annotated, Literal
-from urllib.parse import urlsplit
 from uuid import UUID
 
-import anyio
 import psycopg
 from fastapi import APIRouter, HTTPException, Query, WebSocket, WebSocketDisconnect, status
 from psycopg.rows import class_row
@@ -33,7 +31,12 @@ from pydantic import BaseModel
 from meridian.bus import FillEvent, OrderEvent, decode_event
 from meridian.gateway._account_reader import IS_OPEN
 from meridian.gateway._amounts import ONE_UNIT, Amount
-from meridian.gateway._dependencies import Database, authenticate_websocket
+from meridian.gateway._dependencies import (
+    Database,
+    authenticate_new_websocket,
+    authenticate_websocket,
+    until_disconnected,
+)
 from meridian.gateway._exposure import EXACT_PRECISION, Exposure, read_exposures, trading_day_of
 from meridian.gateway._orders import ORDER_COLUMNS, Marks, Order
 from meridian.gateway.database import Connection, GatewayDatabase, Principal, SessionPrincipal
@@ -105,8 +108,12 @@ class PositionsMessage(BaseModel):
     type: Literal["positions"] = "positions"
     positions: list[LivePosition]
     realized_pnl_today: Amount
-    """Over all symbols, like `unrealized_pnl`. Neither includes fees."""
+    """Over all symbols, like the other two. None includes fees. A position that a Venue reset wiped
+    counts as closed at the Mid."""
     unrealized_pnl: Amount
+    """Against Average cost, since each position was opened."""
+    daily_pnl: Amount
+    """Since the Trading day began, from the Mid at 00:00. A loss here is the Daily loss."""
 
 
 type Message = SnapshotMessage | OrderMessage | FillMessage | PositionsMessage
@@ -130,10 +137,7 @@ async def stream_account(
     ] = None,
     after: Annotated[str | None, Query(description="The last cursor received")] = None,
 ) -> None:
-    _refuse_foreign_origin(websocket)
-    principal = await authenticate_websocket(websocket, database)
-    if principal is None:
-        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Not authenticated")
+    principal = await authenticate_new_websocket(websocket, database)
     if account_id is None:
         if isinstance(principal, SessionPrincipal):
             raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "account_id is required")
@@ -148,15 +152,6 @@ async def stream_account(
     with database.changes.watch(account_id) as changed:
         await websocket.accept()
         await _AccountStream(websocket, database, marks, principal, account_id, changed).run(after)
-
-
-def _refuse_foreign_origin(websocket: WebSocket) -> None:
-    """Browsers let any page open a WebSocket, and may add the session cookie to it."""
-    origin = websocket.headers.get("origin")
-    if origin is None or "authorization" in websocket.headers:
-        return
-    if urlsplit(origin).netloc.lower() != websocket.headers.get("host", "").lower():
-        raise HTTPException(status.HTTP_403_FORBIDDEN, "Not allowed from this origin")
 
 
 class _AccountStream:
@@ -178,16 +173,7 @@ class _AccountStream:
 
     async def run(self, after: str | None) -> None:
         """Send messages until the client leaves or the gateway has to end the stream."""
-        async with anyio.create_task_group() as tasks:
-            tasks.start_soon(self._wait_for_disconnect, tasks.cancel_scope)
-            await self._send_until_refused(after)
-            tasks.cancel_scope.cancel()
-
-    async def _wait_for_disconnect(self, stream: anyio.CancelScope) -> None:
-        # What a client sends is ignored.
-        while (await self._websocket.receive())["type"] != "websocket.disconnect":
-            pass
-        stream.cancel()
+        await until_disconnected(self._websocket, self._send_until_refused(after))
 
     async def _send_until_refused(self, after: str | None) -> None:
         code, reason = status.WS_1008_POLICY_VIOLATION, "Not authenticated"
@@ -363,6 +349,7 @@ def _positions_message(
     with localcontext(prec=EXACT_PRECISION):
         realized = sum((each.realized_pnl(today) for each in used), Decimal(0))
         unrealized = sum((each.unrealized_pnl(mids[each.symbol]) for each in used), Decimal(0))
+        daily = sum((each.daily_pnl(today, marks) for each in used), Decimal(0))
     return PositionsMessage(
         positions=[
             LivePosition(
@@ -379,6 +366,7 @@ def _positions_message(
         ],
         realized_pnl_today=_rounded(realized),
         unrealized_pnl=_rounded(unrealized),
+        daily_pnl=_rounded(daily),
     )
 
 

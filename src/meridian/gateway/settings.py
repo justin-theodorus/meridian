@@ -52,6 +52,8 @@ class GatewaySettings:
     simulator_url: str | None = None
     """The live Simulator, reached directly (ADR 0011). Without it, submits and cancels for
     Simulator-routed Accounts are refused."""
+    kafka_bootstrap_servers: str | None = None
+    """The bus that ticks come from. Without it there is no Mid and no market stream."""
 
     @classmethod
     def from_env(cls) -> Self:
@@ -70,4 +72,5 @@ class GatewaySettings:
             ),
             ledger_url=os.environ.get("MERIDIAN_LEDGER_URL", DEFAULT_LEDGER_URL),
             simulator_url=_optional_url_from_env("MERIDIAN_SIMULATOR_URL"),
+            kafka_bootstrap_servers=os.environ.get("MERIDIAN_KAFKA_BOOTSTRAP_SERVERS") or None,
         )

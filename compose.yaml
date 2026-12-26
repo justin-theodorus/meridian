@@ -56,6 +56,8 @@ services:
       MERIDIAN_LEDGER_URL: http://ledger-api:8200
       # Directly, never through a proxy: one that resends a request could place an Order twice.
       MERIDIAN_SIMULATOR_URL: http://simulator:8100
+      # For ticks only. The gateway starts and takes Orders without the bus.
+      MERIDIAN_KAFKA_BOOTSTRAP_SERVERS: redpanda:9092
     ports:
       - "127.0.0.1:${GATEWAY_PORT:-8000}:8000"
     healthcheck:
@@ -77,6 +79,8 @@ services:
     environment:
       # Taken from .env, and left out when it is not there.
       MERIDIAN_SIMULATOR_QUEUE_MODEL:
+      # For ticks only. The Simulator matches orders without the bus.
+      MERIDIAN_KAFKA_BOOTSTRAP_SERVERS: redpanda:9092
     volumes:
       - simulator:/data
 
@@ -117,21 +121,18 @@ services:
 
   redpanda-topics:
     <<: *redpanda-image
-    entrypoint: ["rpk"]
+    entrypoint: ["bash", "-euc"]
     command:
-      - topic
-      - create
-      - --if-not-exists
-      # Fixed for good: another count would move Accounts between partitions and break their order.
-      - --partitions=12
-      # Kept forever, because a consumer may be stopped for longer than any limit.
-      - --topic-config=retention.ms=-1
-      - --topic-config=retention.bytes=-1
-      # An event the relay marks as published must be on disk.
-      - --topic-config=write.caching=false
-      - -Xbrokers=redpanda:9092
-      - orders
-      - fills
+      - |
+        # The partition count is fixed for good: another one would move Accounts between partitions
+        # and break their order. Events are kept forever, because a consumer may be stopped for
+        # longer than any limit, and one the relay marks as published must be on disk.
+        rpk topic create -Xbrokers=redpanda:9092 --if-not-exists --partitions=12 \
+          --topic-config=retention.ms=-1 --topic-config=retention.bytes=-1 \
+          --topic-config=write.caching=false orders fills
+        # Two days, because a gateway looks for the last tick before 00:00 Singapore time.
+        rpk topic create -Xbrokers=redpanda:9092 --if-not-exists --partitions=1 \
+          --topic-config=retention.ms=172800000 --topic-config=retention.bytes=-1 ticks
     depends_on:
       redpanda: { condition: service_healthy }
 

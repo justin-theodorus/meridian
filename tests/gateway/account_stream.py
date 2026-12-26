@@ -1,4 +1,4 @@
-"""A client of `WS /v1/stream` that fails a test instead of waiting forever."""
+"""A client of the gateway's WebSockets that fails a test instead of waiting forever."""
 
 import json
 from collections.abc import Iterator
@@ -13,6 +13,7 @@ from starlette.websockets import WebSocketDisconnect
 from .trader import Trader
 
 STREAM_URL = "wss://gateway.test/v1/stream"
+MARKET_URL = "wss://gateway.test/v1/market"
 TIMEOUT_SECONDS = 10
 
 
@@ -58,6 +59,16 @@ def following(trader: Trader, **params: str) -> Iterator[AccountStream]:
     """Stream the trader's Account over their session."""
     with streaming(trader.client, account_id=trader.account_id, **params) as stream:
         yield stream
+
+
+@contextmanager
+def watching(
+    client: TestClient, headers: dict[str, str] | None = None, /, *symbols: str
+) -> Iterator[AccountStream]:
+    """Stream the market of these symbols, or of all without any."""
+    params = [("symbol", symbol) for symbol in symbols]
+    with client.websocket_connect(MARKET_URL, params=params, headers=headers or {}) as session:
+        yield AccountStream(session)
 
 
 def events(messages: list[dict[str, Any]]) -> list[tuple[str, str]]:

@@ -76,6 +76,13 @@ QueueModel LiveEngine::queue_model() const {
     return queue_model_;
 }
 
+TopOfBookChanged LiveEngine::top_of_book(const std::string& symbol) const {
+    const std::scoped_lock lock(mutex_);
+    const auto found = tops_.find(symbol);
+    return found == tops_.end() ? TopOfBookChanged{symbol, std::nullopt, std::nullopt}
+                                : found->second;
+}
+
 EngineProgress LiveEngine::progress() const {
     const std::scoped_lock lock(mutex_);
     return progress_;
@@ -136,15 +143,21 @@ bool LiveEngine::process(const tape::TapeRecordView& record) {
         return false;
     }
     std::vector<OrderEvent> events;
+    std::optional<TopOfBookChanged> top;
     if (const auto command = decode(record)) {
         for (const auto& event : engine_.process(*command)) {
             if (is_about_an_order(event)) {
                 events.push_back({record.offset, record.timestamp_ns, event});
+            } else if (const auto* changed = std::get_if<TopOfBookChanged>(&event)) {
+                top = *changed;
             }
         }
     }
     const std::scoped_lock lock(mutex_);
     progress_ = {record.offset + 1, engine_.output_hash()};
+    if (top) {
+        tops_.insert_or_assign(top->symbol, *top);
+    }
     events_.insert(events_.end(), std::make_move_iterator(events.begin()),
                    std::make_move_iterator(events.end()));
     return !events.empty();

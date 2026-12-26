@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run the outbox tests against the stack's own Redpanda, in its own Compose project, instead of the
+# Run the outbox and tick tests against the stack's own Redpanda, in its own Compose project, instead of the
 # mock broker that a plain pytest run uses.
 set -euo pipefail
 
@@ -22,4 +22,5 @@ trap clean_up EXIT
 docker compose run --rm -T redpanda-topics
 # Starting the stack again must not fail on topics that exist.
 docker compose run --rm -T redpanda-topics
-MERIDIAN_TEST_BUS=127.0.0.1:19092 uv run --locked pytest tests/gateway/test_outbox.py
+MERIDIAN_TEST_BUS=127.0.0.1:19092 uv run --locked pytest tests/gateway/test_outbox.py \
+  tests/gateway/test_market.py::test_restarted_gateway_need_not_read_the_whole_day
