@@ -4,7 +4,7 @@ The Simulator, the Binance testnet and the tests' fake Venue each implement `Ven
 """
 
 from collections.abc import AsyncIterator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from decimal import Decimal
 from enum import StrEnum
@@ -14,6 +14,15 @@ from uuid import UUID
 
 class Venue(StrEnum):
     SIMULATOR = "simulator"
+    BINANCE_TESTNET = "binance_testnet"
+
+
+@dataclass(frozen=True, slots=True)
+class VenueCredentials:
+    """What signs in to an Account's Venue account. Never log or return them."""
+
+    api_key: str = field(repr=False)
+    api_secret: str = field(repr=False)
 
 
 class Symbol(StrEnum):

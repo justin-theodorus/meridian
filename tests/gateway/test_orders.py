@@ -21,7 +21,7 @@ from meridian.gateway.venue import (
     VenueRejectedError,
 )
 
-from .conftest import PASSWORD, GatewayDatabaseUrls
+from .conftest import MASTER_KEY, PASSWORD, GatewayDatabaseUrls
 from .fake_venue import TIMEOUT_SECONDS, FakeVenue
 from .trader import LIMIT_BUY, MARKET_SELL, Trader
 
@@ -519,7 +519,7 @@ def test_unconnected_venue_refuses_submits_and_cancels_without_changing_anything
     trader: Trader, database: GatewayDatabaseUrls
 ) -> None:
     ref = trader.place()
-    unconnected = create_app(GatewaySettings(database_url=database.app))
+    unconnected = create_app(GatewaySettings(database_url=database.app, master_key=MASTER_KEY))
     with TestClient(unconnected, base_url="https://gateway.test") as client:
         client.post("/v1/sessions", json={"username": "justin", "password": PASSWORD})
         cut_off = Trader(client, trader.account_id)

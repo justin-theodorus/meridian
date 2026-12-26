@@ -7,7 +7,7 @@ from fastapi.testclient import TestClient
 from meridian.gateway import GatewaySettings, create_app
 from meridian.gateway._credentials import SignInThrottle, TooManySignInsError
 
-from .conftest import PASSWORD, GatewayDatabaseUrls
+from .conftest import MASTER_KEY, PASSWORD, GatewayDatabaseUrls
 
 
 def test_session_cookie_is_http_only_secure_and_same_site(
@@ -26,7 +26,9 @@ def test_cookie_can_be_allowed_over_plain_http(
     database: GatewayDatabaseUrls, create_user: Callable[..., None]
 ) -> None:
     create_user("justin")
-    settings = GatewaySettings(database_url=database.app, is_cookie_secure=False)
+    settings = GatewaySettings(
+        database_url=database.app, master_key=MASTER_KEY, is_cookie_secure=False
+    )
 
     with TestClient(create_app(settings)) as client:
         client.post("/v1/sessions", json={"username": "justin", "password": PASSWORD})

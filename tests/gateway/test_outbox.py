@@ -16,14 +16,16 @@ from uuid import uuid4
 import psycopg
 import pytest
 from confluent_kafka import OFFSET_BEGINNING, Consumer, TopicPartition
+from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
-from meridian.bus import FillEvent, OrderEvent, decode_event
+from meridian.bus import FillEvent, OrderEvent, VenueGrantEvent, decode_event
 from meridian.gateway._order_status import OrderStatus
 from meridian.gateway.venue import OrderType, Side, Symbol, TimeInForce, VenueRejectedError
 
 from . import sample_consumer
 from .conftest import GatewayDatabaseUrls
+from .fake_binance import BINANCE_ACCOUNT
 from .fake_venue import FakeVenue
 from .saved_events import outbox, query
 from .trader import MARKET_SELL, Trader
@@ -143,6 +145,45 @@ def test_every_order_and_fill_change_is_written_to_the_outbox(
     }
     assert isinstance(decode_event(json.dumps(last).encode()), OrderEvent)
     assert isinstance(decode_event(json.dumps(fills[0]).encode()), FillEvent)
+
+
+def test_opening_venue_grant_is_published_ahead_of_the_accounts_fills(
+    signed_in: Callable[[str], TestClient],
+    database: GatewayDatabaseUrls,
+    bus: str,
+    relay: Callable[..., Any],
+) -> None:
+    created = signed_in("justin").post("/v1/accounts", json=BINANCE_ACCOUNT)
+    account_id = created.json()["id"]
+
+    with relay():
+        until(lambda: unpublished(database) == 0, "the outbox is published")
+
+    # The fills topic, because only events on one topic keep their order.
+    [(_, grant)] = messages(bus, "fills", account_id)
+    assert grant == {
+        "event_type": "venue_granted",
+        "event_id": grant["event_id"],
+        "account_id": account_id,
+        "venue": "binance_testnet",
+        "balances": {"BTC": "1.00000000", "USDT": "10000.00000000"},
+        "granted_at": grant["granted_at"],
+    }
+    assert isinstance(decode_event(json.dumps(grant).encode()), VenueGrantEvent)
+
+
+def test_account_whose_grant_event_cannot_be_saved_is_not_created(
+    signed_in: Callable[[str], TestClient], database: GatewayDatabaseUrls
+) -> None:
+    client = signed_in("justin")
+    with psycopg.connect(database.owner) as connection:
+        connection.execute("REVOKE INSERT ON outbox FROM gateway_app")
+
+    with pytest.raises(psycopg.errors.InsufficientPrivilege):
+        client.post("/v1/accounts", json=BINANCE_ACCOUNT)
+
+    assert client.get("/v1/accounts").json() == []
+    assert query(database.owner, "SELECT * FROM venue_grants") == []
 
 
 def test_every_way_an_order_ends_is_written_to_the_outbox(
@@ -370,7 +411,9 @@ def test_consumer_whose_handler_fails_gets_the_event_again(
 
     with running(*consumer) as process:
         assert process.wait(BUS_TIMEOUT_SECONDS) != 0
-    assert query(consumer_database, "SELECT * FROM processed_events") == []
+    [fill] = outbox(database, "fills")
+    processed = "SELECT * FROM processed_events WHERE event_id = %s"
+    assert query(consumer_database, processed, fill["event_id"]) == []
     with psycopg.connect(consumer_database) as connection:
         connection.execute("ALTER TABLE not_ready RENAME TO fees")
 

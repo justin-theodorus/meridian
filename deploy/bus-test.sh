@@ -9,6 +9,7 @@ export COMPOSE_FILE=compose.yaml:deploy/bus-test.compose.yaml
 # Compose wants every variable set, even for services this never starts.
 export GATEWAY_OWNER_PASSWORD=unused GATEWAY_APP_PASSWORD=unused
 export GATEWAY_OPERATOR_PASSWORD=unused GATEWAY_RELAY_PASSWORD=unused
+export GATEWAY_MASTER_KEY=unused
 
 clean_up() {
   local status=$?

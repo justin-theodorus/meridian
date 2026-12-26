@@ -27,7 +27,7 @@ def create_tables(database_url: str) -> None:
 
 def add_fee(connection: Connection, event: BusEvent) -> None:
     if not isinstance(event, FillEvent):
-        raise TypeError(f"unexpected event {event}")
+        return  # A Venue grant, which has no fee.
     connection.execute(
         """
         INSERT INTO fees VALUES (%s, 1, %s)

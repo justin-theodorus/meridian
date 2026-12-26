@@ -6,7 +6,14 @@ events until it ends, so that one Account's outbox rows are numbered in the orde
 
 from uuid import UUID, uuid4
 
-from meridian.bus import BusEvent, FillEvent, OrderEvent, Topic, encode_event
+from meridian.bus import (
+    BusEvent,
+    FillEvent,
+    OrderEvent,
+    Topic,
+    VenueGrantEvent,
+    encode_event,
+)
 from meridian.gateway.database import Connection
 
 _ACCOUNT_EVENTS_LOCK = 1
@@ -42,6 +49,21 @@ async def record_new_fill(connection: Connection, account_id: UUID, fill_id: UUI
     if row is None:
         raise RuntimeError(f"the new fill {fill_id} was not found")
     await _append(connection, Topic.FILLS, FillEvent(event_id=uuid4(), **row))
+
+
+async def record_venue_grant(connection: Connection, account_id: UUID, grant_id: UUID) -> None:
+    cursor = await connection.execute(
+        """
+        SELECT g.account_id, a.venue, g.balances, g.granted_at
+        FROM venue_grants g JOIN accounts a ON a.id = g.account_id
+        WHERE g.id = %s AND g.account_id = %s
+        """,
+        (grant_id, account_id),
+    )
+    row = await cursor.fetchone()
+    if row is None:
+        raise RuntimeError(f"the new Venue grant {grant_id} was not found")
+    await _append(connection, Topic.FILLS, VenueGrantEvent(event_id=uuid4(), **row))
 
 
 async def _append(connection: Connection, topic: Topic, event: BusEvent) -> None:

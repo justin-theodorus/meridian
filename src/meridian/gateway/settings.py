@@ -1,4 +1,5 @@
 import os
+import re
 from dataclasses import dataclass, field
 from typing import Self
 
@@ -14,10 +15,19 @@ def required_env(name: str) -> str:
     return value
 
 
+def _key_from_env(name: str) -> bytes:
+    value = required_env(name)
+    if not re.fullmatch(r"[0-9a-fA-F]{64}", value):
+        raise ValueError(f"{name} must be 64 hexadecimal digits")
+    return bytes.fromhex(value)
+
+
 @dataclass(frozen=True, slots=True)
 class GatewaySettings:
     database_url: str = field(repr=False)
     """Connects as the `gateway_app` role, which row-level security applies to."""
+    master_key: bytes = field(repr=False)
+    """Encrypts every Account's Venue credentials, which are lost without it."""
     is_cookie_secure: bool = True
     """Turn off only to serve the dashboard over plain HTTP from a host other than localhost."""
 
@@ -28,5 +38,6 @@ class GatewaySettings:
             raise ValueError("MERIDIAN_GATEWAY_COOKIE_SECURE must be true or false")
         return cls(
             database_url=required_env("MERIDIAN_GATEWAY_DATABASE_URL"),
+            master_key=_key_from_env("MERIDIAN_GATEWAY_MASTER_KEY"),
             is_cookie_secure=cookie_secure == "true",
         )

@@ -6,6 +6,7 @@ from meridian.bus.events import (
     FillEvent,
     OrderEvent,
     Topic,
+    VenueGrantEvent,
     decode_event,
     encode_event,
 )
@@ -18,6 +19,7 @@ __all__ = [
     "IdempotentConsumer",
     "OrderEvent",
     "Topic",
+    "VenueGrantEvent",
     "decode_event",
     "encode_event",
 ]

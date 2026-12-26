@@ -13,7 +13,7 @@ from fastapi.testclient import TestClient
 from meridian.gateway import GatewaySettings, create_app
 from meridian.gateway.venue import Venue, VenueOrder, VenueOrderRef, VenueUpdate
 
-from .conftest import GATEWAY_URL
+from .conftest import GATEWAY_URL, MASTER_KEY
 from .trader import Trader
 
 TIMEOUT_SECONDS = 30
@@ -88,6 +88,8 @@ def _run(
     wire: Connection,
 ) -> None:
     venue = _LethalVenue(kill_point, wire)
-    app = create_app(GatewaySettings(database_url=database_url), {Venue.SIMULATOR: venue})
+    app = create_app(
+        GatewaySettings(database_url=database_url, master_key=MASTER_KEY), {Venue.SIMULATOR: venue}
+    )
     with TestClient(app, base_url=GATEWAY_URL, cookies=cookies) as client:
         Trader(client, account_id).submit(key=key)

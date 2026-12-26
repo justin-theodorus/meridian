@@ -22,6 +22,7 @@ Side = Literal["BUY", "SELL"]
 class Topic(StrEnum):
     ORDERS = "orders"
     FILLS = "fills"
+    """Fills and Venue grants: all a Venue does to an Account's balances, so in one order."""
 
 
 class _Event(BaseModel):
@@ -77,10 +78,20 @@ class FillEvent(_Event):
     filled_at: datetime
 
 
-type BusEvent = OrderEvent | FillEvent
+class VenueGrantEvent(_Event):
+    """What an external Venue gave the Account, its only source of funds (ADR 0007)."""
+
+    event_type: Literal["venue_granted"] = "venue_granted"
+    venue: str
+    balances: dict[str, Amount]
+    """Amount per Asset, without Assets the Account holds nothing of."""
+    granted_at: datetime
+
+
+type BusEvent = OrderEvent | FillEvent | VenueGrantEvent
 
 _ANY_EVENT: TypeAdapter[BusEvent] = TypeAdapter(
-    Annotated[OrderEvent | FillEvent, Field(discriminator="event_type")]
+    Annotated[OrderEvent | FillEvent | VenueGrantEvent, Field(discriminator="event_type")]
 )
 
 
