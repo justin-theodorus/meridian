@@ -13,7 +13,7 @@ from fastapi import APIRouter
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, model_validator
 
-from meridian.gateway._amounts import PositiveAmount, format_amount
+from meridian.gateway._amounts import ONE_UNIT, PositiveAmount, format_amount
 from meridian.gateway._dependencies import Caller, Database, SignedInUser
 from meridian.gateway._exposure import (
     EXACT_PRECISION,
@@ -25,8 +25,6 @@ from meridian.gateway._order_status import FINAL_STATUSES
 from meridian.gateway.database import Connection
 from meridian.gateway.marks import MarkSource
 from meridian.gateway.venue import Side, Symbol
-
-_ONE_UNIT = Decimal("1e-8")
 
 router = APIRouter(prefix="/v1/accounts/{account_id}/limits", tags=["limits"])
 
@@ -197,7 +195,7 @@ async def _daily_loss_breach(
     exposures = await read_exposures(connection, account_id)
     pnl = sum((each.pnl(today, marks.mid(each.symbol)) for each in exposures), Decimal(0))
     # Average cost can carry a rounding error far below the smallest amount.
-    loss = -pnl.quantize(_ONE_UNIT)
+    loss = -pnl.quantize(ONE_UNIT)
     if loss < limits.daily_loss_limit:
         return None
     return (

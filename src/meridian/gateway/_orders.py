@@ -15,6 +15,7 @@ from fastapi import (
     Response,
     status,
 )
+from fastapi.requests import HTTPConnection
 from psycopg.rows import class_row
 from pydantic import (
     BaseModel,
@@ -103,7 +104,7 @@ class Order(BaseModel):
     updated_at: datetime
 
 
-_ORDER_COLUMNS = """id, symbol, side, type, time_in_force, price, quantity, filled_quantity, status,
+ORDER_COLUMNS = """id, symbol, side, type, time_in_force, price, quantity, filled_quantity, status,
     reason, created_at, updated_at"""
 
 
@@ -115,7 +116,7 @@ def _submit_limiter(request: Request) -> SubmitLimiter:
     return cast(SubmitLimiter, request.app.state.submit_limiter)
 
 
-def _mark_source(request: Request) -> MarkSource:
+def _mark_source(request: HTTPConnection) -> MarkSource:
     return cast(MarkSource, request.app.state.mark_source)
 
 
@@ -193,7 +194,7 @@ async def list_orders(
         cursor = connection.cursor(row_factory=class_row(Order))
         await cursor.execute(
             f"""
-            SELECT {_ORDER_COLUMNS} FROM orders
+            SELECT {ORDER_COLUMNS} FROM orders
             WHERE account_id = %(account_id)s
               AND (%(statuses)s::text[] IS NULL OR status = ANY(%(statuses)s))
               AND (%(symbol)s::text IS NULL OR symbol = %(symbol)s)
@@ -227,7 +228,7 @@ async def cancel_order(
         venue, _ = await _venue_and_time(connection, account_id)
         cursor = connection.cursor(row_factory=class_row(Order))
         await cursor.execute(
-            f"SELECT {_ORDER_COLUMNS} FROM orders WHERE id = %s AND account_id = %s FOR UPDATE",
+            f"SELECT {ORDER_COLUMNS} FROM orders WHERE id = %s AND account_id = %s FOR UPDATE",
             (order_id, account_id),
         )
         current = await cursor.fetchone()
@@ -238,7 +239,7 @@ async def cancel_order(
         await cursor.execute(
             f"""
             UPDATE orders SET status = %s, updated_at = now() WHERE id = %s AND account_id = %s
-            RETURNING {_ORDER_COLUMNS}
+            RETURNING {ORDER_COLUMNS}
             """,
             (OrderStatus.PENDING_CANCEL.value, order_id, account_id),
         )

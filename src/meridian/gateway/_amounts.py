@@ -10,6 +10,10 @@ from pydantic import BeforeValidator, Field, PlainSerializer, WithJsonSchema
 _DECIMAL_PATTERN = r"^[0-9]{1,10}(\.[0-9]{1,8})?$"
 
 
+ONE_UNIT = Decimal("1e-8")
+"""The smallest amount."""
+
+
 def _parse_decimal(value: object) -> Decimal:
     # A JSON number would already have been rounded to a binary float.
     if not isinstance(value, str) or not re.fullmatch(_DECIMAL_PATTERN, value):
