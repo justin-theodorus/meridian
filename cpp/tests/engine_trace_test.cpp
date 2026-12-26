@@ -92,6 +92,10 @@ const char* name(Side side) {
     return side == Side::Buy ? "BUY" : "SELL";
 }
 
+const char* name(QueueModel queue_model) {
+    return queue_model == QueueModel::Proportional ? "PROPORTIONAL" : "PESSIMISTIC";
+}
+
 class TraceWriter {
 public:
     TraceWriter(std::ostream& stream, std::uint64_t offset)
@@ -133,7 +137,8 @@ public:
 
     void operator()(const OrderAccepted& event) const {
         out_ << "accepted " << event.order_id.tape_offset << ' ' << event.symbol << ' '
-            << name(event.side) << ' ' << event.price.units << ' ' << event.quantity.units << '\n';
+            << name(event.side) << ' ' << event.price.units << ' ' << event.quantity.units << ' '
+             << name(event.queue_model) << '\n';
     }
 
     void operator()(const OrderFilled& event) const {

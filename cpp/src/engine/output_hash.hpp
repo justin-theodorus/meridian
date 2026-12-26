@@ -9,7 +9,7 @@ namespace meridian::engine {
 
 // FNV-1a over a fixed byte encoding of the event stream, so the value depends on neither struct
 // layout nor byte order. Each event is a u8 tag, then its fields in declaration order: integers
-// little-endian at their own width, Side as a u8, strings as a u64 length and their bytes,
+// little-endian at their own width, enums as a u8, strings as a u64 length and their bytes,
 // a PriceLevel as its fields, an optional as a u8 0 or 1 and then its value if it has one.
 class OutputHash {
 public:

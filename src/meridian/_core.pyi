@@ -31,6 +31,17 @@ class Side(enum.Enum):
 
     SELL = 1
 
+class QueueModel(enum.Enum):
+    """
+    How a price level that shrinks without a trade moves the Queue estimates there.
+    """
+
+    PROPORTIONAL = 0
+    """The estimates shrink in proportion to the level."""
+
+    PESSIMISTIC = 1
+    """Only trades move the estimates."""
+
 class SubmitOrder:
     """
     A limit order that rests until filled (GTC). Price and quantity are in units of 1e-8.
@@ -169,7 +180,9 @@ class FillId:
     def __hash__(self) -> int: ...
 
 class OrderAccepted:
-    """An order entered the book. Its ID is its submit's Tape offset."""
+    """
+    An order entered the book. Its ID is its submit's Tape offset. queue_model is the run's.
+    """
 
     @property
     def order_id(self) -> int: ...
@@ -185,6 +198,9 @@ class OrderAccepted:
 
     @property
     def quantity(self) -> int: ...
+
+    @property
+    def queue_model(self) -> QueueModel: ...
 
     def __repr__(self) -> str: ...
 
@@ -312,7 +328,7 @@ class LockstepReplay:
     Records and orders share one numbering, so an order ID here is not a Tape offset.
     """
 
-    def __init__(self, directory: str | os.PathLike[str], symbols: Set[str], *, trades: bool = True, top_of_book: bool = True, from_offset: int | None = None, from_timestamp_ns: int | None = None, until_offset: int | None = None, until_timestamp_ns: int | None = None) -> None: ...
+    def __init__(self, directory: str | os.PathLike[str], symbols: Set[str], *, trades: bool = True, top_of_book: bool = True, from_offset: int | None = None, from_timestamp_ns: int | None = None, until_offset: int | None = None, until_timestamp_ns: int | None = None, queue_model: QueueModel = ...) -> None: ...
 
     def advance(self, deadline_ns: int) -> LockstepUpdate | None:
         """
@@ -376,7 +392,7 @@ class Engine:
     The Simulator's matching core, with one book per symbol. The same commands always produce the same events and output hash.
     """
 
-    def __init__(self) -> None: ...
+    def __init__(self, queue_model: QueueModel = QueueModel.PROPORTIONAL) -> None: ...
 
     def process(self, command: Command) -> EventBatch:
         """
@@ -406,6 +422,10 @@ class LiveEngine:
         """
         The order commands found on the Tape, as (offset, record_type, payload).
         """
+
+    @property
+    def queue_model(self) -> QueueModel:
+        """The Queue model the Tape names in its first record, or PROPORTIONAL."""
 
     def push(self, offset: int, timestamp_ns: int, record_type: int, payload: bytes) -> None:
         """

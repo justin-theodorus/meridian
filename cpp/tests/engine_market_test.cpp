@@ -153,12 +153,115 @@ TEST(MarketLiquidity, FillsACrossingOrderFromTheBestPriceUpToItsLimit) {
                             filled({2, 1}, 2, Side::Buy, {102, 3, 5})));
 }
 
-TEST(MarketLiquidity, IsNotChangedByTheOrdersThatTakeIt) {
+TEST(ConsumedLiquidity, KeepsTwoOrdersFromFillingAgainstTheSameSize) {
     Engine engine;
-    engine.process(snapshot(1, {ask(101, 2), ask(102, 3)}));
-    engine.process(submit(2, Side::Buy, 101, 2));
+    engine.process(snapshot(1, {ask(101, 5), ask(102, 3)}));
+    engine.process(submit(2, Side::Buy, 101, 4));
 
-    EXPECT_THAT(depth(engine, 3, Side::Sell), ElementsAre(Pair(101, 2), Pair(102, 3)));
+    EXPECT_THAT(process(engine, submit(3, Side::Buy, 101, 4)),
+                ElementsAre(accepted(3, Side::Buy, 101, 4),
+                            filled({3, 0}, 3, Side::Buy, {101, 1, 3})));
+    EXPECT_THAT(depth(engine, 4, Side::Sell), ElementsAre(Pair(102, 3)));
+}
+
+TEST(ConsumedLiquidity, IsHeldBackOnBothSides) {
+    Engine engine;
+    engine.process(snapshot(1, {bid(99, 5)}));
+    engine.process(submit(2, Side::Sell, 99, 4));
+
+    EXPECT_THAT(depth(engine, 3, Side::Buy), ElementsAre(Pair(99, 1)));
+}
+
+TEST(ConsumedLiquidity, LeavesTheRemainderWhenTheTapeShowsMore) {
+    Engine engine;
+    engine.process(snapshot(1, {ask(101, 5)}));
+    engine.process(submit(2, Side::Buy, 101, 3));
+    engine.process(update(3, {ask(101, 9)}));
+
+    EXPECT_THAT(depth(engine, 4, Side::Sell), ElementsAre(Pair(101, 2)));
+}
+
+TEST(ConsumedLiquidity, LeavesTheTapeSizeWhenThatIsLessThanTheRemainder) {
+    Engine engine;
+    engine.process(snapshot(1, {ask(101, 9)}));
+    engine.process(submit(2, Side::Buy, 101, 3));
+    engine.process(update(3, {ask(101, 4)}));
+
+    EXPECT_THAT(depth(engine, 4, Side::Sell), ElementsAre(Pair(101, 4)));
+}
+
+TEST(ConsumedLiquidity, IsSettledByASnapshotLikeByAnUpdate) {
+    Engine engine;
+    engine.process(snapshot(1, {ask(101, 5), ask(102, 5)}));
+    engine.process(submit(2, Side::Buy, 102, 7));
+    engine.process(snapshot(3, {ask(101, 5), ask(102, 1)}));
+
+    EXPECT_THAT(depth(engine, 4, Side::Sell), ElementsAre(Pair(102, 1)));
+}
+
+TEST(ConsumedLiquidity, StaysHeldBackWhileOnlyOtherLevelsAreUpdated) {
+    Engine engine;
+    engine.process(snapshot(1, {ask(101, 5)}));
+    engine.process(submit(2, Side::Buy, 101, 5));
+    engine.process(update(3, {ask(102, 4)}));
+    engine.process(trade(4, Side::Buy, 101, 1));
+
+    EXPECT_THAT(depth(engine, 5, Side::Sell), ElementsAre(Pair(102, 4)));
+}
+
+TEST(ConsumedLiquidity, IsOverOnceASecondUpdateShowsTheLevel) {
+    Engine engine;
+    engine.process(snapshot(1, {ask(101, 5)}));
+    engine.process(submit(2, Side::Buy, 101, 5));
+    engine.process(update(3, {ask(101, 6)}));
+    engine.process(update(4, {ask(101, 7)}));
+
+    EXPECT_THAT(depth(engine, 5, Side::Sell), ElementsAre(Pair(101, 7)));
+}
+
+TEST(ConsumedLiquidity, CanBeTakenFromWhatAnEarlierUpdateLeft) {
+    Engine engine;
+    engine.process(snapshot(1, {ask(101, 5)}));
+    engine.process(submit(2, Side::Buy, 101, 2));
+    engine.process(update(3, {ask(101, 9)}));
+    engine.process(submit(4, Side::Buy, 101, 1));
+    engine.process(update(5, {ask(101, 9)}));
+
+    EXPECT_THAT(depth(engine, 6, Side::Sell), ElementsAre(Pair(101, 2)));
+}
+
+TEST(ConsumedLiquidity, LeavesTheTopOfBookAsTheTapeShowsIt) {
+    Engine engine;
+    engine.process(snapshot(1, {bid(99, 1), ask(101, 5)}));
+    engine.process(submit(2, Side::Buy, 101, 5));
+
+    EXPECT_THAT(process(engine, update(3, {ask(101, 4)})),
+                ElementsAre(top_of_book(bid(99, 1), ask(101, 4))));
+}
+
+TEST(ConsumedLiquidity, LeavesTheQueueAheadOfANewOrderInPlace) {
+    Engine engine;
+    engine.process(snapshot(1, {bid(100, 10)}));
+    engine.process(submit(2, Side::Sell, 100, 10));
+    engine.process(submit(3, Side::Buy, 100, 5));
+
+    EXPECT_THAT(process(engine, trade(4, Side::Sell, 100, 11)),
+                ElementsAre(filled({4, 0}, 3, Side::Buy, {100, 1, 4})));
+}
+
+TEST(ConsumedLiquidity, IsTakenFromTheFrontOfTheQueue) {
+    Engine engine;
+    engine.process(snapshot(1, {ask(100, 4)}));
+    engine.process(submit(2, Side::Sell, 100, 2));
+    engine.process(update(3, {ask(100, 7)}));
+    engine.process(submit(4, Side::Buy, 100, 3));
+
+    EXPECT_THAT(process(engine, submit(5, Side::Buy, 100, 10)),
+                ElementsAre(accepted(5, Side::Buy, 100, 10),
+                            filled({5, 0}, 5, Side::Buy, {100, 1, 9}),
+                            filled({5, 1}, 5, Side::Buy, {100, 2, 7}),
+                            filled({5, 2}, 2, Side::Sell, {100, 2, 0}),
+                            filled({5, 3}, 5, Side::Buy, {100, 3, 4})));
 }
 
 TEST(TopOfBook, ChangesWithTheBestPriceOrItsSize) {
@@ -334,6 +437,76 @@ TEST(QueueEstimate, StaysExactForSizesWhoseProductOverflows) {
                 ElementsAre(filled({5, 0}, 2, Side::Buy, {100, 1, 4})));
 }
 
+TEST(PessimisticQueueModel, IgnoresDecreasesWithoutTrades) {
+    Engine engine(QueueModel::Pessimistic);
+    engine.process(snapshot(1, {bid(100, 10)}));
+    engine.process(submit(2, Side::Buy, 100, 5));
+    engine.process(update(3, {bid(100, 4)}));
+    engine.process(snapshot(4, {bid(100, 2)}));
+    engine.process(update(5, {bid(100, 0)}));
+
+    EXPECT_THAT(process(engine, trade(6, Side::Sell, 100, 10)), IsEmpty());
+    EXPECT_THAT(process(engine, trade(7, Side::Sell, 100, 1)),
+                ElementsAre(filled({7, 0}, 2, Side::Buy, {100, 1, 4})));
+}
+
+TEST(PessimisticQueueModel, CountsATradeOnceWhenTheUpdateShowsIt) {
+    Engine engine(QueueModel::Pessimistic);
+    engine.process(snapshot(1, {bid(100, 10)}));
+    engine.process(submit(2, Side::Buy, 100, 5));
+    engine.process(trade(3, Side::Sell, 100, 4));
+    engine.process(update(4, {bid(100, 6)}));
+
+    EXPECT_THAT(process(engine, trade(5, Side::Sell, 100, 7)),
+                ElementsAre(filled({5, 0}, 2, Side::Buy, {100, 1, 4})));
+}
+
+TEST(PessimisticQueueModel, FillsInFullOnATradeThrough) {
+    Engine engine(QueueModel::Pessimistic);
+    engine.process(snapshot(1, {bid(100, 10)}));
+    engine.process(submit(2, Side::Buy, 100, 5));
+
+    EXPECT_THAT(process(engine, trade(3, Side::Sell, 99, 1)),
+                ElementsAre(filled({3, 0}, 2, Side::Buy, {100, 5, 0})));
+}
+
+TEST(PessimisticQueueModel, KeepsANewOrderBehindTheOlderOneAtItsPrice) {
+    Engine engine(QueueModel::Pessimistic);
+    engine.process(snapshot(1, {bid(100, 10)}));
+    engine.process(submit(2, Side::Buy, 100, 5));
+    engine.process(update(3, {bid(100, 1)}));
+    engine.process(submit(4, Side::Buy, 100, 5));
+
+    EXPECT_THAT(process(engine, trade(5, Side::Sell, 100, 9)), IsEmpty());
+    EXPECT_THAT(process(engine, trade(6, Side::Sell, 100, 7)),
+                ElementsAre(filled({6, 0}, 2, Side::Buy, {100, 5, 0}),
+                            filled({6, 1}, 4, Side::Buy, {100, 1, 4})));
+}
+
+TEST(PessimisticQueueModel, GivesAnIncomingOrderOnlyTheSizeTheTapeShows) {
+    Engine engine(QueueModel::Pessimistic);
+    engine.process(snapshot(1, {ask(100, 10)}));
+    engine.process(submit(2, Side::Sell, 100, 2));
+    engine.process(update(3, {ask(100, 3)}));
+
+    EXPECT_THAT(process(engine, submit(4, Side::Buy, 100, 9)),
+                ElementsAre(accepted(4, Side::Buy, 100, 9, kBtc, QueueModel::Pessimistic),
+                            filled({4, 0}, 4, Side::Buy, {100, 3, 6}),
+                            filled({4, 1}, 4, Side::Buy, {100, 2, 4}),
+                            filled({4, 2}, 2, Side::Sell, {100, 2, 0})));
+}
+
+TEST(QueueModel, IsNamedByEveryAcceptedOrderAndCoveredByTheOutputHash) {
+    Engine proportional;
+    Engine pessimistic(QueueModel::Pessimistic);
+
+    EXPECT_THAT(process(proportional, submit(1, Side::Buy, 100, 5)),
+                ElementsAre(accepted(1, Side::Buy, 100, 5, kBtc, QueueModel::Proportional)));
+    EXPECT_THAT(process(pessimistic, submit(1, Side::Buy, 100, 5)),
+                ElementsAre(accepted(1, Side::Buy, 100, 5, kBtc, QueueModel::Pessimistic)));
+    EXPECT_NE(proportional.output_hash(), pessimistic.output_hash());
+}
+
 TEST(TradeThrough, FillsABuyInFullAtItsOwnPrice) {
     Engine engine;
     engine.process(snapshot(1, {bid(100, 10)}));
@@ -460,15 +633,22 @@ TEST(MixedBook, TakesMarketLiquidityAheadOfAnOrderBeforeTheOrder) {
 
 TEST(MixedBook, ReplaysTheSameCommandsToTheSameEventsAndHash) {
     const auto commands = random_commands(5, 5000);
-    Engine first;
-    Engine second;
+    for (const auto queue_model : {QueueModel::Proportional, QueueModel::Pessimistic}) {
+        Engine first(queue_model);
+        Engine second(queue_model);
 
-    EXPECT_EQ(process_all(first, commands), process_all(second, commands));
-    EXPECT_EQ(first.output_hash(), second.output_hash());
+        EXPECT_EQ(process_all(first, commands), process_all(second, commands));
+        EXPECT_EQ(first.output_hash(), second.output_hash());
+    }
 }
 
-TEST(MixedBook, NeverFillsAnOrderBeyondItsQuantity) {
-    Engine engine;
+class EitherQueueModel : public ::testing::TestWithParam<QueueModel> {};
+
+INSTANTIATE_TEST_SUITE_P(MixedBook, EitherQueueModel,
+                         ::testing::Values(QueueModel::Proportional, QueueModel::Pessimistic));
+
+TEST_P(EitherQueueModel, NeverFillsAnOrderBeyondItsQuantity) {
+    Engine engine(GetParam());
     const auto events = process_all(engine, random_commands(6, 5000));
 
     std::map<OrderId, std::int64_t> open;

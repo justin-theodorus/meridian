@@ -16,10 +16,6 @@ Side opposite(Side side) {
     return side == Side::Buy ? Side::Sell : Side::Buy;
 }
 
-Quantity operator+(Quantity left, Quantity right) {
-    return {left.units + right.units};
-}
-
 Quantity operator-(Quantity left, Quantity right) {
     return {left.units - right.units};
 }
@@ -58,11 +54,10 @@ Quantity match(OrderId order_id, const SubmitOrder& order, Levels& levels, FillW
            !levels.key_comp()(order.price, position->first)) {
         const Price price = position->first;
         auto& level = position->second;
-        Quantity market_taken{};
-        const auto take_market_up_to = [&](Quantity queue_position) {
-            const Quantity quantity = std::min(remaining, queue_position - market_taken);
+        const auto take_market = [&](Quantity available) {
+            const Quantity quantity = std::min(remaining, available);
             if (quantity.units > 0) {
-                market_taken = market_taken + quantity;
+                level.consume(quantity);
                 remaining = remaining - quantity;
                 fills.add(order_id, order.side, price, quantity, remaining);
             }
@@ -70,7 +65,7 @@ Quantity match(OrderId order_id, const SubmitOrder& order, Levels& levels, FillW
 
         while (!level.orders.empty()) {
             auto& resting = level.orders.front();
-            take_market_up_to(resting.queue_estimate);
+            take_market(level.available_ahead_of(resting.queue_estimate));
             if (remaining.units == 0) {
                 break;
             }
@@ -83,7 +78,7 @@ Quantity match(OrderId order_id, const SubmitOrder& order, Levels& levels, FillW
                 level.orders.pop_front();
             }
         }
-        take_market_up_to(level.market_size);
+        take_market(level.available);
 
         position = level.empty() ? levels.erase(position) : std::next(position);
     }
@@ -91,16 +86,17 @@ Quantity match(OrderId order_id, const SubmitOrder& order, Levels& levels, FillW
 }
 
 template <typename Levels>
-void set_market_size(Levels& levels, Price price, Quantity size) {
+void set_market_size(Levels& levels, Price price, Quantity size, QueueModel queue_model) {
     const auto position = levels.try_emplace(price).first;
-    position->second.set_market_size(size);
+    position->second.set_market_size(size, queue_model);
     if (position->second.empty()) {
         levels.erase(position);
     }
 }
 
 template <typename Levels>
-void replace_market(Levels& levels, Side side, const BookSnapshot& snapshot) {
+void replace_market(Levels& levels, Side side, const BookSnapshot& snapshot,
+                    QueueModel queue_model) {
     std::map<Price, Quantity> sizes;
     for (const auto& [price, level] : levels) {
         sizes.emplace(price, Quantity{0});
@@ -111,7 +107,7 @@ void replace_market(Levels& levels, Side side, const BookSnapshot& snapshot) {
         }
     }
     for (const auto& [price, size] : sizes) {
-        set_market_size(levels, price, size);
+        set_market_size(levels, price, size, queue_model);
     }
 }
 
@@ -185,14 +181,35 @@ Quantity remove_order(Levels& levels, Price price, OrderId order_id) {
 
 }  // namespace
 
-void Book::Level::set_market_size(Quantity size) {
-    for (auto& order : orders) {
-        order.queue_estimate =
-            size < untraded ? scale_up(std::min(order.queue_estimate, untraded), size, untraded)
-                            : std::min(order.queue_estimate, size);
+void Book::Level::set_market_size(Quantity size, QueueModel queue_model) {
+    if (queue_model == QueueModel::Proportional) {
+        for (auto& order : orders) {
+            order.queue_estimate =
+                size < untraded ? scale_up(std::min(order.queue_estimate, untraded), size, untraded)
+                                : std::min(order.queue_estimate, size);
+        }
     }
     market_size = size;
     untraded = size;
+    available = is_consumed ? std::min(size, available) : size;
+    is_consumed = false;
+}
+
+Quantity Book::Level::available_ahead_of(Quantity queue_estimate) const {
+    const Quantity held_back = market_size - available;
+    return std::max(std::min(queue_estimate, market_size) - held_back, Quantity{0});
+}
+
+void Book::Level::consume(Quantity quantity) {
+    available = available - quantity;
+    is_consumed = true;
+}
+
+void Book::Level::join_queue(OrderId order_id, Quantity remaining) {
+    // The order before it can have an estimate above the level's size, and stays ahead of it.
+    const Quantity queue_estimate =
+        orders.empty() ? market_size : std::max(market_size, orders.back().queue_estimate);
+    orders.push_back({order_id, remaining, queue_estimate});
 }
 
 bool Book::Level::empty() const {
@@ -210,7 +227,7 @@ void Book::submit(OrderId order_id, const SubmitOrder& order, std::vector<Event>
     }
     resting_.emplace(order_id.tape_offset, RestingAt{order.side, order.price});
     auto& level = is_buy ? bids_[order.price] : asks_[order.price];
-    level.orders.push_back({order_id, remaining, level.market_size});
+    level.join_queue(order_id, remaining);
 }
 
 void Book::cancel(const CancelOrder& cancel, std::vector<Event>& events) {
@@ -227,17 +244,17 @@ void Book::cancel(const CancelOrder& cancel, std::vector<Event>& events) {
 }
 
 void Book::apply(const BookSnapshot& snapshot, std::vector<Event>& events) {
-    replace_market(bids_, Side::Buy, snapshot);
-    replace_market(asks_, Side::Sell, snapshot);
+    replace_market(bids_, Side::Buy, snapshot, queue_model_);
+    replace_market(asks_, Side::Sell, snapshot, queue_model_);
     emit_top_change(snapshot.symbol, events);
 }
 
 void Book::apply(const BookUpdate& update, std::vector<Event>& events) {
     for (const auto& level : update.levels) {
         if (level.side == Side::Buy) {
-            set_market_size(bids_, level.price, level.size);
+            set_market_size(bids_, level.price, level.size, queue_model_);
         } else {
-            set_market_size(asks_, level.price, level.size);
+            set_market_size(asks_, level.price, level.size, queue_model_);
         }
     }
     emit_top_change(update.symbol, events);

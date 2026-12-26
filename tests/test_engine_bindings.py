@@ -19,6 +19,7 @@ from meridian.engine import (
     OrderCanceled,
     OrderFilled,
     PriceLevel,
+    QueueModel,
     Side,
     SubmitOrder,
     TopOfBookChanged,
@@ -80,7 +81,7 @@ def _format_event(event: Event) -> str:
         case OrderAccepted():
             return (
                 f"accepted {event.order_id} {event.symbol} {event.side.name} "
-                f"{event.price} {event.quantity}"
+                f"{event.price} {event.quantity} {event.queue_model.name}"
             )
         case OrderFilled():
             return (
@@ -109,6 +110,29 @@ def test_python_gets_the_events_and_output_hash_cpp_gets_for_the_same_commands()
     actual.append(f"hash {engine.output_hash:016x}")
 
     assert actual == expected
+
+
+def test_the_queue_model_is_chosen_per_engine() -> None:
+    def fills(engine: Engine) -> list[int]:
+        """What a trade of 5 fills after half of the 10 ahead of the order were canceled."""
+
+        def level(size: int) -> list[PriceLevel]:
+            return [PriceLevel(side=Side.BUY, price=100, size=size)]
+
+        engine.process(Command(1, BookSnapshot(symbol="BTCUSDT", levels=level(10))))
+        (accepted,) = engine.process(_submit(2, Side.BUY, 100, 5))
+        assert isinstance(accepted, OrderAccepted)
+        models.append(accepted.queue_model)
+        engine.process(Command(3, BookUpdate(symbol="BTCUSDT", levels=level(5))))
+        trade = Trade(symbol="BTCUSDT", aggressor=Side.SELL, price=100, size=6)
+        events = engine.process(Command(4, trade))
+        return [event.quantity for event in events if isinstance(event, OrderFilled)]
+
+    models: list[QueueModel] = []
+
+    assert fills(Engine()) == [1]
+    assert fills(Engine(QueueModel.PESSIMISTIC)) == []
+    assert models == [QueueModel.PROPORTIONAL, QueueModel.PESSIMISTIC]
 
 
 def test_a_batch_stays_readable_after_later_commands_and_the_engine_are_gone() -> None:
@@ -186,7 +210,8 @@ def test_commands_and_events_are_readable_but_not_writable() -> None:
     assert command.action.price == 100
     assert command.action.quantity == 5
     assert repr(accepted) == (
-        "OrderAccepted(order_id=7, symbol='BTCUSDT', side=Side.SELL, price=100, quantity=5)"
+        "OrderAccepted(order_id=7, symbol='BTCUSDT', side=Side.SELL, price=100, quantity=5, "
+        "queue_model=QueueModel.PROPORTIONAL)"
     )
     with pytest.raises(AttributeError):
         accepted.price = 1  # type: ignore[misc]

@@ -40,8 +40,10 @@ inline Event cancel_rejected(std::uint64_t order, const std::string& symbol = kB
 }
 
 inline Event accepted(std::uint64_t order, Side side, std::int64_t price, std::int64_t quantity,
-                      const std::string& symbol = kBtc) {
-    return OrderAccepted{OrderId{order}, symbol, side, Price{price}, Quantity{quantity}};
+                      const std::string& symbol = kBtc,
+                      QueueModel queue_model = QueueModel::Proportional) {
+    return OrderAccepted{OrderId{order}, symbol, side, Price{price}, Quantity{quantity},
+                         queue_model};
 }
 
 struct Fill {

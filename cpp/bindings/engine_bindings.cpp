@@ -171,11 +171,13 @@ void bind_events(nb::module_& m) {
         .def(nb::init<std::uint64_t, std::uint32_t>(), nb::arg("tape_offset"), nb::arg("index"));
 
     bind_struct(m, "OrderAccepted",
-                "An order entered the book. Its ID is its submit's Tape offset.",
+                "An order entered the book. Its ID is its submit's Tape offset. queue_model is the "
+                "run's.",
                 Field{"order_id", &OrderAccepted::order_id},
                 Field{"symbol", &OrderAccepted::symbol}, Field{"side", &OrderAccepted::side},
                 Field{"price", &OrderAccepted::price},
-                Field{"quantity", &OrderAccepted::quantity});
+                Field{"quantity", &OrderAccepted::quantity},
+                Field{"queue_model", &OrderAccepted::queue_model});
 
     bind_struct(m, "OrderFilled",
                 "One order's side of a match. remaining is what the order still has open.",
@@ -261,21 +263,23 @@ void bind_lockstep(nb::module_& m) {
                std::optional<std::uint64_t> from_offset,
                std::optional<std::int64_t> from_timestamp_ns,
                std::optional<std::uint64_t> until_offset,
-               std::optional<std::int64_t> until_timestamp_ns) {
+               std::optional<std::int64_t> until_timestamp_ns, QueueModel queue_model) {
                 const TapeRange range{tape_position(from_offset, from_timestamp_ns),
                                       tape_position(until_offset, until_timestamp_ns)};
-                new (self)
-                    LockstepReplay(directory, symbols, range, Subscription{trades, top_of_book});
+                new (self) LockstepReplay(directory, symbols, range,
+                                          Subscription{trades, top_of_book}, queue_model);
             },
             nb::arg("directory"), nb::arg("symbols"), nb::kw_only(), nb::arg("trades") = true,
             nb::arg("top_of_book") = true, nb::arg("from_offset") = nb::none(),
             nb::arg("from_timestamp_ns") = nb::none(), nb::arg("until_offset") = nb::none(),
             nb::arg("until_timestamp_ns") = nb::none(),
+            nb::arg("queue_model") = QueueModel::Proportional,
             nb::sig("def __init__(self, directory: str | os.PathLike[str], "
                     "symbols: collections.abc.Set[str], *, trades: bool = True, "
                     "top_of_book: bool = True, from_offset: int | None = None, "
                     "from_timestamp_ns: int | None = None, until_offset: int | None = None, "
-                    "until_timestamp_ns: int | None = None) -> None"))
+                    "until_timestamp_ns: int | None = None, "
+                    "queue_model: QueueModel = ...) -> None"))
         .def("advance", &LockstepReplay::advance, nb::arg("deadline_ns"),
              "Process records up to and including the next one the strategy has to react to.\n\n"
              "Returns None when only records stamped at or after the deadline are left, or none.")
@@ -313,6 +317,12 @@ void bind_lockstep(nb::module_& m) {
 
 void bind_engine(nb::module_& m) {
     nb::enum_<Side>(m, "Side").value("BUY", Side::Buy).value("SELL", Side::Sell);
+    nb::enum_<QueueModel>(m, "QueueModel",
+                          "How a price level that shrinks without a trade moves the Queue "
+                          "estimates there.")
+        .value("PROPORTIONAL", QueueModel::Proportional,
+               "The estimates shrink in proportion to the level.")
+        .value("PESSIMISTIC", QueueModel::Pessimistic, "Only trades move the estimates.");
     bind_commands(m);
     bind_events(m);
     bind_lockstep(m);
@@ -320,7 +330,7 @@ void bind_engine(nb::module_& m) {
     nb::class_<Engine>(m, "Engine",
                        "The Simulator's matching core, with one book per symbol. The same commands "
                        "always produce the same events and output hash.")
-        .def(nb::init<>())
+        .def(nb::init<QueueModel>(), nb::arg("queue_model") = QueueModel::Proportional)
         .def(
             "process",
             [](Engine& engine, const Command& command) {
