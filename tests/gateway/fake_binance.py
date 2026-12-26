@@ -12,6 +12,10 @@ RECV_WINDOW_MS = 5000
 
 API_KEY = "FakeApiKey" * 6
 API_SECRET = "FakeApiSecret" * 5
+BINANCE_ACCOUNT = {
+    "venue": "binance_testnet",
+    "venue_credentials": {"api_key": API_KEY, "api_secret": API_SECRET},
+}
 
 
 class FakeBinance(ThreadingHTTPServer):

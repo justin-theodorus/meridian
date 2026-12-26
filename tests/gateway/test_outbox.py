@@ -25,7 +25,7 @@ from meridian.gateway.venue import OrderType, Side, Symbol, TimeInForce, VenueRe
 
 from . import sample_consumer
 from .conftest import GatewayDatabaseUrls
-from .fake_binance import API_KEY, API_SECRET
+from .fake_binance import BINANCE_ACCOUNT
 from .fake_venue import FakeVenue
 from .saved_events import outbox, query
 from .trader import MARKET_SELL, Trader
@@ -153,10 +153,7 @@ def test_opening_venue_grant_is_published_ahead_of_the_accounts_fills(
     bus: str,
     relay: Callable[..., Any],
 ) -> None:
-    credentials = {"api_key": API_KEY, "api_secret": API_SECRET}
-    created = signed_in("justin").post(
-        "/v1/accounts", json={"venue": "binance_testnet", "venue_credentials": credentials}
-    )
+    created = signed_in("justin").post("/v1/accounts", json=BINANCE_ACCOUNT)
     account_id = created.json()["id"]
 
     with relay():
@@ -181,12 +178,9 @@ def test_account_whose_grant_event_cannot_be_saved_is_not_created(
     client = signed_in("justin")
     with psycopg.connect(database.owner) as connection:
         connection.execute("REVOKE INSERT ON outbox FROM gateway_app")
-    credentials = {"api_key": API_KEY, "api_secret": API_SECRET}
 
     with pytest.raises(psycopg.errors.InsufficientPrivilege):
-        client.post(
-            "/v1/accounts", json={"venue": "binance_testnet", "venue_credentials": credentials}
-        )
+        client.post("/v1/accounts", json=BINANCE_ACCOUNT)
 
     assert client.get("/v1/accounts").json() == []
     assert query(database.owner, "SELECT * FROM venue_grants") == []

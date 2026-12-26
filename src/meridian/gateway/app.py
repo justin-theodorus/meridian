@@ -107,10 +107,18 @@ async def _illegal_transition(_: Request, error: Exception) -> JSONResponse:
 
 
 async def _invalid_request(_: Request, error: Exception) -> JSONResponse:
-    """Say what is wrong without FastAPI's default echo of the input, which may be a password."""
+    """Say what is wrong without FastAPI's default echo of the input, which may be a secret."""
     if not isinstance(error, RequestValidationError):
         raise error
-    detail = [{key: item[key] for key in ("type", "loc", "msg")} for item in error.errors()]
+    detail = [
+        {
+            "type": item["type"],
+            # The name of an unknown field is input too.
+            "loc": item["loc"][:-1] if item["type"] == "extra_forbidden" else item["loc"],
+            "msg": item["msg"],
+        }
+        for item in error.errors()
+    ]
     return JSONResponse({"detail": detail}, status.HTTP_422_UNPROCESSABLE_CONTENT)
 
 

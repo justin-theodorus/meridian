@@ -91,13 +91,13 @@ async def create_account(
     """
     account_id = uuid4()
     encrypted: bytes | None = None
-    grant: dict[str, Decimal] | None = None
+    opening_balances: dict[str, Decimal] | None = None
     if body.venue_credentials is not None:
         credentials = VenueCredentials(
             api_key=body.venue_credentials.api_key.get_secret_value(),
             api_secret=body.venue_credentials.api_secret.get_secret_value(),
         )
-        grant = await binance_testnet.balances(credentials)
+        opening_balances = await binance_testnet.balances(credentials)
         encrypted = vault.seal(account_id, credentials)
     async with database.transaction(user_id=caller.user_id, account_id=account_id) as connection:
         cursor = connection.cursor(row_factory=class_row(Account))
@@ -109,8 +109,8 @@ async def create_account(
             (account_id, caller.user_id, body.venue.value, encrypted),
         )
         account = await cursor.fetchone()
-        if grant is not None:
-            await _record_grant(connection, account_id, grant)
+        if opening_balances is not None:
+            await _record_grant(connection, account_id, opening_balances)
     if account is None:
         raise RuntimeError("the inserted Account was not returned")
     return account

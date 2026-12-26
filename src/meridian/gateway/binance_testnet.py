@@ -17,8 +17,9 @@ from meridian.gateway.venue import VenueCredentials
 TESTNET_URL = "https://testnet.binance.vision"
 TIMEOUT_SECONDS = 10.0
 
-# Invalid signature, malformed API key, and an unknown API key or one without the permission.
-_CREDENTIAL_ERRORS = frozenset({-1022, -2014, -2015})
+# Invalid signature, unknown API key (which Binance does not document), malformed API key, and an
+# API key that is refused or lacks the permission.
+_CREDENTIAL_ERRORS = frozenset({-1022, -2008, -2014, -2015})
 
 logger = logging.getLogger(__name__)
 

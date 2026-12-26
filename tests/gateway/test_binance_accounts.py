@@ -13,12 +13,7 @@ from meridian.gateway._vault import CredentialVault
 from meridian.gateway.venue import VenueCredentials
 
 from .conftest import MASTER_KEY, GatewayDatabaseUrls
-from .fake_binance import API_KEY, API_SECRET, FakeBinance
-
-BINANCE_ACCOUNT = {
-    "venue": "binance_testnet",
-    "venue_credentials": {"api_key": API_KEY, "api_secret": API_SECRET},
-}
+from .fake_binance import API_KEY, API_SECRET, BINANCE_ACCOUNT, FakeBinance
 
 
 @pytest.fixture
@@ -81,6 +76,15 @@ def test_testnet_trouble_is_not_blamed_on_the_credentials(
     assert client.post("/v1/accounts", json=BINANCE_ACCOUNT).status_code == 201
 
 
+@pytest.mark.parametrize("code", [-1022, -2008, -2014, -2015])
+def test_every_error_about_the_key_blames_the_credentials(
+    code: int, client: TestClient, fake_binance: FakeBinance
+) -> None:
+    fake_binance.next_answer = (401, b'{"code": %d, "msg": "Refused."}' % code)
+
+    assert client.post("/v1/accounts", json=BINANCE_ACCOUNT).status_code == 422
+
+
 def test_unreachable_testnet_is_reported(client: TestClient, fake_binance: FakeBinance) -> None:
     fake_binance.shutdown()
     fake_binance.server_close()
@@ -98,6 +102,7 @@ def test_unreachable_testnet_is_reported(client: TestClient, fake_binance: FakeB
         with_credentials(api_key=f"{API_KEY}\r\nHost: elsewhere"),
         with_credentials(api_secret="\u00e9" * 64),
         with_credentials(api_secret="a" * 257),
+        with_credentials(**{API_SECRET: "a secret pasted as a field name"}),
     ],
 )
 def test_credentials_must_fit_the_venue_and_are_not_echoed(
