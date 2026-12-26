@@ -246,7 +246,9 @@ async def cancel_order(
         await record_order_change(connection, account_id, order_id)
     if canceling is None:
         raise RuntimeError("the updated Order was not returned")
-    background.add_task(order_router.cancel, venue, _venue_ref(account_id, order_id))
+    background.add_task(
+        order_router.cancel, venue, _venue_ref(account_id, order_id), canceling.symbol
+    )
     return canceling
 
 

@@ -46,7 +46,7 @@ as_bot() { curl --silent --output "$work/body" --write-out '%{http_code}' --head
 [ "$(as_bot "$account")" = 200 ] || fail "the API key could not address its own Account"
 [ "$(as_bot "$url/v1/accounts")" = 403 ] || fail "the API key could list Accounts"
 
-# No Venue is connected yet, so no Order can be placed: save an event the way the gateway does.
+# The Simulator is not connected yet, so no Order can be placed: save an event the way the gateway does.
 save_event() {
   docker compose exec -T gateway-db psql -U gateway_owner -d gateway -q -v ON_ERROR_STOP=1 -c "
     INSERT INTO outbox (event_id, account_id, topic, payload)

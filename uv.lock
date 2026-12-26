@@ -830,6 +830,7 @@ gateway = [
     { name = "pydantic" },
     { name = "sqlalchemy" },
     { name = "uvicorn" },
+    { name = "websockets" },
 ]
 ledger = [
     { name = "alembic" },
@@ -904,6 +905,7 @@ gateway = [
     { name = "pydantic", specifier = ">=2.12" },
     { name = "sqlalchemy", specifier = ">=2.1" },
     { name = "uvicorn", specifier = ">=0.58" },
+    { name = "websockets", specifier = ">=17.4" },
 ]
 ledger = [
     { name = "alembic", specifier = ">=1.20" },

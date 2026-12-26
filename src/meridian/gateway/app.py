@@ -6,6 +6,8 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
 from meridian.gateway import _accounts, _api_keys, _ledger_reads, _orders, _risk, _sessions
+from meridian.gateway._account_reader import AccountReader
+from meridian.gateway._binance_route import BinanceRoute
 from meridian.gateway._credentials import (
     FAILED_SIGN_INS_WINDOW_SECONDS,
     PasswordVerifier,
@@ -36,13 +38,16 @@ def create_app(
 ) -> FastAPI:
     """Build the gateway, reading its settings from the environment unless they are given.
 
-    Submits for an Account whose Venue has no adapter in `venues` are refused.
-    `binance_testnet` checks the Venue credentials of new Accounts. `mark_source` gives the Mids
-    that risk limits are checked at.
+    Submits for an Account whose Venue has no adapter are refused. The Binance testnet always has
+    one, which `venues` adds to. `binance_testnet` replaces the client of the real testnet.
+    `mark_source` gives the Mids that risk limits are checked at.
     """
     settings = settings or GatewaySettings.from_env()
     database = GatewayDatabase(settings.database_url)
-    order_router = OrderRouter(database, venues or {})
+    vault = CredentialVault(settings.master_key)
+    binance_testnet = binance_testnet or BinanceTestnet()
+    binance_route = BinanceRoute(binance_testnet, AccountReader(database, vault))
+    order_router = OrderRouter(database, {Venue.BINANCE_TESTNET: binance_route, **(venues or {})})
     ledger = LedgerClient(settings.ledger_url)
 
     @asynccontextmanager
@@ -60,8 +65,8 @@ def create_app(
     app.state.order_router = order_router
     app.state.submit_limiter = SubmitLimiter(settings.submit_limit, settings.submit_window_seconds)
     app.state.ledger = ledger
-    app.state.credential_vault = CredentialVault(settings.master_key)
-    app.state.binance_testnet = binance_testnet or BinanceTestnet()
+    app.state.credential_vault = vault
+    app.state.binance_testnet = binance_testnet
     app.state.mark_source = mark_source or NoMarks()
     app.state.password_verifier = PasswordVerifier()
     app.state.sign_in_throttle = SignInThrottle()

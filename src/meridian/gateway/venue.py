@@ -3,7 +3,7 @@
 The Simulator, the Binance testnet and the tests' fake Venue each implement `VenueAdapter`.
 """
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator
 from dataclasses import dataclass, field
 from datetime import datetime
 from decimal import Decimal
@@ -66,6 +66,13 @@ class VenueOrder:
 
 
 @dataclass(frozen=True, slots=True)
+class AcceptanceReported:
+    """The Venue holds the Order. Only needed for a submit whose acknowledgement was lost."""
+
+    ref: VenueOrderRef
+
+
+@dataclass(frozen=True, slots=True)
 class FillReported:
     ref: VenueOrderRef
     venue_fill_id: str
@@ -91,7 +98,7 @@ class ExpiryReported:
     ref: VenueOrderRef
 
 
-type VenueUpdate = FillReported | CancelReported | ExpiryReported
+type VenueUpdate = AcceptanceReported | FillReported | CancelReported | ExpiryReported
 
 
 class VenueRejectedError(Exception):
@@ -118,11 +125,11 @@ class VenueAdapter(Protocol):
         no earlier submit of it can still arrive. Raise when that is not certain.
         """
 
-    async def cancel(self, ref: VenueOrderRef) -> None:
+    async def cancel(self, ref: VenueOrderRef, symbol: Symbol) -> None:
         """Ask the Venue to cancel. Safe to repeat, and only a request: `updates` reports the end,
         in order with any fill that beat it."""
 
-    def updates(self) -> AsyncIterator[VenueUpdate]:
+    def updates(self) -> AsyncGenerator[VenueUpdate]:
         """Stream what happens to every Account's Orders, in the order it happened at the Venue.
 
         This includes what happened while no gateway was listening, such as a fill during a restart.

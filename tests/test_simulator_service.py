@@ -249,9 +249,9 @@ def test_cancel_ends_an_open_order_once(tmp_path: Path) -> None:
             order = limit(ALICE, "sell", Side.SELL, "100.5", "2")
             await session.venue.submit(order)
             await session.venue.submit(limit(BOB, "buy", Side.BUY, "100.5", "1"))
-            await asyncio.gather(*(session.venue.cancel(order.ref) for _ in range(3)))
+            await asyncio.gather(*(session.venue.cancel(order.ref, order.symbol) for _ in range(3)))
             *_, canceled = await take(session.venue, 3)
-            await session.venue.cancel(order.ref)
+            await session.venue.cancel(order.ref, order.symbol)
             await session.venue.submit(limit(BOB, "late", Side.BUY, "100.5", "1"))
 
             assert canceled == CancelReported(order.ref)
@@ -260,7 +260,7 @@ def test_cancel_ends_an_open_order_once(tmp_path: Path) -> None:
             late = VenueOrderRef(BOB, "late")
             assert (await session.state(late))["state"] == "ACCEPTED"
             with pytest.raises(httpx.HTTPStatusError, match="404"):
-                await session.venue.cancel(VenueOrderRef(BOB, "unknown"))
+                await session.venue.cancel(VenueOrderRef(BOB, "unknown"), Symbol.BTCUSDT)
 
     run(scenario)
 
@@ -417,7 +417,7 @@ def test_a_restart_replays_the_tape_into_the_same_orders_and_fills(
                     await venue.submit(sell)
                     await venue.submit(limit(BOB, "buy", Side.BUY, "100.5"))
                     await venue.submit(gone)
-                    await venue.cancel(gone.ref)
+                    await venue.cancel(gone.ref, gone.symbol)
                     before = await take(venue, 3)
 
                     # A gateway waiting for updates must not hold up the stop.

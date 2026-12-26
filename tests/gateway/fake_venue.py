@@ -1,7 +1,7 @@
 """A Venue that does only what a test scripts, driven from the test's thread."""
 
 import asyncio
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator
 from datetime import UTC, datetime
 from decimal import Decimal
 from itertools import count
@@ -13,6 +13,7 @@ from meridian.gateway.venue import (
     CancelReported,
     ExpiryReported,
     FillReported,
+    Symbol,
     VenueOrder,
     VenueOrderRef,
     VenueUpdate,
@@ -66,13 +67,13 @@ class FakeVenue:
             raise error
         return any(placed.ref == order.ref for placed in self.placed)
 
-    async def cancel(self, ref: VenueOrderRef) -> None:
+    async def cancel(self, ref: VenueOrderRef, symbol: Symbol) -> None:
         self.cancel_requests.append(ref)
         error, self.next_cancel_error = self.next_cancel_error, None
         if error is not None:
             raise error
 
-    async def updates(self) -> AsyncIterator[VenueUpdate]:
+    async def updates(self) -> AsyncGenerator[VenueUpdate]:
         while True:
             update = await self._updates.get()
             yield update

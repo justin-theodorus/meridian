@@ -3,7 +3,6 @@
 from collections.abc import Callable, Iterator
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass
-from threading import Thread
 from uuid import uuid4
 
 import pytest
@@ -88,13 +87,15 @@ def fake_marks() -> FakeMarks:
 
 @pytest.fixture
 def fake_binance() -> Iterator[FakeBinance]:
-    """The Binance testnet that `start_gateway`'s gateway checks Venue credentials against."""
+    """The Binance testnet that Binance-routed Accounts trade on in `start_gateway`'s gateway."""
     with FakeBinance() as server:
-        serving = Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01})
-        serving.start()
         yield server
-        server.shutdown()
-        serving.join()
+
+
+@pytest.fixture
+def binance_testnet(fake_binance: FakeBinance) -> BinanceTestnet:
+    """The testnet client of `start_gateway`'s gateway."""
+    return BinanceTestnet(fake_binance.url, fake_binance.websocket_url)
 
 
 @pytest.fixture
@@ -107,7 +108,7 @@ def gateway_settings(database: GatewayDatabaseUrls) -> GatewaySettings:
 def start_gateway(
     gateway_settings: GatewaySettings,
     fake_venue: FakeVenue,
-    fake_binance: FakeBinance,
+    binance_testnet: BinanceTestnet,
     fake_marks: FakeMarks,
 ) -> Callable[[], AbstractContextManager[Callable[[], TestClient]]]:
     """Run a gateway for the length of a `with`, giving what makes its HTTP clients.
@@ -120,7 +121,7 @@ def start_gateway(
         app = create_app(
             gateway_settings,
             {Venue.SIMULATOR: fake_venue},
-            binance_testnet=BinanceTestnet(fake_binance.url),
+            binance_testnet=binance_testnet,
             mark_source=fake_marks,
         )
         try:
