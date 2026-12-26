@@ -1,8 +1,7 @@
 # Engine benchmarks
 
 Measures how fast the engine replays a Tape and how long an order takes to match, behind the
-lock-free `SpscRing` and behind the `MutexQueue` baseline. Both satisfy the `SpscQueue` concept, and
-every run fails unless the output hash equals that of a single-threaded replay.
+lock-free `SpscRing` and behind the `MutexQueue` baseline. Both satisfy the `SpscQueue` concept.
 
 These are not correctness tests and CI does not run them. Numbers count only when taken on the
 fixed hardware, on mains power, with nothing else running:
@@ -29,15 +28,21 @@ raw Venue messages that the Tape also holds are not counted.
 
 - `SpscRing`, `MutexQueue`: one thread feeds the queue as fast as it can, another runs the engine.
   The records are already decoded in memory.
-- `OneThread`: the engine alone on the same records, without a queue.
-- `OneThreadFromTape`: the same on one core, including reading, decompressing and decoding the Tape.
+- `OneThread`: the engine alone on the same records, on one core. The queued runs also move and free
+  each command and start a thread, so the difference is not the cost of the queue alone.
+- `OneThreadFromTape`: the same, including reading, decompressing and decoding the Tape.
 
 `MatchLatency` adds a Participant order after every tenth market event, because the Tape holds none,
-and measures those orders only. Commands arrive evenly spaced; real market data comes in bursts.
+and measures only how long those orders take to process, whether they fill at once or rest. Commands
+arrive evenly spaced; real market data comes in bursts.
 
 - `match_*`: from the moment the order was due until the engine had processed it, so it includes
   the queue and any wait behind a slow command.
-- `engine_*`: the part of that spent inside the engine.
+- `engine_*`: the part of that spent inside the engine. The clock on Apple silicon ticks every 42 ns,
+  so smaller differences mean nothing.
+
+A run whose output hash differs from that of a single-threaded replay is reported as an error. The
+throughput runs have no such check, because market events alone make the engine emit nothing.
 
 Both queues are polled in a spin loop. That isolates the cost of the queue itself and keeps two
 cores busy.

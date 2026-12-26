@@ -25,7 +25,8 @@ struct Workload {
 [[nodiscard]] Workload market_workload(const std::filesystem::path& tape, std::size_t max_records);
 
 // The market events with a Participant order after every kCommandsPerOrder of them. The Tape holds
-// no orders, and without any the engine has nothing to match.
+// no orders, and without any the engine has nothing to match. Throws std::runtime_error when there
+// are too few market events for a single order.
 inline constexpr std::size_t kCommandsPerOrder = 10;
 [[nodiscard]] Workload with_orders(const Workload& market);
 

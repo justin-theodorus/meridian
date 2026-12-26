@@ -60,6 +60,9 @@ Workload with_orders(const Workload& market) {
                                                              last_trade->price, last_trade->size}});
         side = side == engine::Side::Buy ? engine::Side::Sell : engine::Side::Buy;
     }
+    if (merged.size() == market.commands.size()) {
+        throw std::runtime_error("Too few records, or none with a trade, to add orders to");
+    }
     return checked_workload(std::move(merged));
 }
 

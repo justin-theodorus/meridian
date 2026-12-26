@@ -82,12 +82,6 @@ double seconds_since(Clock::time_point start) {
     return std::chrono::duration<double>(Clock::now() - start).count();
 }
 
-void check_output(benchmark::State& state, const Engine& engine, const Workload& workload) {
-    if (engine.output_hash() != workload.output_hash) {
-        state.SkipWithError("The output hash differs from the single-threaded replay");
-    }
-}
-
 void report_throughput(benchmark::State& state, std::size_t records) {
     state.counters["records_per_second"] =
         benchmark::Counter(static_cast<double>(records), benchmark::Counter::kIsRate);
@@ -105,7 +99,6 @@ void queue_throughput(benchmark::State& state, const Workload& workload) {
             [&engine](std::size_t, const Command& command) { engine.process(command); });
         state.SetIterationTime(seconds_since(start));
         records += commands.size();
-        check_output(state, engine, workload);
     }
     report_throughput(state, records);
 }
@@ -120,7 +113,6 @@ void one_thread_throughput(benchmark::State& state, const Workload& workload) {
         }
         state.SetIterationTime(seconds_since(start));
         records += workload.commands.size();
-        check_output(state, engine, workload);
     }
     report_throughput(state, records);
 }
@@ -143,7 +135,6 @@ void tape_throughput(benchmark::State& state, const std::filesystem::path& tape,
         }
         state.SetIterationTime(seconds_since(start));
         records += workload.commands.size();
-        check_output(state, engine, workload);
     }
     report_throughput(state, records);
 }
@@ -180,6 +171,12 @@ private:
     };
     std::unique_ptr<hdr_histogram, Close> histogram_;
 };
+
+void check_output(benchmark::State& state, const Engine& engine, const Workload& workload) {
+    if (engine.output_hash() != workload.output_hash) {
+        state.SkipWithError("The output hash differs from the single-threaded replay");
+    }
+}
 
 // Commands are due at a fixed rate whether or not the engine keeps up, and latency counts from the
 // moment one was due. Counting from the push would hide the wait a slow command causes behind it.
