@@ -41,7 +41,7 @@ class LedgerRefusedError(Exception):
 
 
 class LedgerClient:
-    """Reads any Account's books, so check first that the caller may address the Account."""
+    """Reads and writes any Account's books. Check first that the caller may address the Account."""
 
     def __init__(self, url: str) -> None:
         # Never through a proxy from the environment: the Ledger is on the internal network.

@@ -173,8 +173,8 @@ services:
       ledger-migrate: { condition: service_completed_successfully }
       redpanda-topics: { condition: service_completed_successfully }
 
-  # The Ledger's internal read API. It has no authentication, so no port is published to the
-  # host. Users and Bots read through the gateway.
+  # The Ledger's internal API. It has no authentication and can fund any Account, so no port is
+  # published to the host. Users and Bots reach it through the gateway.
   ledger-api:
     <<: *ledger-image
     restart: unless-stopped

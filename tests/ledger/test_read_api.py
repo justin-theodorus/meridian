@@ -1,4 +1,4 @@
-"""The internal read API. What it returns is tested through the gateway, its only caller."""
+"""The internal API. What it returns is tested through the gateway, its only caller."""
 
 from concurrent.futures import ThreadPoolExecutor
 from uuid import UUID

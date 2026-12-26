@@ -5,11 +5,13 @@ from typing import Any
 from uuid import UUID, uuid4
 
 import pytest
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from httpx2 import Response
 from ledger.service import LedgerService
 
 from meridian.gateway import GatewaySettings, create_app
+from meridian.gateway._rate_limit import SubmitLimiter
 from meridian.gateway.venue import VenueCredentials
 
 from .binance_trading import create_account
@@ -146,6 +148,23 @@ def test_accounts_may_use_the_same_key(new_trader: Callable[[str], Trader]) -> N
 
     assert move(alice, "key").status_code == move(bob, "key", amount="1").status_code == 201
     assert (holdings(alice), holdings(bob)) == ({"SGD": "100.5"}, {"SGD": "1"})
+
+
+def test_records_of_an_account_are_rate_limited(
+    new_trader: Callable[[str], Trader], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    alice, bob = new_trader("alice"), new_trader("bob")
+    app = alice.client.app
+    assert isinstance(app, FastAPI)
+    monkeypatch.setattr(app.state, "funding_limiter", SubmitLimiter(2, 60))
+
+    assert move(alice).status_code == convert(alice).status_code == 201
+    refusals = [move(alice), convert(alice)]
+
+    assert [each.status_code for each in refusals] == [429, 429]
+    assert int(refusals[0].headers["Retry-After"]) > 0
+    assert holdings(alice) == {"SGD": "0.5", "USD": "75"}
+    assert move(bob).status_code == 201
 
 
 @BOTH

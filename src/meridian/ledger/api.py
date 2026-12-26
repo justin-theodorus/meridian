@@ -43,7 +43,7 @@ router = APIRouter(prefix="/accounts/{account_id}")
 
 
 def create_app(database_url: str | None = None) -> FastAPI:
-    """Build the read API, on MERIDIAN_LEDGER_DATABASE_URL unless a database is given."""
+    """Build the internal API, on MERIDIAN_LEDGER_DATABASE_URL unless a database is given."""
     pool = ConnectionPool(
         database_url or required_env("MERIDIAN_LEDGER_DATABASE_URL"),
         connection_class=psycopg.Connection[DictRow],

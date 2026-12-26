@@ -48,7 +48,7 @@ class GatewaySettings:
     """How many Orders each Account may submit at once, refilled evenly over the window."""
     submit_window_seconds: int = DEFAULT_SUBMIT_WINDOW_SECONDS
     ledger_url: str = DEFAULT_LEDGER_URL
-    """The Ledger's internal read API."""
+    """The Ledger's internal API."""
     simulator_url: str | None = None
     """The live Simulator, reached directly (ADR 0011). Without it, submits and cancels for
     Simulator-routed Accounts are refused."""

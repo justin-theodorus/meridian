@@ -99,6 +99,9 @@ def create_app(
     app.state.submit_limiter = SubmitLimiter(settings.submit_limit, settings.submit_window_seconds)
     app.state.ledger = ledger
     app.state.record_keepers = record_keepers
+    app.state.funding_limiter = SubmitLimiter(
+        _funding.RECORDS_AT_ONCE, _funding.RECORDS_WINDOW_SECONDS
+    )
     app.state.reconciliation_limiter = SubmitLimiter(
         _reconciliations.RUNS_AT_ONCE, _reconciliations.RUNS_WINDOW_SECONDS
     )
