@@ -6,12 +6,15 @@ events until it ends, so that one Account's outbox rows are numbered in the orde
 
 from uuid import UUID, uuid4
 
+from psycopg.rows import DictRow
+
 from meridian.bus import (
     BusEvent,
     FillEvent,
     OrderEvent,
     Topic,
     VenueGrantEvent,
+    VenueResetEvent,
     encode_event,
 )
 from meridian.gateway.database import Connection
@@ -52,6 +55,17 @@ async def record_new_fill(connection: Connection, account_id: UUID, fill_id: UUI
 
 
 async def record_venue_grant(connection: Connection, account_id: UUID, grant_id: UUID) -> None:
+    row = await _read_grant(connection, account_id, grant_id)
+    await _append(connection, Topic.FILLS, VenueGrantEvent(event_id=uuid4(), **row))
+
+
+async def record_venue_reset(connection: Connection, account_id: UUID, grant_id: UUID) -> None:
+    """Announce that a Venue reset replaced everything before it with this Venue grant."""
+    row = await _read_grant(connection, account_id, grant_id)
+    await _append(connection, Topic.FILLS, VenueResetEvent(event_id=uuid4(), **row))
+
+
+async def _read_grant(connection: Connection, account_id: UUID, grant_id: UUID) -> DictRow:
     cursor = await connection.execute(
         """
         SELECT g.account_id, a.venue, g.balances, g.granted_at
@@ -63,7 +77,7 @@ async def record_venue_grant(connection: Connection, account_id: UUID, grant_id:
     row = await cursor.fetchone()
     if row is None:
         raise RuntimeError(f"the new Venue grant {grant_id} was not found")
-    await _append(connection, Topic.FILLS, VenueGrantEvent(event_id=uuid4(), **row))
+    return row
 
 
 async def _append(connection: Connection, topic: Topic, event: BusEvent) -> None:

@@ -1,4 +1,3 @@
-from collections.abc import Mapping
 from datetime import datetime
 from decimal import Decimal
 from typing import Annotated, Self, cast
@@ -6,14 +5,14 @@ from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, Request, status
 from psycopg.rows import class_row
-from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Secret, StringConstraints, model_validator
 
 from meridian.gateway._dependencies import Caller, Database, SignedInUser
 from meridian.gateway._outbox import record_venue_grant
 from meridian.gateway._vault import CredentialVault
+from meridian.gateway._venue_grants import save_grant
 from meridian.gateway.binance_testnet import BinanceTestnet
-from meridian.gateway.database import AccountNotFoundError, Connection
+from meridian.gateway.database import AccountNotFoundError
 from meridian.gateway.venue import Venue, VenueCredentials
 
 router = APIRouter(prefix="/v1/accounts", tags=["accounts"])
@@ -110,22 +109,11 @@ async def create_account(
         )
         account = await cursor.fetchone()
         if opening_balances is not None:
-            await _record_grant(connection, account_id, opening_balances)
+            grant_id = await save_grant(connection, account_id, opening_balances)
+            await record_venue_grant(connection, account_id, grant_id)
     if account is None:
         raise RuntimeError("the inserted Account was not returned")
     return account
-
-
-async def _record_grant(
-    connection: Connection, account_id: UUID, balances: Mapping[str, Decimal]
-) -> None:
-    grant_id = uuid4()
-    amounts = {asset: format(total, "f") for asset, total in balances.items()}
-    await connection.execute(
-        "INSERT INTO venue_grants (id, account_id, balances) VALUES (%s, %s, %s)",
-        (grant_id, account_id, Jsonb(amounts)),
-    )
-    await record_venue_grant(connection, account_id, grant_id)
 
 
 @router.get("/{account_id}")

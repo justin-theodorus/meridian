@@ -16,7 +16,7 @@ from confluent_kafka import Consumer, KafkaError, Message, Producer, TopicPartit
 from processes import TIMEOUT_SECONDS, running, until
 from psycopg.rows import DictRow, dict_row
 
-from meridian.bus import BusEvent, FillEvent, Topic, VenueGrantEvent, encode_event
+from meridian.bus import BusEvent, FillEvent, Topic, VenueGrantEvent, VenueResetEvent, encode_event
 from meridian.ledger import CONSUMER_NAME, AssetBalance, Position, read_balances, read_positions
 
 LEDGER_COMMAND = Path(sys.executable).with_name("meridian-ledger")
@@ -60,6 +60,11 @@ def grant(account_id: UUID, **balances: str) -> VenueGrantEvent:
             "granted_at": datetime.now(UTC),
         }
     )
+
+
+def reset(account_id: UUID, **balances: str) -> VenueResetEvent:
+    opening = grant(account_id, **balances)
+    return VenueResetEvent.model_validate(opening.model_dump(exclude={"event_type"}))
 
 
 @dataclass(frozen=True)

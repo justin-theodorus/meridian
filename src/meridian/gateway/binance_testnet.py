@@ -11,6 +11,7 @@ import logging
 import time
 from collections.abc import AsyncIterator, Mapping
 from contextlib import asynccontextmanager
+from dataclasses import dataclass
 from decimal import Decimal
 from urllib.parse import urlencode
 
@@ -85,6 +86,14 @@ class _AccountInformation(BaseModel):
 class _Error(BaseModel):
     code: int
     msg: str = ""
+
+
+@dataclass(frozen=True, slots=True)
+class Holdings:
+    totals: dict[str, Decimal]
+    """Everything the Venue account holds per Asset, including what open orders lock."""
+    has_locked: bool
+    """Whether an open order locks any of it."""
 
 
 class OrderReport(BaseModel):
@@ -162,7 +171,9 @@ class BinanceTestnet:
         self._blocked_until = 0.0
 
     async def balances(self, credentials: VenueCredentials) -> dict[str, Decimal]:
-        """Everything the Venue account holds per Asset, including what open orders lock."""
+        return (await self.holdings(credentials)).totals
+
+    async def holdings(self, credentials: VenueCredentials) -> Holdings:
         try:
             content = await self._request(
                 "GET", "/api/v3/account", {"omitZeroBalances": "true"}, credentials
@@ -176,7 +187,10 @@ class BinanceTestnet:
         except ValidationError:
             raise _unusable("account information") from None
         totals = {balance.asset: balance.free + balance.locked for balance in account.balances}
-        return {asset: total for asset, total in totals.items() if total}
+        return Holdings(
+            totals={asset: total for asset, total in totals.items() if total},
+            has_locked=any(balance.locked for balance in account.balances),
+        )
 
     async def place_order(self, credentials: VenueCredentials, order: VenueOrder) -> None:
         """Return once the order is accepted. `RequestRefusedError` means that it never will be."""

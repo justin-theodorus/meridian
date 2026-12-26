@@ -75,6 +75,14 @@ class Exposure:
             last_fill_price=price,
         )
 
+    def after_venue_reset(self) -> "Exposure":
+        """Without a position, as when the Account was opened with a Venue grant.
+
+        Open Orders end one by one. What was realized today stays, because a Venue reset neither
+        starts a new Trading day nor lifts the Daily loss limit.
+        """
+        return replace(self, position_qty=_ZERO, average_cost=_ZERO)
+
     def _realized_with(self, gain: Decimal, day: date) -> tuple[date, Decimal]:
         if self.trading_day is None or day > self.trading_day:
             return day, gain
@@ -122,6 +130,16 @@ async def lock_exposure(connection: Connection, account_id: UUID, symbol: Symbol
 async def read_exposures(connection: Connection, account_id: UUID) -> list[Exposure]:
     cursor = connection.cursor(row_factory=class_row(Exposure))
     await cursor.execute(f"SELECT {_COLUMNS} FROM exposures WHERE account_id = %s", (account_id,))
+    return [replace(row, symbol=Symbol(row.symbol)) for row in await cursor.fetchall()]
+
+
+async def lock_exposures(connection: Connection, account_id: UUID) -> list[Exposure]:
+    """Lock the Exposure in every symbol the Account has one in."""
+    cursor = connection.cursor(row_factory=class_row(Exposure))
+    await cursor.execute(
+        f"SELECT {_COLUMNS} FROM exposures WHERE account_id = %s ORDER BY symbol FOR UPDATE",
+        (account_id,),
+    )
     return [replace(row, symbol=Symbol(row.symbol)) for row in await cursor.fetchall()]
 
 

@@ -22,7 +22,7 @@ Side = Literal["BUY", "SELL"]
 class Topic(StrEnum):
     ORDERS = "orders"
     FILLS = "fills"
-    """Fills and Venue grants: all a Venue does to an Account's balances, so in one order."""
+    """All a Venue does to an Account's balances, in one order: fills, Venue grants and resets."""
 
 
 class _Event(BaseModel):
@@ -88,10 +88,28 @@ class VenueGrantEvent(_Event):
     granted_at: datetime
 
 
-type BusEvent = OrderEvent | FillEvent | VenueGrantEvent
+class VenueResetEvent(_Event):
+    """An external Venue wiped the Account and gave it a new Venue grant (ADR 0007).
+
+    Fills published before it are part of what was wiped, or are already in `balances`. Fills
+    published after it are in neither.
+    """
+
+    event_type: Literal["venue_reset"] = "venue_reset"
+    venue: str
+    balances: dict[str, Amount]
+    """The new grant: amount per Asset, without Assets the Account holds nothing of."""
+    granted_at: datetime
+    """When the reset was detected. The Venue does not say when it happened."""
+
+
+type BusEvent = OrderEvent | FillEvent | VenueGrantEvent | VenueResetEvent
 
 _ANY_EVENT: TypeAdapter[BusEvent] = TypeAdapter(
-    Annotated[OrderEvent | FillEvent | VenueGrantEvent, Field(discriminator="event_type")]
+    Annotated[
+        OrderEvent | FillEvent | VenueGrantEvent | VenueResetEvent,
+        Field(discriminator="event_type"),
+    ]
 )
 
 
