@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Start the stack in its own Compose project, use it as an Operator, a User and a Bot, relay an
-# event to the bus and a fill to the Ledger, and remove it again with its volumes.
+# event to the bus and a fill to the Ledger, read it back, and remove it again with its volumes.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -29,7 +29,7 @@ trap clean_up EXIT
 fail() { echo "smoke test: $1" >&2; exit 1; }
 field() { python3 -c 'import json, sys; print(json.load(sys.stdin)[sys.argv[1]])' "$1"; }
 
-docker compose up --build --detach --wait gateway gateway-relay ledger
+docker compose up --build --detach --wait gateway gateway-relay ledger ledger-api
 url="http://$(docker compose port gateway 8000)"
 password=$(openssl rand -hex 16)
 docker compose run --rm -T gateway-cli create-user smoke --role user <<<"$password"
@@ -88,5 +88,14 @@ for _ in $(seq 30); do
   sleep 1
 done
 [ "$(holdings)" = "BTC=0.1 USDT=-6006" ] || fail "the Ledger booked '$(holdings)'"
+
+[ "$(as_bot "$account/balances")" = 200 ] || fail "the balances could not be read: $(cat "$work/body")"
+held=$(python3 -c 'import json, sys; print(*(b["asset"] + "=" + b["holding"] for b in json.load(sys.stdin)))' <"$work/body")
+[ "$held" = "BTC=0.1 USDT=-6006" ] || fail "the gateway returned the balances '$held'"
+[ "$(as_bot "$account/positions")" = 200 ] || fail "the positions could not be read: $(cat "$work/body")"
+[ "$(as_bot "$url/accounts/$account_id/balances")" = 404 ] || fail "the gateway forwarded a Ledger path"
+published=$(docker compose --profile cli config --format json |
+  python3 -c 'import json, sys; print(*(n for n, s in json.load(sys.stdin)["services"].items() if s.get("ports")))')
+[ "$published" = gateway ] || fail "published to the host: $published"
 echo
 echo "smoke test passed"
