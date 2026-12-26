@@ -1,4 +1,4 @@
-"""How order commands are laid out in Tape records.
+"""How order commands and the Queue model are laid out in Tape records.
 
 As with market data (see `meridian.marketdata.tape_codec`), a layout never changes: a new one gets
 a new record type. The record's Tape offset is the order's ID in the engine. Everything is
@@ -7,9 +7,13 @@ little-endian and packed, and a text is its length as u8, then its UTF-8 bytes:
     256 submit           Account ID (16 bytes), Venue client order ID text, symbol text, side u8,
                          order type u8, time in force u8, price i64, quantity i64
     257 cancel           symbol text, the order's Tape offset u64
+    258 Queue model      model u8
 
 Side is 1 for BUY and 2 for SELL, the only order type is 1 for LIMIT and the only time in force is 1
 for GTC. Prices and quantities are whole multiples of 0.00000001.
+
+The Queue model is 1 for proportional and 2 for pessimistic. Its record is the first of a Tape or
+not on it at all, which means proportional.
 """
 
 import struct
@@ -17,7 +21,10 @@ from dataclasses import dataclass
 from enum import IntEnum
 from uuid import UUID
 
+from meridian.engine import QueueModel
 from meridian.marketdata import Side
+
+QUEUE_MODEL_RECORD_TYPE = 258
 
 
 class OrderRecordType(IntEnum):
@@ -51,6 +58,7 @@ _ACCOUNT_ID_SIZE = 16
 _LIMIT = 1
 _GTC = 1
 _SIDE_CODES = {Side.BUY: 1, Side.SELL: 2}
+_QUEUE_MODEL_CODES = {QueueModel.PROPORTIONAL: 1, QueueModel.PESSIMISTIC: 2}
 _SIDES = {code: side for side, code in _SIDE_CODES.items()}
 
 
@@ -92,6 +100,10 @@ def decode_order_command(record_type: int, payload: bytes) -> OrderCommand:
                 return CancelCommand(symbol, *_ORDER_ID.unpack(payload[position:]))
     except (struct.error, KeyError, IndexError) as error:
         raise ValueError(f"malformed payload for record type {record_type}: {error}") from error
+
+
+def encode_queue_model(queue_model: QueueModel) -> tuple[int, bytes]:
+    return QUEUE_MODEL_RECORD_TYPE, bytes((_QUEUE_MODEL_CODES[queue_model],))
 
 
 def _text(value: str) -> bytes:

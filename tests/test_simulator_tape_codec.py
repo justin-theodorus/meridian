@@ -4,6 +4,7 @@ from uuid import UUID
 
 import pytest
 
+from meridian.engine import QueueModel
 from meridian.marketdata import Side
 from meridian.simulator.tape_codec import (
     CancelCommand,
@@ -12,6 +13,7 @@ from meridian.simulator.tape_codec import (
     SubmitCommand,
     decode_order_command,
     encode_order_command,
+    encode_queue_model,
 )
 
 SUBMIT = SubmitCommand(UUID(int=7), "order-1", "BTCUSDT", Side.SELL, 10_050_000_000, 2**63 - 1)
@@ -37,6 +39,8 @@ def test_recorded_tapes_stay_readable() -> None:
     )
     assert encode_order_command(CANCEL)[0] == 257
     assert encode_order_command(CANCEL)[1].hex() == "0745544855534454" + "ff" * 8
+    assert encode_queue_model(QueueModel.PROPORTIONAL) == (258, b"\x01")
+    assert encode_queue_model(QueueModel.PESSIMISTIC) == (258, b"\x02")
 
 
 @pytest.mark.parametrize("command", [SUBMIT, CANCEL])

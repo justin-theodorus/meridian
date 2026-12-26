@@ -12,6 +12,7 @@ from pathlib import Path
 from uuid import UUID
 
 import httpx
+import market_tape
 import pytest
 from fake_binance import FakeBinance, depth_update, trade
 from simulator_session import (
@@ -28,6 +29,7 @@ from simulator_session import (
     until_up,
 )
 
+from meridian.engine import QueueModel
 from meridian.gateway.simulator_venue import SimulatorVenue
 from meridian.gateway.venue import (
     CancelReported,
@@ -457,6 +459,44 @@ def test_a_restart_replays_the_tape_into_the_same_orders_and_fills(
     run(scenario)
 
 
+@pytest.mark.parametrize(
+    ("queue_model", "other", "filled"),
+    [
+        (None, QueueModel.PESSIMISTIC, ["0.25", "0.75"]),
+        (QueueModel.PROPORTIONAL, QueueModel.PESSIMISTIC, ["0.25", "0.75"]),
+        (QueueModel.PESSIMISTIC, QueueModel.PROPORTIONAL, ["0.5"]),
+    ],
+)
+def test_a_tape_keeps_the_queue_model_it_was_started_with(
+    tmp_path: Path, queue_model: QueueModel | None, other: QueueModel, filled: list[str]
+) -> None:
+    tape = tmp_path / "tape"
+    order = SubmitCommand(ALICE, "buy", "BTCUSDT", MarketSide.BUY, 100 * 10**8, 10**8)
+    sold = market_tape.trade(MarketSide.SELL, "100", "0.75")
+
+    async def scenario() -> None:
+        with Simulator.open(tape, ["BTCUSDT"], queue_model=queue_model) as simulator:
+            simulator.append_market([market_tape.snapshot(market_tape.bid("100", "1"))], 0)
+            await simulator.submit(order)
+            # Half of the size ahead of the order is canceled.
+            canceled = market_tape.update(market_tape.bid("100", "0.5"))
+            simulator.append_market([canceled, sold], 0)
+            await asyncio.sleep(0.01)
+        with Simulator.open(tape, ["BTCUSDT"]) as simulator:
+            simulator.append_market([sold], 0)
+            await asyncio.sleep(0.01)
+        with (
+            pytest.raises(ValueError, match="was started with the"),
+            Simulator.open(tape, ["BTCUSDT"], queue_model=other),
+        ):
+            pass
+        with Simulator.open(tape, ["BTCUSDT"], queue_model=queue_model) as simulator:
+            updates = (await simulator.updates_after(None, 0)).updates
+            assert [f"{u.quantity.normalize():f}" for u in updates if u.kind == "fill"] == filled
+
+    run(scenario)
+
+
 def test_a_second_simulator_on_one_tape_is_refused(tmp_path: Path) -> None:
     async def scenario() -> None:
         async with running(tmp_path / "tape") as session:
@@ -472,12 +512,15 @@ def test_config_reads_the_environment() -> None:
             "MERIDIAN_TAPE_DIR": "/data/tape",
             "MERIDIAN_SIMULATOR_HOST": "0.0.0.0",
             "MERIDIAN_SIMULATOR_PORT": "9000",
+            "MERIDIAN_SIMULATOR_QUEUE_MODEL": "pessimistic",
         }
     )
 
     assert (config.host, config.port) == ("0.0.0.0", 9000)
+    assert config.queue_model is QueueModel.PESSIMISTIC
     assert config.feed.symbols == ("BTCUSDT", "ETHUSDT")
     assert SimulatorConfig.from_env({"MERIDIAN_TAPE_DIR": "t"}).host == "127.0.0.1"
+    assert SimulatorConfig.from_env({"MERIDIAN_TAPE_DIR": "t"}).queue_model is None
     small = SimulatorConfig.from_env(
         {"MERIDIAN_TAPE_DIR": "t", "MERIDIAN_SIMULATOR_SEGMENT_BYTES": "4096"}
     )
@@ -490,6 +533,13 @@ def test_an_invalid_segment_size_is_refused(size: str) -> None:
         SimulatorConfig.from_env(
             {"MERIDIAN_TAPE_DIR": "t", "MERIDIAN_SIMULATOR_SEGMENT_BYTES": size}
         )
+
+
+def test_an_unknown_queue_model_is_refused() -> None:
+    env = {"MERIDIAN_TAPE_DIR": "t", "MERIDIAN_SIMULATOR_QUEUE_MODEL": "optimistic"}
+
+    with pytest.raises(ValueError, match="proportional, pessimistic, got 'optimistic'"):
+        SimulatorConfig.from_env(env)
 
 
 @pytest.mark.parametrize("port", ["", "0", "65536", "http"])

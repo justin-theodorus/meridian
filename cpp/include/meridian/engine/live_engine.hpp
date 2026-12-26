@@ -44,7 +44,8 @@ struct EngineProgress {
 //
 // The caller appends each record to the Tape before it pushes it (ADR 0008), so the engine never
 // matches anything a restart would not replay. Construction replays the Tape through that same
-// engine, and so repeats every event the Simulator ever emitted.
+// engine, and so repeats every event the Simulator ever emitted. The Queue model comes from the Tape
+// too: the first record names it, or it is proportional.
 //
 // One thread may call this class at a time; only on_events runs on the engine's thread.
 class LiveEngine {
@@ -60,6 +61,8 @@ public:
     [[nodiscard]] const std::vector<LiveRecord>& recovered_orders() const noexcept {
         return recovered_orders_;
     }
+
+    [[nodiscard]] QueueModel queue_model() const;
 
     // Hands over the record that follows the last one on the Tape. Waits while the ring is full.
     // Throws std::runtime_error when the engine has stopped.
@@ -93,6 +96,7 @@ private:
     std::atomic<bool> has_failed_{false};
 
     mutable std::mutex mutex_;
+    QueueModel queue_model_ = QueueModel::Proportional;
     EngineProgress progress_;
     std::vector<OrderEvent> events_;
     std::exception_ptr failure_;

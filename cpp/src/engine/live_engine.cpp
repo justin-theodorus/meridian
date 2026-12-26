@@ -71,6 +71,11 @@ std::vector<OrderEvent> LiveEngine::take_events() {
     return std::exchange(events_, {});
 }
 
+QueueModel LiveEngine::queue_model() const {
+    const std::scoped_lock lock(mutex_);
+    return queue_model_;
+}
+
 EngineProgress LiveEngine::progress() const {
     const std::scoped_lock lock(mutex_);
     return progress_;
@@ -123,6 +128,13 @@ void LiveEngine::run() {
 }
 
 bool LiveEngine::process(const tape::TapeRecordView& record) {
+    if (record.offset == 0 && is_queue_model_record(record)) {
+        engine_ = Engine(decode_queue_model(record));
+        const std::scoped_lock lock(mutex_);
+        queue_model_ = engine_.queue_model();
+        progress_ = {record.offset + 1, engine_.output_hash()};
+        return false;
+    }
     std::vector<OrderEvent> events;
     if (const auto command = decode(record)) {
         for (const auto& event : engine_.process(*command)) {

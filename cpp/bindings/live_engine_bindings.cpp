@@ -62,6 +62,8 @@ void bind_live_engine(nb::module_& m) {
         .def_prop_ro("recovered_orders", &recovered_orders,
                      nb::sig("def recovered_orders(self) -> list[tuple[int, int, bytes]]"),
                      "The order commands found on the Tape, as (offset, record_type, payload).")
+        .def_prop_ro("queue_model", &LiveEngine::queue_model,
+                     "The Queue model the Tape names in its first record, or PROPORTIONAL.")
         .def(
             "push",
             [](LiveEngine& self, std::uint64_t offset, std::int64_t timestamp_ns,

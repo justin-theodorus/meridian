@@ -12,13 +12,16 @@ from pathlib import Path
 import pytest
 from crash_loop import CrashLoop
 
+from meridian.engine import QueueModel
+
 KILLS = int(os.environ.get("MERIDIAN_CRASH_KILLS", "8"))
 
 
+@pytest.mark.parametrize("queue_model", list(QueueModel))
 def test_every_kill_rebuilds_the_same_book_and_repeats_the_same_events(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], queue_model: QueueModel
 ) -> None:
-    report = asyncio.run(CrashLoop.run(tmp_path, kills=KILLS))
+    report = asyncio.run(CrashLoop.run(tmp_path, kills=KILLS, queue_model=queue_model))
 
     with capsys.disabled():
         print(f"\n{report}")
