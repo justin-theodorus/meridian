@@ -37,6 +37,7 @@ from meridian.gateway.venue import Symbol, VenueCredentials, VenueOrderRef
 from .binance_trading import (
     RunGateway,
     StartGateway,
+    exposure,
     gateway_runner,
     recorded_fills,
     wait_for,
@@ -192,3 +193,4 @@ def test_gateway_killed_during_a_send_places_the_order_once(
 
     assert len(testnet.orders(ref)) == 1
     assert sum(fill["quantity"] for fill in recorded_fills(database, ref)) == Decimal("0.001")
+    assert exposure(database, ref) == ("0.001", "0", "0")

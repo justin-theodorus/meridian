@@ -32,6 +32,7 @@ from .binance_trading import (
     RunGateway,
     StartGateway,
     create_account,
+    exposure,
     gateway_runner,
     recorded_fills,
     wait_for,
@@ -126,6 +127,63 @@ def test_what_happened_while_no_gateway_ran_is_recorded(
 
     with run_gateway() as trader:
         wait_for(trader, ref, "FILLED", "1.5")
+
+
+def test_fill_recovered_after_a_restart_changes_exposure_once(
+    run_gateway: RunGateway, fake_binance: FakeBinance, database: GatewayDatabaseUrls
+) -> None:
+    with run_gateway() as trader:
+        ref = place(trader, fake_binance)
+    assert exposure(database, ref) == ("0", "1.5", "0")
+    fake_binance.fill(ref.venue_client_order_id, "0.5")
+
+    with run_gateway() as trader:
+        wait_for(trader, ref, "PARTIALLY_FILLED", "0.5")
+    assert exposure(database, ref) == ("0.5", "1", "0")
+
+    with run_gateway() as trader:  # Its first lookup reports the same fill again.
+        wait_until(lambda: fake_binance.streams > 0, "the user data stream")
+        fake_binance.fill(ref.venue_client_order_id, "0.25")
+        wait_for(trader, ref, "PARTIALLY_FILLED", "0.75")
+    assert exposure(database, ref) == ("0.75", "0.75", "0")
+
+
+@pytest.mark.parametrize(
+    ("time_in_force", "venue_status", "status"),
+    [("GTC", "CANCELED", "CANCELED"), ("IOC", "EXPIRED", "EXPIRED")],
+)
+def test_order_found_ended_after_a_restart_leaves_only_its_fills_in_exposure(
+    time_in_force: str,
+    venue_status: str,
+    status: str,
+    run_gateway: RunGateway,
+    fake_binance: FakeBinance,
+    database: GatewayDatabaseUrls,
+) -> None:
+    with run_gateway() as trader:
+        ref = place(trader, fake_binance, time_in_force=time_in_force)
+    fake_binance.fill(ref.venue_client_order_id, "0.5")
+    fake_binance.end(ref.venue_client_order_id, venue_status)
+
+    with run_gateway() as trader:
+        wait_for(trader, ref, status, "0.5")
+
+    assert exposure(database, ref) == ("0.5", "0", "0")
+
+
+def test_order_refused_when_sent_again_after_a_restart_leaves_exposure(
+    run_gateway: RunGateway, fake_binance: FakeBinance, database: GatewayDatabaseUrls
+) -> None:
+    with run_gateway() as trader:
+        ref = place_with_unknown_outcome(trader, fake_binance, NOT_PLACED, is_placed=False)
+    assert exposure(database, ref) == ("0", "1.5", "0")
+    refusal = b'{"code": -2010, "msg": "Account has insufficient balance."}'
+    fake_binance.next_order_answer, fake_binance.is_next_order_placed = (400, refusal), False
+
+    with run_gateway() as trader:
+        wait_for(trader, ref, "REJECTED", "0")
+
+    assert exposure(database, ref) == ("0", "0", "0")
 
 
 def test_order_does_not_end_before_the_trade_history_has_all_its_fills(

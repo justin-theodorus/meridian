@@ -9,6 +9,7 @@ import psycopg
 import pytest
 from fastapi.testclient import TestClient
 
+from meridian.gateway._amounts import format_amount
 from meridian.gateway.venue import VenueCredentials, VenueOrderRef
 
 from .conftest import PASSWORD, GatewayDatabaseUrls
@@ -82,3 +83,15 @@ def recorded_fills(database: GatewayDatabaseUrls, ref: VenueOrderRef) -> list[di
             "WHERE order_id = %s ORDER BY filled_at, length(venue_fill_id), venue_fill_id",
             (ref.venue_client_order_id,),
         ).fetchall()
+
+
+def exposure(database: GatewayDatabaseUrls, ref: VenueOrderRef) -> tuple[str, ...]:
+    """The position, open buys and open sells of the Account in the Order's symbol."""
+    with psycopg.connect(database.owner) as connection:
+        row = connection.execute(
+            "SELECT position_qty, open_buy_qty, open_sell_qty FROM exposures "
+            "JOIN orders USING (account_id, symbol) WHERE orders.id = %s",
+            (ref.venue_client_order_id,),
+        ).fetchone()
+    assert row is not None
+    return tuple(format_amount(quantity) for quantity in row)
