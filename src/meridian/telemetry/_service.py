@@ -1,13 +1,16 @@
 import os
 from collections.abc import Iterator
 from contextlib import contextmanager
+from http.server import ThreadingHTTPServer
+from socketserver import TCPServer
+from threading import Thread
 
 from opentelemetry import trace
 from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
 from opentelemetry.sdk.resources import SERVICE_NAME, Resource
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import BatchSpanProcessor
-from prometheus_client import start_http_server
+from prometheus_client import MetricsHandler
 
 # With its retries. Well inside the 10 seconds Docker gives a stopping container.
 _EXPORT_TIMEOUT_SECONDS = 2
@@ -49,10 +52,18 @@ def _served_metrics() -> Iterator[None]:
         return
     if not port.isdecimal() or not 0 < int(port) < 2**16:
         raise ValueError(f"MERIDIAN_METRICS_PORT must be a port number, got {port!r}")
-    server, thread = start_http_server(int(port))
+    server = _MetricsServer(("0.0.0.0", int(port)), MetricsHandler)
+    thread = Thread(target=server.serve_forever, name="metrics", daemon=True)
+    thread.start()
     try:
         yield
     finally:
         server.shutdown()
         server.server_close()
         thread.join()
+
+
+class _MetricsServer(ThreadingHTTPServer):
+    def server_bind(self) -> None:
+        # HTTPServer also looks up this machine's name, which can hold up the start by a minute.
+        TCPServer.server_bind(self)

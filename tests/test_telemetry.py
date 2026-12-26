@@ -7,6 +7,7 @@ from fastapi.responses import StreamingResponse
 from fastapi.testclient import TestClient
 from prometheus_client import REGISTRY
 from starlette.types import Message, Receive, Scope, Send
+from telemetry_tools import free_port, scrape
 
 from meridian.telemetry import (
     HttpTelemetry,
@@ -115,6 +116,20 @@ def test_changes_to_an_order_stay_in_its_trace(
     # Without an exporter a span only passes its parent on.
     with span("change", parent=current):
         assert order_traceparent(submit) == expected
+
+
+def test_metrics_are_served_without_looking_up_the_machines_name(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def look_up(_: str = "") -> str:
+        raise AssertionError("a slow DNS server would hold up the start of a service")
+
+    port = free_port()
+    monkeypatch.setattr("socket.getfqdn", look_up)
+    monkeypatch.setenv("MERIDIAN_METRICS_PORT", str(port))
+
+    with telemetry("test"):
+        assert "http_server_request_duration_seconds" in scrape(port)
 
 
 def test_malformed_metrics_port_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
