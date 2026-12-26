@@ -135,6 +135,8 @@ def test_one_trace_spans_an_order_from_submit_to_ledger_across_a_gateway_restart
             sign_in(client)
             simulator.send_market(trade("BTCUSDT", 1, price="100", size="0.1"))
             wait_for_status(client, account, order_id, "FILLED")
+            # The process is killed next, with whatever it has not exported.
+            collector.wait_for("record FillReported", order_id=order_id)
 
         with running(
             *(LEDGER_COMMAND, "consume"),

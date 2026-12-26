@@ -52,6 +52,9 @@ def client() -> TestClient:
 
 
 def test_requests_are_counted_once_by_route_and_status(client: TestClient) -> None:
+    # The counts are the whole run's, and gateway tests also request paths without a route.
+    unmatched = requests("GET", "unmatched", 404)
+
     assert client.get("/failing/secret").status_code == 500
     assert client.get("/streaming").text == "onetwo"
     client.get("/no/such/path")
@@ -59,7 +62,7 @@ def test_requests_are_counted_once_by_route_and_status(client: TestClient) -> No
 
     assert requests("GET", "/failing/{item}", 500) == 1
     assert requests("GET", "/streaming", 200) == 1
-    assert requests("GET", "unmatched", 404) == 1
+    assert requests("GET", "unmatched", 404) == unmatched + 1
     assert requests("OTHER", "/streaming", 405) == 1
 
 
