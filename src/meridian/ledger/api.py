@@ -1,4 +1,4 @@
-"""The Ledger's internal API: reading the books, and Reconciliation.
+"""The Ledger's internal API: reading the books, funding Accounts, and Reconciliation.
 
 Its only caller is the gateway, which decides who may do what. It has no authentication, so never
 publish its port.
@@ -17,6 +17,15 @@ from psycopg_pool import ConnectionPool
 from meridian.environment import required_env
 from meridian.ledger._scope import refuse_role_that_escapes_isolation
 from meridian.ledger.books import AssetBalance, Position, read_balances, read_positions
+from meridian.ledger.funding import (
+    CashMovement,
+    FxConversion,
+    NewCashMovement,
+    NewFxConversion,
+    RecordRefusedError,
+    record_cash_movement,
+    record_fx_conversion,
+)
 from meridian.ledger.reconciliation import (
     NewReconciliation,
     PeriodNotBookedError,
@@ -27,14 +36,14 @@ from meridian.ledger.reconciliation import (
 
 # Shorter than the gateway waits for an answer.
 CONNECTION_TIMEOUT_SECONDS = 3.0
-# Only the transaction that saves a Reconciliation asks to write.
+# Only the transactions of `funding` and `reconciliation` ask to write.
 SESSION_OPTIONS = "-c default_transaction_read_only=on -c statement_timeout=5s"
 
 router = APIRouter(prefix="/accounts/{account_id}")
 
 
 def create_app(database_url: str | None = None) -> FastAPI:
-    """Build the read API, on MERIDIAN_LEDGER_DATABASE_URL unless a database is given."""
+    """Build the internal API, on MERIDIAN_LEDGER_DATABASE_URL unless a database is given."""
     pool = ConnectionPool(
         database_url or required_env("MERIDIAN_LEDGER_DATABASE_URL"),
         connection_class=psycopg.Connection[DictRow],
@@ -78,6 +87,24 @@ def get_balances(account_id: UUID, pool: Pool) -> list[AssetBalance]:
 def get_positions(account_id: UUID, pool: Pool) -> list[Position]:
     with pool.connection() as connection:
         return read_positions(connection, account_id)
+
+
+@router.post("/cash-movements")
+def post_cash_movement(account_id: UUID, new: NewCashMovement, pool: Pool) -> CashMovement:
+    try:
+        with pool.connection() as connection:
+            return record_cash_movement(connection, account_id, new)
+    except RecordRefusedError as refusal:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(refusal)) from None
+
+
+@router.post("/fx-conversions")
+def post_fx_conversion(account_id: UUID, new: NewFxConversion, pool: Pool) -> FxConversion:
+    try:
+        with pool.connection() as connection:
+            return record_fx_conversion(connection, account_id, new)
+    except RecordRefusedError as refusal:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(refusal)) from None
 
 
 @router.post("/reconciliations")

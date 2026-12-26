@@ -5,16 +5,27 @@ from typing import Any, Self
 from uuid import UUID
 
 import httpx
-from pydantic import TypeAdapter, ValidationError
+from pydantic import BaseModel, TypeAdapter, ValidationError
 
 from meridian.gateway.venue import VenueResetPendingError
-from meridian.ledger import AssetBalance, NewReconciliation, Position, Reconciliation
+from meridian.ledger import (
+    AssetBalance,
+    CashMovement,
+    FxConversion,
+    NewCashMovement,
+    NewFxConversion,
+    NewReconciliation,
+    Position,
+    Reconciliation,
+)
 
 TIMEOUT_SECONDS = 5.0
 RECONCILE_TIMEOUT_SECONDS = 30.0
 
 _BALANCES = TypeAdapter(list[AssetBalance])
 _POSITIONS = TypeAdapter(list[Position])
+_CASH_MOVEMENT = TypeAdapter(CashMovement)
+_FX_CONVERSION = TypeAdapter(FxConversion)
 _RECONCILIATION = TypeAdapter(Reconciliation)
 _NEW_RECONCILIATION: TypeAdapter[Reconciliation | None] = TypeAdapter(Reconciliation | None)
 
@@ -25,8 +36,12 @@ class LedgerUnavailableError(Exception):
     """The Ledger gave no usable answer."""
 
 
+class LedgerRefusedError(Exception):
+    """The Ledger did not book what the User recorded. The message says why, for the User."""
+
+
 class LedgerClient:
-    """Reads any Account's books, so check first that the caller may address the Account."""
+    """Reads and writes any Account's books. Check first that the caller may address the Account."""
 
     def __init__(self, url: str) -> None:
         # Never through a proxy from the environment: the Ledger is on the internal network.
@@ -44,14 +59,22 @@ class LedgerClient:
     async def positions(self, account_id: UUID) -> list[Position]:
         return self._parse(await self._get(f"/accounts/{account_id}/positions"), _POSITIONS)
 
+    async def record_cash_movement(self, account_id: UUID, new: NewCashMovement) -> CashMovement:
+        return await self._record(f"/accounts/{account_id}/cash-movements", new, _CASH_MOVEMENT)
+
+    async def record_fx_conversion(self, account_id: UUID, new: NewFxConversion) -> FxConversion:
+        return await self._record(f"/accounts/{account_id}/fx-conversions", new, _FX_CONVERSION)
+
+    async def _record[T](self, path: str, new: BaseModel, answer: TypeAdapter[T]) -> T:
+        response = await self._post(path, new)
+        if response.status_code == httpx.codes.CONFLICT:
+            raise LedgerRefusedError(response.json()["detail"])
+        return self._parse(response, answer)
+
     async def reconcile(self, account_id: UUID, new: NewReconciliation) -> Reconciliation | None:
         """None means there are differences, which were not to be kept."""
-        response = await self._send(
-            "POST",
-            f"/accounts/{account_id}/reconciliations",
-            content=new.model_dump_json(),
-            headers={"Content-Type": "application/json"},
-            timeout=RECONCILE_TIMEOUT_SECONDS,
+        response = await self._post(
+            f"/accounts/{account_id}/reconciliations", new, timeout=RECONCILE_TIMEOUT_SECONDS
         )
         if response.status_code == httpx.codes.CONFLICT:
             raise VenueResetPendingError
@@ -67,6 +90,17 @@ class LedgerClient:
 
     async def _get(self, path: str) -> httpx.Response:
         return await self._send("GET", path)
+
+    async def _post(
+        self, path: str, body: BaseModel, *, timeout: float = TIMEOUT_SECONDS
+    ) -> httpx.Response:
+        return await self._send(
+            "POST",
+            path,
+            content=body.model_dump_json(),
+            headers={"Content-Type": "application/json"},
+            timeout=timeout,
+        )
 
     async def _send(self, method: str, path: str, **options: Any) -> httpx.Response:
         try:

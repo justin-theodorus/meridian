@@ -8,6 +8,7 @@ from fastapi.responses import JSONResponse
 from meridian.gateway import (
     _accounts,
     _api_keys,
+    _funding,
     _kill_switch,
     _ledger_reads,
     _market,
@@ -27,7 +28,7 @@ from meridian.gateway._credentials import (
 )
 from meridian.gateway._kill_switch import OpenOrderCanceler
 from meridian.gateway._kill_switch_state import KillSwitchEngagedError
-from meridian.gateway._ledger_client import LedgerClient, LedgerUnavailableError
+from meridian.gateway._ledger_client import LedgerClient, LedgerRefusedError, LedgerUnavailableError
 from meridian.gateway._order_router import OrderRouter, VenueNotConnectedError
 from meridian.gateway._order_status import IllegalTransitionError
 from meridian.gateway._rate_limit import SubmitLimiter, SubmitLimitExceededError
@@ -98,6 +99,9 @@ def create_app(
     app.state.submit_limiter = SubmitLimiter(settings.submit_limit, settings.submit_window_seconds)
     app.state.ledger = ledger
     app.state.record_keepers = record_keepers
+    app.state.funding_limiter = SubmitLimiter(
+        _funding.RECORDS_AT_ONCE, _funding.RECORDS_WINDOW_SECONDS
+    )
     app.state.reconciliation_limiter = SubmitLimiter(
         _reconciliations.RUNS_AT_ONCE, _reconciliations.RUNS_WINDOW_SECONDS
     )
@@ -116,6 +120,7 @@ def create_app(
     app.add_exception_handler(VenueUnavailableError, _venue_unavailable)
     app.add_exception_handler(VenueResetPendingError, _venue_reset_pending)
     app.add_exception_handler(LedgerUnavailableError, _ledger_unavailable)
+    app.add_exception_handler(LedgerRefusedError, _ledger_refused)
     app.add_exception_handler(IllegalTransitionError, _illegal_transition)
     app.add_exception_handler(RequestValidationError, _invalid_request)
     app.include_router(_sessions.router)
@@ -123,6 +128,7 @@ def create_app(
     app.include_router(_api_keys.router)
     app.include_router(_orders.router)
     app.include_router(_ledger_reads.router)
+    app.include_router(_funding.router)
     app.include_router(_reconciliations.router)
     app.include_router(_risk.router)
     app.include_router(_stream.router)
@@ -187,6 +193,10 @@ async def _venue_reset_pending(_: Request, __: Exception) -> JSONResponse:
         },
         status.HTTP_503_SERVICE_UNAVAILABLE,
     )
+
+
+async def _ledger_refused(_: Request, refusal: Exception) -> JSONResponse:
+    return JSONResponse({"detail": str(refusal)}, status.HTTP_409_CONFLICT)
 
 
 async def _ledger_unavailable(_: Request, __: Exception) -> JSONResponse:

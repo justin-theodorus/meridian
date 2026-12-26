@@ -8,7 +8,8 @@ from pydantic import BeforeValidator, Field, PlainSerializer, WithJsonSchema
 
 # Fits the database's numeric(18, 8) and the engine's 64-bit count of 1e-8 units.
 _DECIMAL_PATTERN = r"^[0-9]{1,10}(\.[0-9]{1,8})?$"
-
+# A rate from IDR to another currency is so small that 8 decimals would leave it 4 digits.
+_RATE_PATTERN = r"^[0-9]{1,10}(\.[0-9]{1,18})?$"
 
 ONE_UNIT = Decimal("1e-8")
 """The smallest amount."""
@@ -18,6 +19,12 @@ def _parse_decimal(value: object) -> Decimal:
     # A JSON number would already have been rounded to a binary float.
     if not isinstance(value, str) or not re.fullmatch(_DECIMAL_PATTERN, value):
         raise ValueError("must be a string with at most 10 whole and 8 decimal digits")
+    return Decimal(value)
+
+
+def _parse_rate(value: object) -> Decimal:
+    if not isinstance(value, str) or not re.fullmatch(_RATE_PATTERN, value):
+        raise ValueError("must be a string with at most 10 whole and 18 decimal digits")
     return Decimal(value)
 
 
@@ -31,4 +38,10 @@ PositiveAmount = Annotated[
     BeforeValidator(_parse_decimal),
     Field(gt=0),
     WithJsonSchema({"type": "string", "pattern": _DECIMAL_PATTERN}),
+]
+PositiveRate = Annotated[
+    Decimal,
+    BeforeValidator(_parse_rate),
+    Field(gt=0),
+    WithJsonSchema({"type": "string", "pattern": _RATE_PATTERN}),
 ]
