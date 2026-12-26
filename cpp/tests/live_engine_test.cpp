@@ -31,6 +31,7 @@ using ::testing::IsEmpty;
 constexpr std::uint16_t kTrade = 18;
 constexpr std::uint16_t kSubmit = 256;
 constexpr std::uint16_t kCancel = 257;
+constexpr std::uint16_t kQueueModel = 258;
 
 void append_text(std::string& out, const std::string& text) {
     append_le(out, static_cast<std::uint8_t>(text.size()));
@@ -71,6 +72,12 @@ Record trade_record(std::uint64_t offset, Side aggressor, std::int64_t price, st
     append_le(payload, price);
     append_le(payload, size);
     return {offset, timestamp_of(offset), kTrade, payload};
+}
+
+Record queue_model_record(std::uint64_t offset, std::uint8_t code) {
+    std::string payload;
+    append_le(payload, code);
+    return {offset, timestamp_of(offset), kQueueModel, payload};
 }
 
 // Lets the test wait for the engine's thread.
@@ -227,6 +234,38 @@ TEST(LiveEngine, StopsForGoodAtARecordItCannotMatch) {
 
     EXPECT_THROW(static_cast<void>(engine.take_events()), TapeCorruptError);
     EXPECT_THROW(push(engine, submit_record(1, Side::Sell, 100, 5)), std::runtime_error);
+}
+
+TEST(LiveEngine, TakesItsQueueModelFromTheTape) {
+    const TapeDirectory unnamed;
+    unnamed.write_segment({submit_record(0, Side::Sell, 100, 5)});
+    const TapeDirectory pessimistic;
+    pessimistic.write_segment({queue_model_record(0, 2), submit_record(1, Side::Sell, 100, 5)});
+
+    EXPECT_EQ(LiveEngine(unnamed.path(), [] {}).queue_model(), QueueModel::Proportional);
+    LiveEngine engine(pessimistic.path(), [] {});
+    EXPECT_EQ(engine.queue_model(), QueueModel::Pessimistic);
+    EXPECT_THAT(take(engine),
+                ElementsAre(Seen{1, 10, accepted(1, Side::Sell, 100, 5, kBtc,
+                                                 QueueModel::Pessimistic)}));
+    EXPECT_EQ(engine.recovered_orders().size(), 1);
+}
+
+TEST(LiveEngine, IsCaughtUpOnATapeThatOnlyNamesItsQueueModel) {
+    const TapeDirectory tape;
+    tape.write_segment({queue_model_record(0, 2)});
+
+    EXPECT_EQ(LiveEngine(tape.path(), [] {}).progress().matched_to, 1);
+}
+
+TEST(LiveEngine, RefusesAQueueModelItDoesNotKnowOrThatComesLate) {
+    const TapeDirectory unknown;
+    unknown.write_segment({queue_model_record(0, 3)});
+    const TapeDirectory late;
+    late.write_segment({submit_record(0, Side::Sell, 100, 5), queue_model_record(1, 2)});
+
+    EXPECT_THROW(LiveEngine(unknown.path(), [] {}), TapeCorruptError);
+    EXPECT_THROW(LiveEngine(late.path(), [] {}), std::runtime_error);
 }
 
 TEST(LiveEngine, RefusesAnOrderKindItCannotMatch) {

@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Never, Self
 from uuid import UUID
 
-from meridian.engine import LiveEngine, OrderCanceled, OrderFilled
+from meridian.engine import LiveEngine, OrderCanceled, OrderFilled, QueueModel
 from meridian.marketdata import (
     BookSnapshot,
     BookUpdate,
@@ -40,6 +40,7 @@ from meridian.simulator.tape_codec import (
     SubmitCommand,
     decode_order_command,
     encode_order_command,
+    encode_queue_model,
 )
 from meridian.tape import TapeWriter
 
@@ -134,8 +135,14 @@ class Simulator:
         symbols: Collection[str],
         *,
         segment_bytes: int = DEFAULT_SEGMENT_BYTES,
+        queue_model: QueueModel | None = None,
     ) -> Iterator[Self]:
-        """Replay the Tape and go on from its end. Needs a running event loop."""
+        """Replay the Tape and go on from its end. Needs a running event loop.
+
+        The Queue model is chosen when a Tape is new and proportional by default. Replaying with
+        another one would change fills already reported, so it raises ValueError when
+        `queue_model` is not the Tape's. None takes the Tape's.
+        """
         if unsupported := [symbol for symbol in symbols if not _has_quote_asset(symbol)]:
             raise ValueError(f"the Simulator trades {QUOTE_ASSET} pairs only, not {unsupported}")
         loop = asyncio.get_running_loop()
@@ -145,15 +152,25 @@ class Simulator:
             _pipe() as (wake_reader, wake_writer),
         ):
             started = time.monotonic()
+            if writer.next_offset == 0 and queue_model is QueueModel.PESSIMISTIC:
+                writer.append(time.time_ns(), *encode_queue_model(queue_model))
+                writer.sync()
             engine = LiveEngine(directory, wake_writer)
             try:
+                if queue_model not in (None, engine.queue_model):
+                    raise ValueError(
+                        f"the Tape in {directory} was started with the "
+                        f"{engine.queue_model.name.lower()} Queue model"
+                    )
                 simulator = cls(writer, engine, symbols)
                 logger.info(
-                    "Replayed the Tape to offset %d in %.3f s: %d orders, %d of them open",
+                    "Replayed the Tape to offset %d in %.3f s: %d orders, %d of them open, "
+                    "%s Queue model",
                     writer.next_offset,
                     time.monotonic() - started,
                     len(simulator._orders),
                     len(simulator._open_orders),
+                    engine.queue_model.name.lower(),
                 )
                 loop.add_reader(wake_reader, simulator._on_wake, wake_reader)
                 try:

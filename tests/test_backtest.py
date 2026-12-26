@@ -21,7 +21,7 @@ from meridian.backtest import (
     Trading,
     run_backtest,
 )
-from meridian.engine import OrderFilled, Side, TopOfBookChanged, Trade
+from meridian.engine import OrderFilled, QueueModel, Side, TopOfBookChanged, Trade
 from meridian.marketdata import MarketRecord
 from meridian.marketdata import Side as MarketSide
 
@@ -146,6 +146,25 @@ def test_a_resting_order_is_filled_by_a_later_trade(tmp_path: Path) -> None:
         ("fill", 30),
         ("Trade", 30),
     ]
+
+
+def test_the_pessimistic_queue_model_ignores_cancels(tmp_path: Path) -> None:
+    tape = write_market_tape(
+        tmp_path / "tape",
+        [
+            (10, snapshot(bid("100", "4"), ask("101", "5"))),
+            (20, update(bid("100", "1"))),
+            (30, trade(SELL, "100", "2")),
+        ],
+    )
+
+    default = run_backtest(Script({0: buy(100)}), tape, [BTC])
+    pessimistic = run_backtest(
+        Script({0: buy(100)}), tape, [BTC], queue_model=QueueModel.PESSIMISTIC
+    )
+
+    assert (default.summary.queue_model, default.summary.fills) == ("proportional", 1)
+    assert (pessimistic.summary.queue_model, pessimistic.summary.fills) == ("pessimistic", 0)
 
 
 def test_ticks_are_trades_and_top_of_book_changes_by_default(tmp_path: Path) -> None:

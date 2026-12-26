@@ -110,6 +110,8 @@ def config_for(binance: FakeBinance, tape: Path) -> SimulatorConfig:
 
 async def start_process(config: SimulatorConfig) -> asyncio.subprocess.Process:
     """Start the Simulator as deployed, so that it can be killed."""
+    queue_model = config.queue_model
+    chosen = {"MERIDIAN_SIMULATOR_QUEUE_MODEL": queue_model.name.lower()} if queue_model else {}
     return await asyncio.create_subprocess_exec(
         sys.executable,
         "-m",
@@ -120,6 +122,7 @@ async def start_process(config: SimulatorConfig) -> asyncio.subprocess.Process:
             "MERIDIAN_REST_URL": config.feed.rest_url,
             "MERIDIAN_SIMULATOR_PORT": str(config.port),
             "MERIDIAN_SIMULATOR_SEGMENT_BYTES": str(config.segment_bytes),
+            **chosen,
         },
     )
 

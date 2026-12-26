@@ -26,6 +26,7 @@ public:
         add(event.side);
         add(event.price.units);
         add(event.quantity.units);
+        add(event.queue_model);
     }
 
     void operator()(const OrderFilled& event) noexcept {
@@ -67,6 +68,8 @@ private:
     }
 
     void add(Side side) noexcept { hash_.add(static_cast<std::uint8_t>(side)); }
+
+    void add(QueueModel model) noexcept { hash_.add(static_cast<std::uint8_t>(model)); }
 
     void add(std::string_view text) noexcept {
         hash_.add(std::uint64_t{text.size()});

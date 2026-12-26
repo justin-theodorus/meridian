@@ -35,7 +35,7 @@ from meridian.marketdata._events import (
 
 
 class MarketRecordType(IntEnum):
-    """Tape record types of market data. Types from 256 up are left for order commands."""
+    """Tape record types of market data. Types from 256 up are left for the live Simulator."""
 
     BINANCE_RAW_MESSAGE = 1
     BINANCE_RAW_SNAPSHOT = 2

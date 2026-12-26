@@ -13,11 +13,18 @@
 namespace meridian::engine {
 
 struct Engine::State {
+    explicit State(QueueModel model) : queue_model(model) {}
+
+    QueueModel queue_model;
     // Only ever looked up: iterating an unordered map would make output depend on its layout.
     std::unordered_map<std::string, Book> books;
     std::optional<std::uint64_t> last_offset;
     std::vector<Event> events;
     OutputHash output_hash;
+
+    Book& book(const std::string& symbol) {
+        return books.try_emplace(symbol, queue_model).first->second;
+    }
 
     void check_offset(std::uint64_t offset) const {
         if (last_offset && offset <= *last_offset) {
@@ -28,25 +35,25 @@ struct Engine::State {
 
     void apply(std::uint64_t offset, const SubmitOrder& order) {
         const OrderId order_id{offset};
-        events.emplace_back(
-            OrderAccepted{order_id, order.symbol, order.side, order.price, order.quantity});
-        books[order.symbol].submit(order_id, order, events);
+        events.emplace_back(OrderAccepted{order_id, order.symbol, order.side, order.price,
+                                          order.quantity, queue_model});
+        book(order.symbol).submit(order_id, order, events);
     }
 
     void apply(std::uint64_t, const BookSnapshot& snapshot) {
-        books[snapshot.symbol].apply(snapshot, events);
+        book(snapshot.symbol).apply(snapshot, events);
     }
 
     void apply(std::uint64_t, const BookUpdate& update) {
-        books[update.symbol].apply(update, events);
+        book(update.symbol).apply(update, events);
     }
 
     void apply(std::uint64_t offset, const Trade& trade) {
-        books[trade.symbol].apply(offset, trade, events);
+        book(trade.symbol).apply(offset, trade, events);
     }
 
     void apply(std::uint64_t, const CancelOrder& cancel) {
-        books[cancel.symbol].cancel(cancel, events);
+        book(cancel.symbol).cancel(cancel, events);
     }
 };
 
@@ -94,7 +101,7 @@ void check(const CancelOrder&) {}
 
 }  // namespace
 
-Engine::Engine() : state_(std::make_unique<State>()) {}
+Engine::Engine(QueueModel queue_model) : state_(std::make_unique<State>(queue_model)) {}
 Engine::Engine(Engine&&) noexcept = default;
 Engine& Engine::operator=(Engine&&) noexcept = default;
 Engine::~Engine() = default;
@@ -111,6 +118,10 @@ std::span<const Event> Engine::process(const Command& command) {
         state_->output_hash.add(event);
     }
     return state_->events;
+}
+
+QueueModel Engine::queue_model() const noexcept {
+    return state_->queue_model;
 }
 
 std::uint64_t Engine::output_hash() const noexcept {

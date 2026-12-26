@@ -226,7 +226,7 @@ TEST(Engine, ProducesTheDocumentedHash) {
     engine.process(submit(1, Side::Sell, 100, 2));
     engine.process(submit(2, Side::Buy, 101, 5));
 
-    EXPECT_EQ(engine.output_hash(), 0xade6f12f837c4a25U);
+    EXPECT_EQ(engine.output_hash(), 0xf8691ee4ed84d7fbU);
 
     Engine market_only;
     market_only.process({1, BookSnapshot{kBtc, {bid(100, 2)}}});

@@ -8,6 +8,8 @@
 # no orders and would give fill IDs out again that the gateway already has.
 #
 # MERIDIAN_SYMBOLS, MERIDIAN_STREAM_URL and MERIDIAN_REST_URL override what it follows and where.
+# MERIDIAN_SIMULATOR_QUEUE_MODEL is proportional (the default) or pessimistic. It is fixed when the
+# Tape is new: later starts take the Tape's, and refuse to run when the variable names another.
 
 FROM python:3.13-slim AS build
 COPY --from=ghcr.io/astral-sh/uv:0.11.21 /uv /bin/

@@ -34,7 +34,7 @@ from simulator_session import (
 )
 
 from meridian._core import TapeReader
-from meridian.engine import LiveEngine, OrderCanceled, OrderFilled
+from meridian.engine import LiveEngine, OrderCanceled, OrderFilled, QueueModel
 from meridian.gateway.simulator_venue import SimulatorVenue
 from meridian.gateway.venue import (
     CancelReported,
@@ -252,13 +252,15 @@ class CrashLoop:
         self.report = Report()
 
     @classmethod
-    async def run(cls, directory: Path, *, kills: int) -> Report:
+    async def run(cls, directory: Path, *, kills: int, queue_model: QueueModel) -> Report:
         """Check the rebuild after each of `kills` kills at random moments."""
         binance = FakeBinance(is_ticking=False)
         tape, empty_tape = directory / "tape", directory / "empty-tape"
         empty_tape.mkdir()
         async with binance.running():
-            config = replace(config_for(binance, tape), segment_bytes=SEGMENT_BYTES)
+            config = replace(
+                config_for(binance, tape), segment_bytes=SEGMENT_BYTES, queue_model=queue_model
+            )
             loop = cls(binance, config, Witness(tape, empty_tape))
             await loop._live_and_die()
             for _ in range(kills):

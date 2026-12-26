@@ -56,4 +56,15 @@ Command decode_order_command(const tape::TapeRecordView& record) {
     throw std::logic_error("A market event is not an order command");
 }
 
+bool is_queue_model_record(const tape::TapeRecordView& record) noexcept {
+    return record.record_type == kQueueModelRecordType;
+}
+
+QueueModel decode_queue_model(const tape::TapeRecordView& record) {
+    FieldReader fields(record.offset, record.payload);
+    const auto queue_model = fields.read_queue_model();
+    fields.finish();
+    return queue_model;
+}
+
 }  // namespace meridian::engine

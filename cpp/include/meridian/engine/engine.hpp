@@ -13,7 +13,8 @@ namespace meridian::engine {
 // Deterministic: the same commands always produce the same events and output hash.
 class Engine {
 public:
-    Engine();
+    // The Queue model holds for the engine's whole life. Every accepted event names it.
+    explicit Engine(QueueModel queue_model = QueueModel::Proportional);
     Engine(Engine&&) noexcept;
     Engine& operator=(Engine&&) noexcept;
     Engine(const Engine&) = delete;
@@ -35,18 +36,23 @@ public:
     //   trade has left beyond it fills the order. Orders at one price share that, oldest first.
     // - A trade at a worse price for the order went through it and fills it in full.
     // - A snapshot or update that shrinks the level by more than the trades since the last one
-    //   shrinks the estimate in proportion (the proportional Queue model). It never fills an order.
-    //   A trade must come before the update that shows it, or its size counts twice.
+    //   shrinks the estimate in proportion under the proportional Queue model, and leaves it alone
+    //   under the pessimistic one. It never fills an order. Under the proportional model a trade
+    //   must come before the update that shows it, or its size counts twice.
     //
     // A snapshot or update that moves the best bid or ask emits one top-of-book change.
     //
-    // Participant orders never change Market liquidity, so until Consumed liquidity is modeled two
-    // orders in a row can fill against the same recorded size.
+    // Participant orders never change Market liquidity: Queue estimates and the top of book go by
+    // the size the Tape shows. What an incoming order takes is Consumed liquidity, held back from
+    // later orders until the next snapshot or update of that level. That one leaves the smaller of
+    // its size and what was left, and the one after it counts in full again.
     //
     // Throws std::invalid_argument, leaving the engine unchanged, when the Tape offset does not
     // increase (fill IDs would repeat), a price, order quantity or trade size is not positive, or a
     // level's size is negative.
     std::span<const Event> process(const Command& command);
+
+    [[nodiscard]] QueueModel queue_model() const noexcept;
 
     // Hash of every event emitted so far, in order. Equal on every platform.
     [[nodiscard]] std::uint64_t output_hash() const noexcept;

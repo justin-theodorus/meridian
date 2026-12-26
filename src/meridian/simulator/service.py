@@ -7,6 +7,7 @@ from typing import Self
 
 import uvicorn
 
+from meridian.engine import QueueModel
 from meridian.recorder import RecorderConfig, follow_feed
 from meridian.simulator.api import create_app
 from meridian.simulator.core import DEFAULT_SEGMENT_BYTES, Simulator
@@ -26,10 +27,14 @@ class SimulatorConfig:
     port: int = DEFAULT_PORT
     segment_bytes: int = DEFAULT_SEGMENT_BYTES
     """Smaller Tape segments make shorter pauses when one is closed, but more files."""
+    queue_model: QueueModel | None = None
+    """None takes the Tape's, which is proportional for a new one."""
 
     @classmethod
     def from_env(cls, env: Mapping[str, str]) -> Self:
-        """Read the recorder's variables, plus MERIDIAN_SIMULATOR_HOST, _PORT and _SEGMENT_BYTES."""
+        """Read the recorder's variables, plus MERIDIAN_SIMULATOR_HOST, _PORT, _SEGMENT_BYTES and
+        _QUEUE_MODEL.
+        """
         port = env.get("MERIDIAN_SIMULATOR_PORT", str(DEFAULT_PORT))
         if not port.isdecimal() or not 0 < int(port) < 2**16:
             raise ValueError(f"MERIDIAN_SIMULATOR_PORT must be a port number, got {port!r}")
@@ -44,13 +49,28 @@ class SimulatorConfig:
             host=env.get("MERIDIAN_SIMULATOR_HOST", DEFAULT_HOST),
             port=int(port),
             segment_bytes=int(segment_bytes),
+            queue_model=_queue_model(env.get("MERIDIAN_SIMULATOR_QUEUE_MODEL")),
         )
+
+
+def _queue_model(name: str | None) -> QueueModel | None:
+    if name is None:
+        return None
+    models = {model.name.lower(): model for model in QueueModel}
+    if name not in models:
+        raise ValueError(
+            f"MERIDIAN_SIMULATOR_QUEUE_MODEL must be one of {', '.join(models)}, got {name!r}"
+        )
+    return models[name]
 
 
 async def serve(config: SimulatorConfig, stop: asyncio.Event) -> None:
     """Run until `stop` is set, or until the Tape or the engine fails."""
     with Simulator.open(
-        config.feed.tape_directory, config.feed.symbols, segment_bytes=config.segment_bytes
+        config.feed.tape_directory,
+        config.feed.symbols,
+        segment_bytes=config.segment_bytes,
+        queue_model=config.queue_model,
     ) as simulator:
         server = uvicorn.Server(
             uvicorn.Config(

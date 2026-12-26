@@ -74,6 +74,9 @@ services:
       context: .
       dockerfile: deploy/simulator.Dockerfile
     restart: unless-stopped
+    environment:
+      # Taken from .env, and left out when it is not there.
+      MERIDIAN_SIMULATOR_QUEUE_MODEL:
     volumes:
       - simulator:/data
 

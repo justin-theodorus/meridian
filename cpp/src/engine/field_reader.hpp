@@ -44,6 +44,16 @@ public:
         return code == kBuyCode ? Side::Buy : Side::Sell;
     }
 
+    QueueModel read_queue_model() {
+        constexpr std::uint8_t kProportionalCode = 1;
+        constexpr std::uint8_t kPessimisticCode = 2;
+        const auto code = read<std::uint8_t>();
+        if (code != kProportionalCode && code != kPessimisticCode) {
+            fail("has an unknown Queue model");
+        }
+        return code == kProportionalCode ? QueueModel::Proportional : QueueModel::Pessimistic;
+    }
+
     std::vector<PriceLevel> read_levels() {
         constexpr std::size_t kLevelSize = sizeof(std::uint8_t) + 2 * sizeof(std::int64_t);
         const std::size_t count = read<std::uint32_t>();

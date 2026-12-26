@@ -23,6 +23,14 @@ struct Quantity {
 
 enum class Side : std::uint8_t { Buy, Sell };
 
+// How a price level that shrinks without a trade moves the Queue estimates there (ADR 0009).
+enum class QueueModel : std::uint8_t {
+    // The cancels came from ahead of and behind each order in proportion to the size there.
+    Proportional,
+    // The cancels all came from behind, so only trades move an estimate.
+    Pessimistic,
+};
+
 // A Participant order is identified by the Tape offset of the command that submitted it.
 struct OrderId {
     std::uint64_t tape_offset;
@@ -94,6 +102,8 @@ struct OrderAccepted {
     Side side;
     Price price;
     Quantity quantity;
+    // The run's, which decides when Market liquidity fills the order.
+    QueueModel queue_model;
     friend bool operator==(const OrderAccepted&, const OrderAccepted&) = default;
 };
 
