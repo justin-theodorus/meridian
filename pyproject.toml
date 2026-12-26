@@ -29,6 +29,7 @@ gateway = [
   "httpx>=0.29.0",
   "psycopg[binary,pool]>=3.3",
   "uvicorn>=0.58",
+  "websockets>=17.4",
 ]
 ledger = [
   { include-group = "bus" },

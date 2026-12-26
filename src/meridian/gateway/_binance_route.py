@@ -1,0 +1,282 @@
+"""The Binance testnet as a Venue: every Account trades on the Venue account of its credentials."""
+
+import asyncio
+import logging
+import time
+from collections.abc import AsyncIterator
+from dataclasses import dataclass
+from decimal import Decimal
+from uuid import UUID
+
+from meridian.gateway._account_reader import AccountReader
+from meridian.gateway.binance_testnet import (
+    RECEIVE_WINDOW_SECONDS,
+    BinanceTestnet,
+    ExecutionReport,
+    RequestRefusedError,
+    Trade,
+    VenueUnavailableError,
+)
+from meridian.gateway.venue import (
+    AcceptanceReported,
+    CancelReported,
+    ExpiryReported,
+    FillReported,
+    Symbol,
+    TimeInForce,
+    Venue,
+    VenueCredentials,
+    VenueOrder,
+    VenueOrderRef,
+    VenueRejectedError,
+    VenueUpdate,
+)
+
+# How far ahead Binance lets a clock run, and how long it waits for its matching engine.
+_CLOCK_TOLERANCE_SECONDS = 1
+_ENGINE_TIMEOUT_SECONDS = 10
+SETTLE_SECONDS = RECEIVE_WINDOW_SECONDS + _CLOCK_TOLERANCE_SECONDS + _ENGINE_TIMEOUT_SECONDS
+"""A submit can still be placed this long after it was sent."""
+SECOND_LOOK_SECONDS = 10.0
+"""Binance's lookups lag behind its matching engine, so one made as a stream starts can miss what
+happened just before."""
+RECONNECT_SECONDS = 1.0
+MAX_RECONNECT_SECONDS = 60.0
+
+logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True, slots=True)
+class _Feed:
+    """The running update stream, with one task per Account that it follows."""
+
+    updates: asyncio.Queue[VenueUpdate]
+    tasks: dict[UUID, asyncio.Task[None]]
+
+
+class BinanceRoute:
+    def __init__(self, testnet: BinanceTestnet, accounts: AccountReader) -> None:
+        self._testnet = testnet
+        self._accounts = accounts
+        self._started_at = time.monotonic()
+        self._unsettled: dict[VenueOrderRef, float] = {}
+        """When each submit whose outcome is unknown was sent."""
+        self._feed: _Feed | None = None
+
+    async def submit(self, order: VenueOrder) -> None:
+        ref = order.ref
+        credentials = await self._accounts.credentials(ref.account_id)
+        self._follow(ref.account_id)
+        self._unsettled[ref] = time.monotonic()
+        try:
+            await self._testnet.place_order(credentials, order)
+        except RequestRefusedError as refusal:
+            del self._unsettled[ref]
+            raise VenueRejectedError(refusal.reason) from None
+        del self._unsettled[ref]
+
+    async def has_order(self, order: VenueOrder) -> bool:
+        credentials = await self._accounts.credentials(order.ref.account_id)
+        # A submit this gateway did not make was made before it started.
+        sent_at = self._unsettled.get(order.ref, self._started_at)
+        wait = sent_at + SETTLE_SECONDS - time.monotonic()
+        if await self._is_placed(credentials, order):
+            return True
+        if wait <= 0:
+            return False
+        await asyncio.sleep(wait)
+        return await self._is_placed(credentials, order)
+
+    async def cancel(self, ref: VenueOrderRef, symbol: Symbol) -> None:
+        credentials = await self._accounts.credentials(ref.account_id)
+        if not await self._testnet.cancel_order(credentials, symbol, ref.venue_client_order_id):
+            logger.info("Order %s: not open at the testnet, so there is nothing to cancel", ref)
+
+    async def updates(self) -> AsyncIterator[VenueUpdate]:
+        """Follow each Account from the first time it has an open Order.
+
+        Whatever a stream missed is looked up when it starts, for the Orders that the gateway's
+        database still has as open.
+        """
+        feed = _Feed(asyncio.Queue(), {})
+        self._feed = feed
+        try:
+            for account_id in await self._accounts.with_open_orders(Venue.BINANCE_TESTNET):
+                self._follow(account_id)
+            while True:
+                yield await feed.updates.get()
+        finally:
+            self._feed = None
+            for task in feed.tasks.values():
+                task.cancel()
+            await asyncio.gather(*feed.tasks.values(), return_exceptions=True)
+
+    async def balances(self, account_id: UUID) -> dict[str, Decimal]:
+        """Everything the Account holds at the testnet per Asset, free or locked."""
+        return await self._testnet.balances(await self._accounts.credentials(account_id))
+
+    async def trade_history(self, account_id: UUID, symbol: Symbol) -> dict[str, Trade]:
+        """The testnet's record of the trades since its last Venue reset, by Venue fill ID."""
+        credentials = await self._accounts.credentials(account_id)
+        trades = await self._testnet.trades(credentials, symbol)
+        return {_venue_fill_id(trade): trade for trade in trades}
+
+    async def _is_placed(self, credentials: VenueCredentials, order: VenueOrder) -> bool:
+        ref = order.ref
+        found = await self._testnet.find_order(credentials, order.symbol, ref.venue_client_order_id)
+        return found is not None
+
+    def _follow(self, account_id: UUID) -> None:
+        # Without a feed there is nothing to do: the next one starts with every open Order.
+        if self._feed is not None and account_id not in self._feed.tasks:
+            self._feed.tasks[account_id] = asyncio.create_task(
+                self._follow_account(account_id, self._feed.updates),
+                name=f"follow Account {account_id} at the testnet",
+            )
+
+    async def _follow_account(self, account_id: UUID, updates: asyncio.Queue[VenueUpdate]) -> None:
+        delay = RECONNECT_SECONDS
+        while True:
+            started_at = time.monotonic()
+            try:
+                await self._follow_stream(account_id, updates)
+                logger.info("Account %s: its testnet stream ended; reconnecting", account_id)
+            except (VenueUnavailableError, RequestRefusedError) as error:
+                logger.warning(
+                    "Account %s: its testnet stream failed (%s); reconnecting", account_id, error
+                )
+            except Exception:
+                logger.exception("Account %s: following the testnet failed", account_id)
+            if time.monotonic() - started_at > MAX_RECONNECT_SECONDS:
+                delay = RECONNECT_SECONDS
+            await asyncio.sleep(delay)
+            delay = min(delay * 2, MAX_RECONNECT_SECONDS)
+
+    async def _follow_stream(self, account_id: UUID, updates: asyncio.Queue[VenueUpdate]) -> None:
+        credentials = await self._accounts.credentials(account_id)
+        async with self._testnet.execution_reports(credentials) as reports:
+            # In this order, so that nothing falls between the two. What both report is recorded
+            # once.
+            await self._catch_up(account_id, credentials, updates)
+            streamed: dict[str, Decimal] = {}  # The quantity filled on this stream, per order.
+            second_look = asyncio.create_task(self._look_again(account_id, credentials, updates))
+            try:
+                async for report in reports:
+                    is_missing_fills = _count(streamed, report)
+                    for update in await self._reported_updates(
+                        account_id, credentials, report, is_missing_fills=is_missing_fills
+                    ):
+                        updates.put_nowait(update)
+            finally:
+                second_look.cancel()
+
+    async def _look_again(
+        self, account_id: UUID, credentials: VenueCredentials, updates: asyncio.Queue[VenueUpdate]
+    ) -> None:
+        while True:
+            await asyncio.sleep(SECOND_LOOK_SECONDS)
+            try:
+                await self._catch_up(account_id, credentials, updates)
+            except Exception:
+                logger.exception("Account %s: its second look failed; repeating it", account_id)
+            else:
+                return
+
+    async def _catch_up(
+        self, account_id: UUID, credentials: VenueCredentials, updates: asyncio.Queue[VenueUpdate]
+    ) -> None:
+        """Report where each of the Account's open Orders is now, with every fill it has had."""
+        for order in await self._accounts.open_orders(account_id):
+            ref = order.ref
+            found = await self._testnet.find_order(
+                credentials, order.symbol, ref.venue_client_order_id
+            )
+            if found is None:
+                # Send recovery deals with an Order that was never placed.
+                logger.info("Order %s: the testnet does not have it", ref)
+                continue
+            missed: list[VenueUpdate] = [AcceptanceReported(ref)]
+            if found.executed_quantity:
+                missed += await self._fills(
+                    credentials, ref, order.symbol, found.order_id, found.executed_quantity
+                )
+            is_immediate = order.time_in_force is TimeInForce.IOC
+            missed += _end(ref, found.status, found.expiry_reason, is_immediate=is_immediate)
+            for update in missed:
+                updates.put_nowait(update)
+
+    async def _reported_updates(
+        self,
+        account_id: UUID,
+        credentials: VenueCredentials,
+        report: ExecutionReport,
+        *,
+        is_missing_fills: bool,
+    ) -> list[VenueUpdate]:
+        ref = VenueOrderRef(account_id, report.canceled_client_order_id or report.client_order_id)
+        if report.execution_type == "NEW":
+            return [AcceptanceReported(ref)]
+        trade = report.trade()
+        end = _end(ref, report.status, report.expiry_reason, is_immediate=report.is_immediate)
+        if is_missing_fills and (end or report.status == "FILLED"):
+            # The last chance for a fill that was missed: a final Order is never looked up again.
+            fills = await self._fills(
+                credentials, ref, report.symbol, report.order_id, report.cumulative_quantity
+            )
+            return [*fills, *end]
+        return [*([_fill(ref, trade)] if trade else []), *end]
+
+    async def _fills(
+        self,
+        credentials: VenueCredentials,
+        ref: VenueOrderRef,
+        symbol: str,
+        order_id: int,
+        filled_quantity: Decimal,
+    ) -> list[VenueUpdate]:
+        trades = await self._testnet.trades(credentials, symbol, order_id=order_id)
+        if sum(trade.quantity for trade in trades) < filled_quantity:
+            raise VenueUnavailableError("trades are missing from the trade history")
+        return [_fill(ref, trade) for trade in trades]
+
+
+def _count(streamed: dict[str, Decimal], report: ExecutionReport) -> bool:
+    """Add the report's fill to its order's, and say whether the stream lacks any before it."""
+    key = f"{report.symbol}-{report.order_id}"
+    fill = report.quantity if report.execution_type == "TRADE" else Decimal(0)
+    streamed[key] = streamed.get(key, Decimal(0)) + fill
+    return streamed[key] < report.cumulative_quantity
+
+
+def _fill(ref: VenueOrderRef, trade: Trade) -> FillReported:
+    return FillReported(
+        ref=ref,
+        venue_fill_id=_venue_fill_id(trade),
+        price=trade.price,
+        quantity=trade.quantity,
+        fee=trade.fee,
+        fee_asset=trade.fee_asset,
+        filled_at=trade.traded_at,
+    )
+
+
+def _venue_fill_id(trade: Trade) -> str:
+    """A trade ID is shared by both sides and other symbols, and may return after a Venue reset.
+
+    The order ID tells those apart, short of both returning together.
+    """
+    return f"{trade.symbol}-{trade.order_id}-{trade.id}"
+
+
+def _end(
+    ref: VenueOrderRef, status: str, expiry_reason: str | None, *, is_immediate: bool
+) -> list[VenueUpdate]:
+    match status:
+        case "CANCELED":
+            return [CancelReported(ref)]
+        case "EXPIRED" | "EXPIRED_IN_MATCH" if is_immediate:
+            return [ExpiryReported(ref)]
+        case "EXPIRED" | "EXPIRED_IN_MATCH":
+            # Expired is for IOC remainders. This is the Venue ending a resting Order.
+            return [CancelReported(ref, f"ended by the Venue: {expiry_reason or status}")]
+    return []

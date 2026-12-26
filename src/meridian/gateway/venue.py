@@ -66,6 +66,13 @@ class VenueOrder:
 
 
 @dataclass(frozen=True, slots=True)
+class AcceptanceReported:
+    """The Venue holds the Order. Only needed for a submit whose acknowledgement was lost."""
+
+    ref: VenueOrderRef
+
+
+@dataclass(frozen=True, slots=True)
 class FillReported:
     ref: VenueOrderRef
     venue_fill_id: str
@@ -91,7 +98,7 @@ class ExpiryReported:
     ref: VenueOrderRef
 
 
-type VenueUpdate = FillReported | CancelReported | ExpiryReported
+type VenueUpdate = AcceptanceReported | FillReported | CancelReported | ExpiryReported
 
 
 class VenueRejectedError(Exception):
@@ -118,7 +125,7 @@ class VenueAdapter(Protocol):
         no earlier submit of it can still arrive. Raise when that is not certain.
         """
 
-    async def cancel(self, ref: VenueOrderRef) -> None:
+    async def cancel(self, ref: VenueOrderRef, symbol: Symbol) -> None:
         """Ask the Venue to cancel. Safe to repeat, and only a request: `updates` reports the end,
         in order with any fill that beat it."""
 

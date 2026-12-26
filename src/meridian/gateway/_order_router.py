@@ -11,6 +11,7 @@ from uuid import UUID
 
 import psycopg
 
+from meridian.gateway._account_reader import VENUE_ORDER_COLUMNS, venue_order
 from meridian.gateway._exposure import lock_exposure, save_exposure
 from meridian.gateway._order_status import (
     FINAL_STATUSES,
@@ -20,13 +21,12 @@ from meridian.gateway._order_status import (
 from meridian.gateway._outbox import record_new_fill, record_order_change
 from meridian.gateway.database import Connection, GatewayDatabase
 from meridian.gateway.venue import (
+    AcceptanceReported,
     CancelReported,
     ExpiryReported,
     FillReported,
-    OrderType,
     Side,
     Symbol,
-    TimeInForce,
     Venue,
     VenueAdapter,
     VenueOrder,
@@ -106,11 +106,11 @@ class OrderRouter:
         await self._finish_send(venue, ref, is_acknowledged)
         return is_acknowledged
 
-    async def cancel(self, venue: Venue, ref: VenueOrderRef) -> None:
+    async def cancel(self, venue: Venue, ref: VenueOrderRef, symbol: Symbol) -> None:
         """Pass on a saved cancel request. A failure is logged; the caller may ask again."""
         try:
             async with asyncio.timeout(VENUE_TIMEOUT_SECONDS):
-                await self._adapters[venue].cancel(ref)
+                await self._adapters[venue].cancel(ref, symbol)
         except Exception:
             logger.exception("Order %s: its cancel request failed", ref)
 
@@ -164,23 +164,23 @@ class OrderRouter:
     async def _finish_send(self, venue: Venue, ref: VenueOrderRef, is_acknowledged: bool) -> None:
         async def finish() -> None:
             # A cancel requested mid-send may have reached the Venue before the Order did.
-            if await self._save_send(ref, is_acknowledged) is OrderStatus.PENDING_CANCEL:
-                await self.cancel(venue, ref)
+            order = await self._save_send(ref, is_acknowledged)
+            if order is not None and order.status is OrderStatus.PENDING_CANCEL:
+                await self.cancel(venue, ref, order.symbol)
 
         await _save_when_possible(ref, finish)
 
-    async def _save_send(self, ref: VenueOrderRef, is_acknowledged: bool) -> OrderStatus | None:
-        """Record an acknowledgement, if there was one, and return the Order's status."""
+    async def _save_send(self, ref: VenueOrderRef, is_acknowledged: bool) -> _OrderState | None:
+        """Record an acknowledgement, if there was one, and return the Order as it was before."""
         async with self._database.transaction(account_id=ref.account_id) as connection:
             order = await _lock_order(connection, ref)
             if order is None:
                 return None
             if is_acknowledged and order.status is OrderStatus.PENDING_SEND:
                 await _save(connection, ref, order, OrderStatus.ACCEPTED)
-                return OrderStatus.ACCEPTED
-            if is_acknowledged and not order.is_acknowledged:
+            elif is_acknowledged and not order.is_acknowledged:
                 await _mark_acknowledged(connection, ref, order)
-            return order.status
+            return order
 
     async def _reject(self, ref: VenueOrderRef, reason: str) -> None:
         async with self._database.transaction(account_id=ref.account_id) as connection:
@@ -199,6 +199,9 @@ class OrderRouter:
             await asyncio.sleep(RETRY_SECONDS)
 
     async def _record(self, venue: Venue, update: VenueUpdate) -> None:
+        if isinstance(update, AcceptanceReported):
+            await self._record_acceptance(venue, update.ref)
+            return
         async with self._database.transaction(account_id=update.ref.account_id) as connection:
             order = await _lock_order(connection, update.ref)
             if order is None:
@@ -213,6 +216,12 @@ class OrderRouter:
                     )
                 case ExpiryReported():
                     await _record_end(connection, update.ref, order, OrderStatus.EXPIRED)
+
+    async def _record_acceptance(self, venue: Venue, ref: VenueOrderRef) -> None:
+        async with self._database.transaction(account_id=ref.account_id) as connection:
+            order = await _lock_order(connection, ref)
+        if order is not None and not order.is_acknowledged:
+            await self._finish_send(venue, ref, is_acknowledged=True)
 
 
 async def _save_when_possible(subject: object, save: Callable[[], Awaitable[None]]) -> None:
@@ -232,26 +241,15 @@ async def _save_when_possible(subject: object, save: Callable[[], Awaitable[None
 
 async def _read_unacknowledged(connection: Connection, account_id: UUID) -> list[VenueOrder]:
     cursor = await connection.execute(
-        """
-        SELECT venue_client_order_id, symbol, side, type, time_in_force, price, quantity FROM orders
+        f"""
+        SELECT {VENUE_ORDER_COLUMNS} FROM orders
         WHERE account_id = %s AND acknowledged_at IS NULL
           AND status IN ('PENDING_SEND', 'PENDING_CANCEL')
         ORDER BY created_at, id
         """,
         (account_id,),
     )
-    return [
-        VenueOrder(
-            ref=VenueOrderRef(account_id, row["venue_client_order_id"]),
-            symbol=Symbol(row["symbol"]),
-            side=Side(row["side"]),
-            type=OrderType(row["type"]),
-            time_in_force=TimeInForce(row["time_in_force"]),
-            price=row["price"],
-            quantity=row["quantity"],
-        )
-        for row in await cursor.fetchall()
-    ]
+    return [venue_order(account_id, row) for row in await cursor.fetchall()]
 
 
 async def _lock_order(connection: Connection, ref: VenueOrderRef) -> _OrderState | None:
