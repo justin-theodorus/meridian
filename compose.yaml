@@ -7,6 +7,12 @@ x-gateway-image: &gateway-image
     context: .
     dockerfile: deploy/gateway.Dockerfile
 
+x-ledger-image: &ledger-image
+  image: meridian-ledger
+  build:
+    context: .
+    dockerfile: deploy/ledger.Dockerfile
+
 x-redpanda-image: &redpanda-image
   image: redpandadata/redpanda:v26.3.2
 
@@ -110,6 +116,43 @@ services:
     depends_on:
       redpanda: { condition: service_healthy }
 
+  # The Ledger's own database (ADR 0002).
+  ledger-db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ledger
+      POSTGRES_USER: ledger_owner
+      POSTGRES_PASSWORD: ${LEDGER_OWNER_PASSWORD:?see .env.example}
+      LEDGER_APP_PASSWORD: ${LEDGER_APP_PASSWORD:?see .env.example}
+    volumes:
+      - ledger-db:/var/lib/postgresql/data
+      - ./deploy/ledger-db:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "ledger_owner", "-d", "ledger"]
+      interval: 2s
+      retries: 30
+
+  ledger-migrate:
+    <<: *ledger-image
+    command: ["meridian-ledger", "migrate"]
+    environment:
+      MERIDIAN_LEDGER_OWNER_DATABASE_URL: postgresql://ledger_owner:${LEDGER_OWNER_PASSWORD}@ledger-db/ledger
+    depends_on:
+      ledger-db: { condition: service_healthy }
+
+  # Books every fill on the bus.
+  ledger:
+    <<: *ledger-image
+    # Also how it recovers: it stops on any failure and resumes where it was.
+    restart: unless-stopped
+    environment:
+      MERIDIAN_LEDGER_DATABASE_URL: postgresql://ledger_app:${LEDGER_APP_PASSWORD}@ledger-db/ledger
+      MERIDIAN_KAFKA_BOOTSTRAP_SERVERS: redpanda:9092
+    depends_on:
+      ledger-migrate: { condition: service_completed_successfully }
+      redpanda-topics: { condition: service_completed_successfully }
+
   # The Operator CLI: `docker compose run --rm gateway-cli create-user <username> --role user`.
   gateway-cli:
     <<: *gateway-image
@@ -122,4 +165,5 @@ services:
 
 volumes:
   gateway-db:
+  ledger-db:
   redpanda:
