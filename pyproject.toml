@@ -13,6 +13,7 @@ dependencies = []
 
 [project.scripts]
 meridian-gateway = "meridian.gateway.cli:main"
+meridian-ledger = "meridian.ledger.cli:main"
 
 [dependency-groups]
 backtest = ["polars>=2.2"]

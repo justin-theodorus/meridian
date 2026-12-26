@@ -1,0 +1,134 @@
+"""Posting rules: how a bus event becomes a Journal entry (ADR 0005).
+
+An amount is positive when the Asset moves into the Ledger account. So a holding account shows what
+the Account has and a fee account what it has paid, while a gain is negative in realized_pnl: it is
+the source of that much of the Asset.
+
+A Trading clearing account ends up holding minus the open position in a coin and, in the Quote
+asset, what the open positions cost. Realized P&L is taken out of it, which leaves it at zero once
+everything is sold.
+"""
+
+from dataclasses import dataclass
+from decimal import Decimal, localcontext
+
+from meridian.bus import BusEvent, Connection, FillEvent
+from meridian.ledger._average_cost import Holding, trade
+from meridian.ledger._scope import set_account_scope
+
+CREATED_BY = "ledger"
+
+ASSETS = {"BTCUSDT": ("BTC", "USDT"), "ETHUSDT": ("ETH", "USDT")}
+"""The coin and the Quote asset of each symbol."""
+
+# Exact for any product of two amounts the gateway can store.
+_PRECISION = 200
+
+
+@dataclass(frozen=True, slots=True)
+class _Posting:
+    kind: str
+    asset: str
+    amount: Decimal
+
+
+def book_event(connection: Connection, event: BusEvent) -> None:
+    """Book the event's effects in the caller's transaction, which must not have booked it yet."""
+    if not isinstance(event, FillEvent):
+        raise TypeError(f"the Ledger does not book {event.event_type} events")
+    _book_fill(connection, event)
+
+
+def _book_fill(connection: Connection, fill: FillEvent) -> None:
+    if fill.quantity <= 0 or fill.price <= 0:
+        raise ValueError(f"fill {fill.event_id} has no positive quantity and price")
+    set_account_scope(connection, fill.account_id)
+    bought = fill.quantity if fill.side == "BUY" else -fill.quantity
+    realized_pnl = _update_position(connection, fill, bought)
+    postings = _fill_postings(fill, bought, realized_pnl)
+    _write_entry(connection, fill, postings)
+
+
+def _fill_postings(fill: FillEvent, bought: Decimal, realized_pnl: Decimal) -> list[_Posting]:
+    coin, quote = ASSETS[fill.symbol]
+    with localcontext(prec=_PRECISION):
+        paid = bought * fill.price
+        postings = [
+            _Posting("holding", coin, bought),
+            _Posting("trading_clearing", coin, -bought),
+            _Posting("holding", quote, -paid),
+            _Posting("trading_clearing", quote, paid),
+            _Posting("trading_clearing", quote, realized_pnl),
+            _Posting("realized_pnl", quote, -realized_pnl),
+            _Posting("holding", fill.fee_asset, -fill.fee),
+            _Posting("fee", fill.fee_asset, fill.fee),
+        ]
+    return [posting for posting in postings if posting.amount]
+
+
+def _update_position(connection: Connection, fill: FillEvent, bought: Decimal) -> Decimal:
+    """Returns the realized P&L."""
+    key = (fill.account_id, fill.symbol)
+    connection.execute(
+        """
+        INSERT INTO positions (owner_account_id, symbol, quantity, cost) VALUES (%s, %s, 0, 0)
+        ON CONFLICT DO NOTHING
+        """,
+        key,
+    )
+    row = connection.execute(
+        """
+        SELECT quantity, cost FROM positions WHERE owner_account_id = %s AND symbol = %s FOR UPDATE
+        """,
+        key,
+    ).fetchone()
+    if row is None:
+        raise RuntimeError(f"the position in {fill.symbol} was not found")
+    after, realized_pnl = trade(Holding(row["quantity"], row["cost"]), bought, fill.price)
+    connection.execute(
+        """
+        UPDATE positions SET quantity = %s, cost = %s, updated_at = now()
+        WHERE owner_account_id = %s AND symbol = %s
+        """,
+        (after.quantity, after.cost, *key),
+    )
+    return realized_pnl
+
+
+def _write_entry(connection: Connection, fill: FillEvent, postings: list[_Posting]) -> None:
+    entry = connection.execute(
+        """
+        INSERT INTO journal_entries (owner_account_id, source_event_id, kind, venue, venue_fill_id,
+                                     created_by, occurred_at)
+        VALUES (%s, %s, 'fill', %s, %s, %s, %s) RETURNING id
+        """,
+        (
+            fill.account_id,
+            fill.event_id,
+            fill.venue,
+            fill.venue_fill_id,
+            CREATED_BY,
+            fill.filled_at,
+        ),
+    ).fetchone()
+    if entry is None:
+        raise RuntimeError(f"the Journal entry for {fill.event_id} was not written")
+    with connection.cursor() as cursor:
+        cursor.executemany(
+            """
+            INSERT INTO ledger_accounts (owner_account_id, kind, asset) VALUES (%s, %s, %s)
+            ON CONFLICT DO NOTHING
+            """,
+            sorted({(fill.account_id, posting.kind, posting.asset) for posting in postings}),
+        )
+        cursor.executemany(
+            """
+            INSERT INTO postings (entry_id, ledger_account_id, owner_account_id, asset, amount)
+            SELECT %s, id, owner_account_id, asset, %s FROM ledger_accounts
+            WHERE owner_account_id = %s AND kind = %s AND asset = %s
+            """,
+            [
+                (entry["id"], posting.amount, fill.account_id, posting.kind, posting.asset)
+                for posting in postings
+            ],
+        )
