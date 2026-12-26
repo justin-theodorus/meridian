@@ -83,6 +83,5 @@ async def _read_exposures(connection: Connection, account_id: UUID) -> dict[str,
     return {
         each.symbol.value: Exposure(each.position_qty, each.open_buy_qty, each.open_sell_qty)
         for each in await read_exposures(connection, account_id)
-        # A symbol whose every Order was rejected has a row too.
-        if each.last_fill_price is not None or each.open_buy_qty or each.open_sell_qty
+        if not each.is_unused
     }

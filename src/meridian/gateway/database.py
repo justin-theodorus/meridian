@@ -9,9 +9,13 @@ from psycopg import AsyncConnection
 from psycopg.rows import DictRow, dict_row
 from psycopg_pool import AsyncConnectionPool
 
+from meridian.gateway._account_changes import AccountChanges
 from meridian.postgres import ROLE_ESCAPES_ISOLATION
 
-type Connection = AsyncConnection[DictRow]
+
+class Connection(AsyncConnection[DictRow]):
+    changed_account_id: UUID | None = None
+    """The Account that the current transaction has recorded events for, if any."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -39,10 +43,11 @@ class GatewayDatabase:
     def __init__(self, url: str) -> None:
         self._pool: AsyncConnectionPool[Connection] = AsyncConnectionPool(
             url,
-            connection_class=AsyncConnection[DictRow],
+            connection_class=Connection,
             kwargs={"row_factory": dict_row},
             open=False,
         )
+        self.changes = AccountChanges()
 
     async def open(self) -> None:
         await self._pool.open(wait=True)
@@ -70,30 +75,46 @@ class GatewayDatabase:
         user_id: UUID | None = None,
         account_id: UUID | None = None,
         api_key_hash: bytes | None = None,
+        is_snapshot: bool = False,
     ) -> AsyncIterator[Connection]:
         """Run one transaction that sees only the rows its scope allows.
 
-        With no scope it sees no Account-scoped rows at all.
+        With no scope it sees no Account-scoped rows at all. With `is_snapshot` it only reads, and
+        everything it reads is as of one moment.
         """
-        async with self._pool.connection() as connection:
-            await _set_scope(
-                connection, user_id=user_id, account_id=account_id, api_key_hash=api_key_hash
-            )
-            yield connection
+        changed_account_id: UUID | None = None
+        try:
+            async with self._pool.connection() as connection:
+                connection.changed_account_id = None
+                if is_snapshot:
+                    await connection.execute(
+                        "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"
+                    )
+                await _set_scope(
+                    connection, user_id=user_id, account_id=account_id, api_key_hash=api_key_hash
+                )
+                yield connection
+                changed_account_id = connection.changed_account_id
+        finally:
+            # Also after a failed commit, which may have gone through all the same.
+            if changed_account_id is not None:
+                self.changes.announce(changed_account_id)
 
     @asynccontextmanager
     async def account_transaction(
-        self, principal: Principal, account_id: UUID
+        self, principal: Principal, account_id: UUID, *, is_snapshot: bool = False
     ) -> AsyncIterator[Connection]:
         """Run one transaction scoped to a single Account the caller may address."""
         match principal:
             case ApiKeyPrincipal():
                 if principal.account_id != account_id:
                     raise AccountNotFoundError
-                async with self.transaction(account_id=account_id) as connection:
+                async with self.transaction(
+                    account_id=account_id, is_snapshot=is_snapshot
+                ) as connection:
                     yield connection
             case SessionPrincipal(user_id=user_id):
-                async with self.transaction(user_id=user_id) as connection:
+                async with self.transaction(user_id=user_id, is_snapshot=is_snapshot) as connection:
                     owned = await connection.execute(
                         "SELECT 1 FROM accounts WHERE id = %s AND user_id = %s",
                         (account_id, user_id),

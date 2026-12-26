@@ -2,9 +2,11 @@
 
 from typing import Annotated, cast
 
-from fastapi import Depends, HTTPException, Request, status
+from fastapi import Depends, HTTPException, Request, WebSocket, status
+from fastapi.requests import HTTPConnection
 from fastapi.security import APIKeyCookie, HTTPBearer
 from fastapi.security.http import HTTPAuthorizationCredentials
+from fastapi.security.utils import get_authorization_scheme_param
 
 from meridian.gateway._credentials import hash_token
 from meridian.gateway.database import (
@@ -20,7 +22,7 @@ _session_cookie = APIKeyCookie(name=SESSION_COOKIE, auto_error=False)
 _bearer = HTTPBearer(description="An Account's API key", auto_error=False)
 
 
-def get_database(request: Request) -> GatewayDatabase:
+def get_database(request: HTTPConnection) -> GatewayDatabase:
     return cast(GatewayDatabase, request.app.state.database)
 
 
@@ -34,13 +36,8 @@ async def authenticate(
     session_token: SessionToken,
     bearer: Annotated[HTTPAuthorizationCredentials | None, Depends(_bearer)],
 ) -> Principal:
-    principal: Principal | None = None
-    # A request that presents an API key is never upgraded to a session by a cookie next to it.
-    if "authorization" in request.headers:
-        if bearer is not None:
-            principal = await _find_api_key(database, bearer.credentials)
-    elif session_token is not None:
-        principal = await _find_session(database, session_token)
+    api_key = None if bearer is None else bearer.credentials
+    principal = await _find_principal(database, request, api_key, session_token)
     if principal is None:
         raise HTTPException(
             status.HTTP_401_UNAUTHORIZED,
@@ -48,6 +45,30 @@ async def authenticate(
             headers={"WWW-Authenticate": "Bearer"},
         )
     return principal
+
+
+async def authenticate_websocket(
+    websocket: WebSocket, database: GatewayDatabase
+) -> Principal | None:
+    """Who opened the WebSocket, or None if its credentials are not, or no longer, valid."""
+    # FastAPI's security schemes work only on HTTP requests.
+    scheme, secret = get_authorization_scheme_param(websocket.headers.get("authorization"))
+    api_key = secret if scheme.lower() == "bearer" and secret else None
+    return await _find_principal(
+        database, websocket, api_key, websocket.cookies.get(SESSION_COOKIE)
+    )
+
+
+async def _find_principal(
+    database: GatewayDatabase,
+    connection: HTTPConnection,
+    api_key: str | None,
+    session_token: str | None,
+) -> Principal | None:
+    # A request that presents an API key is never upgraded to a session by a cookie next to it.
+    if "authorization" in connection.headers:
+        return None if api_key is None else await _find_api_key(database, api_key)
+    return None if session_token is None else await _find_session(database, session_token)
 
 
 async def _find_api_key(database: GatewayDatabase, secret: str) -> ApiKeyPrincipal | None:

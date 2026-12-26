@@ -5,7 +5,7 @@ from fastapi import FastAPI, Request, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
-from meridian.gateway import _accounts, _api_keys, _ledger_reads, _orders, _risk, _sessions
+from meridian.gateway import _accounts, _api_keys, _ledger_reads, _orders, _risk, _sessions, _stream
 from meridian.gateway._account_reader import AccountReader
 from meridian.gateway._binance_route import BinanceRoute
 from meridian.gateway._credentials import (
@@ -91,6 +91,7 @@ def create_app(
     app.include_router(_orders.router)
     app.include_router(_ledger_reads.router)
     app.include_router(_risk.router)
+    app.include_router(_stream.router)
     app.add_api_route("/healthz", _health, include_in_schema=False)
     return app
 

@@ -89,3 +89,4 @@ async def _append(connection: Connection, topic: Topic, event: BusEvent) -> None
         "INSERT INTO outbox (event_id, account_id, topic, payload) VALUES (%s, %s, %s, %s)",
         (event.event_id, event.account_id, topic.value, encode_event(event)),
     )
+    connection.changed_account_id = event.account_id

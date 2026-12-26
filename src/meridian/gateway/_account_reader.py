@@ -22,10 +22,9 @@ from meridian.gateway.venue import (
 
 VENUE_ORDER_COLUMNS = "venue_client_order_id, symbol, side, type, time_in_force, price, quantity"
 
-
 QUOTE_ASSET = "USDT"
 """Of every symbol."""
-_OPEN = "status IN ('PENDING_SEND', 'ACCEPTED', 'PARTIALLY_FILLED', 'PENDING_CANCEL')"
+IS_OPEN = "status IN ('PENDING_SEND', 'ACCEPTED', 'PARTIALLY_FILLED', 'PENDING_CANCEL')"
 
 
 @dataclass(frozen=True, slots=True)
@@ -105,7 +104,7 @@ class AccountReader:
                 f"""
                 SELECT {VENUE_ORDER_COLUMNS} FROM orders
                 WHERE account_id = %(account_id)s AND acknowledged_at IS NOT NULL
-                  AND ({_OPEN} OR id IN (
+                  AND ({IS_OPEN} OR id IN (
                         SELECT order_id FROM fills
                         WHERE account_id = %(account_id)s AND recorded_at > (
                             SELECT max(granted_at) FROM venue_grants
@@ -138,7 +137,7 @@ class AccountReader:
                 f"""
                 SELECT {VENUE_ORDER_COLUMNS}, filled_quantity,
                        acknowledged_at IS NOT NULL AS is_acknowledged
-                FROM orders WHERE account_id = %s AND {_OPEN}
+                FROM orders WHERE account_id = %s AND {IS_OPEN}
                 """,
                 (account_id,),
             )
@@ -174,7 +173,7 @@ class AccountReader:
             cursor = await connection.execute(
                 f"""
                 SELECT {VENUE_ORDER_COLUMNS} FROM orders
-                WHERE account_id = %s AND {_OPEN}
+                WHERE account_id = %s AND {IS_OPEN}
                 ORDER BY created_at, id
                 """,
                 (account_id,),

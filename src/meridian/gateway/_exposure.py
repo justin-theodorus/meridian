@@ -92,19 +92,30 @@ class Exposure:
 
     def pnl(self, today: date, mid: Decimal | None) -> Decimal:
         """P&L realized on the Trading day `today`, plus unrealized P&L at `mid`."""
-        realized = _ZERO
+        with localcontext(prec=EXACT_PRECISION):
+            return self.realized_pnl(today) + self.unrealized_pnl(mid)
+
+    def realized_pnl(self, today: date) -> Decimal:
         # A Venue's clock may be slightly ahead, so its fills can already carry the next day.
         if self.trading_day is not None and self.trading_day >= today:
-            realized = self.realized_pnl_today
+            return self.realized_pnl_today
+        return _ZERO
+
+    def unrealized_pnl(self, mid: Decimal | None) -> Decimal:
         price = self.valuation_price(mid)
         if self.position_qty == 0 or price is None:
-            return realized
+            return _ZERO
         with localcontext(prec=EXACT_PRECISION):
-            return realized + (price - self.average_cost) * self.position_qty
+            return (price - self.average_cost) * self.position_qty
 
     def valuation_price(self, mid: Decimal | None) -> Decimal | None:
         """The Mid, or the Account's last fill price while there is none."""
         return self.last_fill_price if mid is None else mid
+
+    @property
+    def is_unused(self) -> bool:
+        """Whether every Order in the symbol was rejected, which leaves a row all the same."""
+        return self.last_fill_price is None and not self.open_buy_qty and not self.open_sell_qty
 
 
 _COLUMNS = """symbol, position_qty, open_buy_qty, open_sell_qty, average_cost, realized_pnl_today,
