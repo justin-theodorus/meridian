@@ -1,4 +1,4 @@
-"""The live Simulator with no sockets involved: commands onto the Tape, then into the engine."""
+"""The live Simulator with no sockets involved: commands onto the Tape, then into the engines."""
 
 import asyncio
 import contextlib
@@ -42,6 +42,7 @@ from meridian.simulator.messages import (
     OrderState,
     OrderUpdate,
     Progress,
+    SymbolProgress,
     UpdateBatch,
 )
 from meridian.simulator.tape_codec import (
@@ -220,7 +221,7 @@ class Simulator:
     def top_of_book(self, symbol: str) -> TopOfBookChanged | None:
         """The best bid and ask of Market liquidity, or None while there is no current book."""
         # Read first, so that the top is at least as new.
-        matched_to, _ = self._engine.progress
+        matched_to, _ = self._engine.progress.get(symbol, (0, 0))
         synced_at = self._synced_symbols.get(symbol)
         if synced_at is None or matched_to <= synced_at:
             return None
@@ -301,11 +302,13 @@ class Simulator:
 
     def progress(self) -> Progress:
         self._raise_if_failed()
-        matched_to, output_hash = self._engine.progress
         return Progress(
             tape_end=self._writer.next_offset,
-            matched_to=matched_to,
-            output_hash=f"{output_hash:016x}",
+            matched_to=self._engine.matched_to,
+            symbols={
+                symbol: SymbolProgress(matched_to=matched_to, output_hash=f"{output_hash:016x}")
+                for symbol, (matched_to, output_hash) in self._engine.progress.items()
+            },
         )
 
     # Onto the Tape, then into the engine

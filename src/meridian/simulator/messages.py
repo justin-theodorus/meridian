@@ -95,15 +95,26 @@ class UpdateBatch(BaseModel):
     any."""
 
 
+class SymbolProgress(BaseModel):
+    """How far one symbol's engine got through the Tape."""
+
+    matched_to: int
+    """Every record of the symbol below this Tape offset is matched."""
+    output_hash: str
+    """Hash of every event of the symbol up to there. A replay of the Tape to the same offset
+    repeats it."""
+
+
 class Progress(BaseModel):
-    """How far the engine got through the Tape. Caught up once `matched_to` equals `tape_end`."""
+    """How far the engines got through the Tape. Caught up once `matched_to` equals `tape_end`."""
 
     tape_end: int
     """The Tape offset the next record gets."""
     matched_to: int
-    """Every record below this Tape offset is matched."""
-    output_hash: str
-    """Hash of every event up to there. A replay of the Tape to the same offset repeats it."""
+    """Every record below this Tape offset is matched, whatever its symbol."""
+    symbols: dict[str, SymbolProgress]
+    """Each symbol the Tape has a record of. There is no hash over all of them, because their
+    engines do not emit in one order."""
 
 
 class Balances(BaseModel):

@@ -1,7 +1,7 @@
 """Killing a live Simulator over and over while it trades, and checking what each restart rebuilds.
 
 After every kill the whole Tape is fed to an engine that never restarts. Whatever that engine emits,
-and the output hash it has at each Tape offset, is what the Simulator must have reported in every
+and the output hash each symbol has at each Tape offset, is what the Simulator must have reported in every
 one of its lives. Its book must be the one a restart rebuilds.
 """
 
@@ -36,7 +36,14 @@ from simulator_session import (
 )
 
 from meridian._core import TapeReader
-from meridian.engine import LiveEngine, OrderCanceled, OrderExpired, OrderFilled, QueueModel
+from meridian.engine import (
+    Engine,
+    LiveEngine,
+    OrderCanceled,
+    OrderExpired,
+    OrderFilled,
+    QueueModel,
+)
 from meridian.gateway.simulator_venue import SimulatorVenue
 from meridian.gateway.venue import (
     CancelReported,
@@ -78,6 +85,8 @@ SWEEPER = UUID(int=3)
 SWEEPS = ((Side.BUY, "1000"), (Side.SELL, "1"))
 SWEEP_QUANTITY = "1000000"
 
+HASH_OF_NO_EVENTS = f"{Engine().output_hash:016x}"
+
 _EPOCH = datetime.fromtimestamp(0, UTC)
 
 
@@ -97,7 +106,7 @@ class TapeEngine:
         try:
             engine = LiveEngine(tape, ignored)
             try:
-                yield cls(engine, engine.progress[0], list(engine.take_events()))
+                yield cls(engine, engine.matched_to, list(engine.take_events()))
             finally:
                 engine.stop()
         finally:
@@ -108,20 +117,23 @@ class TapeEngine:
         self.engine.push(offset, timestamp_ns, record_type, payload)
         self.tape_end = offset + 1
 
-    def output_hash(self) -> str:
-        """Wait until everything pushed is matched."""
-        while (progress := self.engine.progress)[0] < self.tape_end:
-            self.events += self.engine.take_events()  # Raises if the engine failed.
+    def output_hashes(self) -> dict[str, str]:
+        """By symbol, once everything pushed is matched."""
+        while self.engine.matched_to < self.tape_end:
+            self.events += self.engine.take_events()  # Raises if an engine failed.
             time.sleep(0)
         self.events += self.engine.take_events()
-        return f"{progress[1]:016x}"
+        return {
+            symbol: f"{output_hash:016x}"
+            for symbol, (_, output_hash) in self.engine.progress.items()
+        }
 
     def sweep(self) -> list[tuple[int, int, object]]:
         """Trade through the whole book, which spoils the engine for anything else.
 
         The fills name every price, size, resting order and Queue estimate in it.
         """
-        self.output_hash()
+        self.output_hashes()
         self.events.clear()
         for symbol in Symbol:
             for side, price in SWEEPS:
@@ -136,7 +148,7 @@ class TapeEngine:
                 )
                 self.push(order_id, 0, *encode_order_command(sweep))
                 self.push(self.tape_end, 0, *encode_order_command(CancelCommand(symbol, order_id)))
-        self.output_hash()
+        self.output_hashes()
         return self.events
 
 
@@ -146,8 +158,8 @@ class Witness:
     def __init__(self, tape: Path, empty_tape: Path) -> None:
         self._tape = tape
         self._empty_tape = empty_tape
-        self.hashes: dict[int, str] = {}
-        """The output hash by the Tape offset up to which it was reported."""
+        self.hashes: dict[int, dict[str, str]] = {}
+        """The output hash of each symbol by the Tape offset up to which it was reported."""
         self.acknowledged: set[VenueOrderRef] = set()
         self.orders: dict[int, VenueOrderRef] = {}
         self.updates: list[VenueUpdate] = []
@@ -155,16 +167,18 @@ class Witness:
         self.tape_end = 0
         self._tape_checksum = 0
 
-    def heard(self, tape_offset: int, output_hash: str) -> None:
-        known = self.hashes.setdefault(tape_offset, output_hash)
-        assert known == output_hash, f"the output hash at Tape offset {tape_offset} changed"
+    def heard(self, symbol: str, tape_offset: int, output_hash: str) -> None:
+        known = self.hashes.setdefault(tape_offset, {}).setdefault(symbol, output_hash)
+        assert known == output_hash, (
+            f"the output hash of {symbol} at Tape offset {tape_offset} changed"
+        )
 
     def check(self, updates: list[VenueUpdate]) -> None:
         """Check a dead Simulator's Tape against the updates it sent and all hashes so far."""
         with TapeEngine.on(self._empty_tape) as uncrashed, TapeEngine.on(self._tape) as rebuilt:
             self._feed(uncrashed)
             assert rebuilt.tape_end == uncrashed.tape_end
-            assert rebuilt.output_hash() == uncrashed.output_hash()
+            assert rebuilt.output_hashes() == uncrashed.output_hashes()
             assert rebuilt.events == uncrashed.events
             self.updates = self._as_updates(uncrashed.events)
             assert updates == self.updates[: len(updates)]
@@ -183,7 +197,12 @@ class Witness:
                 )
             tape_end = offset + 1
             if tape_end in self.hashes:
-                self.heard(tape_end, uncrashed.output_hash())
+                output_hashes = uncrashed.output_hashes()
+                for symbol, heard in self.hashes[tape_end].items():
+                    # A symbol can be heard of just before its first record is matched.
+                    assert output_hashes.get(symbol, HASH_OF_NO_EVENTS) == heard, (
+                        f"the output hash of {symbol} at Tape offset {tape_end} is not the Tape's"
+                    )
             checksum = zlib.crc32(b"%d %d" % (timestamp_ns, record_type), checksum)
             checksum = zlib.crc32(payload, checksum)
             if tape_end == self.tape_end:
@@ -303,7 +322,7 @@ class CrashLoop:
         self._witness.check(life.updates)
         self._updates = life.updates
 
-        self.report.hashes_compared = len(self._witness.hashes)
+        self.report.hashes_compared = sum(map(len, self._witness.hashes.values()))
         self.report.orders = len(self._witness.orders)
         self.report.fills = sum(isinstance(u, FillReported) for u in self._witness.updates)
         self.report.torn_tails = len(list(self._config.feed.tape_directory.glob("*.torn-*")))
@@ -459,7 +478,8 @@ class _Life:
     async def _progress(self) -> Progress:
         response = await self.session.http.get("/v1/progress")
         progress = Progress.model_validate_json(response.raise_for_status().content)
-        self.witness.heard(progress.matched_to, progress.output_hash)
+        for symbol, reached in progress.symbols.items():
+            self.witness.heard(symbol, reached.matched_to, reached.output_hash)
         return progress
 
 
