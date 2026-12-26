@@ -1,3 +1,4 @@
+import asyncio
 from collections.abc import AsyncIterator
 
 import pytest
@@ -5,8 +6,15 @@ from fastapi import BackgroundTasks, FastAPI
 from fastapi.responses import StreamingResponse
 from fastapi.testclient import TestClient
 from prometheus_client import REGISTRY
+from starlette.types import Message, Receive, Scope, Send
 
-from meridian.telemetry import HttpTelemetry, order_traceparent, span, telemetry
+from meridian.telemetry import (
+    HttpTelemetry,
+    current_traceparent,
+    order_traceparent,
+    span,
+    telemetry,
+)
 
 SUBMIT = f"00-{'a' * 32}-{'1' * 16}-01"
 SAME_TRACE = f"00-{'a' * 32}-{'2' * 16}-01"
@@ -66,6 +74,26 @@ def test_health_checks_are_not_counted(client: TestClient) -> None:
     client.get("/healthz")
 
     assert requests("GET", "/healthz", 200) == 0
+
+
+def test_request_started_from_another_requests_context_gets_its_own_trace() -> None:
+    seen: list[str | None] = []
+
+    async def app(scope: Scope, receive: Receive, send: Send) -> None:
+        seen.append(current_traceparent())
+
+    async def receive() -> Message:
+        raise AssertionError("the app reads no body")
+
+    async def send(message: Message) -> None:
+        raise AssertionError("the app sends no response")
+
+    # As uvicorn does for a pipelined request.
+    with span("earlier request", parent=SUBMIT):
+        scope = {"type": "http", "method": "GET", "path": "/"}
+        asyncio.run(HttpTelemetry(app)(scope, receive, send))
+
+    assert seen == [None]
 
 
 @pytest.mark.parametrize(

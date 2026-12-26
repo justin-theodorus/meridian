@@ -49,6 +49,7 @@ class HttpTelemetry:
         status = _FIRST_SERVER_ERROR
         is_finished = False
 
+        # Never the current context: uvicorn runs a pipelined request in that of the one before.
         request_span = start_span(method, kind=SpanKind.SERVER)
 
         def finish() -> None:

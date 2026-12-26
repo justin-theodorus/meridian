@@ -46,8 +46,12 @@ def start_span(
     parent: str | None = None,
     attributes: Mapping[str, str] | None = None,
 ) -> Span:
-    """Start a span that the caller ends, without making it the current one."""
-    return _tracer.start_span(name, context=_context_of(parent), kind=kind, attributes=attributes)
+    """Start a span that the caller ends, without making it the current one.
+
+    Without a `parent` it starts a trace, whatever the current span is.
+    """
+    context = _context_of(parent) or Context()
+    return _tracer.start_span(name, context=context, kind=kind, attributes=attributes)
 
 
 def describe_span(**ids: object) -> None:

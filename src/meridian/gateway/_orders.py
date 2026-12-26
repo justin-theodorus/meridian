@@ -233,7 +233,6 @@ async def cancel_order(
     background: BackgroundTasks,
 ) -> Order:
     """Ask the Venue to cancel the Order, which stays PENDING_CANCEL until the Venue confirms."""
-    describe_span(account_id=account_id, order_id=order_id)
     async with database.account_transaction(caller, account_id) as connection:
         venue, _ = await _venue_and_time(connection, account_id)
         cursor = connection.cursor(row_factory=class_row(Order))
@@ -244,6 +243,7 @@ async def cancel_order(
         current = await cursor.fetchone()
         if current is None:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "Order not found")
+        describe_span(account_id=account_id, order_id=order_id)
         check_transition(order_id, current.status, OrderStatus.PENDING_CANCEL)
         order_router.require_connected(venue)
         await cursor.execute(
