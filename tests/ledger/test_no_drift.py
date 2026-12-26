@@ -1,5 +1,6 @@
-"""Whatever the bus does to a random stream of fills, the books match the Venue's (LG-10)."""
+"""Whatever the Venue and the bus do to an Account, the books match the Venue's (LG-10)."""
 
+from dataclasses import dataclass
 from decimal import Decimal
 from fractions import Fraction
 from uuid import UUID, uuid4
@@ -7,9 +8,10 @@ from uuid import UUID, uuid4
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-from meridian.bus import FillEvent
+from meridian.bus import BusEvent, FillEvent, VenueGrantEvent, VenueResetEvent
 
-from .service import LedgerService, fill
+from .service import LedgerService, fill, grant, reset
+from .service import periods as booked_periods
 
 SATOSHI = Decimal("0.00000001")
 ROUNDING = Fraction(1, 10**11)
@@ -36,28 +38,72 @@ def fills_of_one_order(draw: st.DrawFn, account_id: UUID) -> list[FillEvent]:
     ]
 
 
-@st.composite
-def fills_of_one_account(draw: st.DrawFn) -> list[FillEvent]:
-    orders = draw(st.lists(fills_of_one_order(uuid4()), min_size=1, max_size=5))
-    return [each for order in orders for each in order]
+@dataclass(frozen=True)
+class Period:
+    """What a Venue did to an Account between two Venue resets."""
+
+    opening: VenueGrantEvent | VenueResetEvent | None
+    fills: list[FillEvent]
 
 
 @st.composite
-def deliveries(draw: st.DrawFn) -> tuple[list[list[FillEvent]], list[FillEvent]]:
-    """Each Account's fills at the Venue, and what the bus delivers: repeated and in any order."""
-    accounts = draw(st.lists(fills_of_one_account(), min_size=1, max_size=3))
-    fills = [each for account in accounts for each in account]
-    repeated = draw(st.lists(st.sampled_from(fills), max_size=15))
-    return accounts, draw(st.permutations([*fills, *repeated]))
+def periods_of_one_account(draw: st.DrawFn) -> list[Period]:
+    """One period for an Account without a Venue grant, else one more than it has Venue resets."""
+    account_id = uuid4()
+    fills = st.lists(fills_of_one_order(account_id), max_size=4).map(
+        lambda orders: [each for order in orders for each in order]
+    )
+    if draw(st.booleans()):
+        return [Period(None, draw(fills))]
+    balances = st.dictionaries(
+        st.sampled_from(["USDT", "BTC", "ETH", "BNB"]),
+        amounts.map(lambda amount: f"{amount:f}"),
+        min_size=1,
+    )
+    openings = [grant(account_id, **draw(balances))] + [
+        reset(account_id, **draw(balances)) for _ in range(draw(st.integers(0, 2)))
+    ]
+    return [Period(opening, draw(fills)) for opening in openings]
 
 
-def venue_balances(fills: list[FillEvent]) -> dict[str, Decimal]:
-    balances: dict[str, Decimal] = {}
+@st.composite
+def deliveries(draw: st.DrawFn) -> tuple[list[list[Period]], list[BusEvent]]:
+    """Each Account's periods at the Venue, and what the bus delivers.
+
+    Accounts interleave, fills come in any order within their period, and any event is repeated at
+    any later point. A Venue grant or reset keeps its place, because the first deliveries of one
+    Account's events are in order and what a reset wipes depends on that.
+    """
+    accounts = draw(st.lists(periods_of_one_account(), min_size=1, max_size=3))
+    streams = [
+        iter([each for period in periods for each in in_any_order(draw, period)])
+        for periods in accounts
+    ]
+    turns = [
+        number
+        for number, periods in enumerate(accounts)
+        for period in periods
+        for _ in in_any_order(None, period)
+    ]
+    delivered = [next(streams[number]) for number in draw(st.permutations(turns))]
+    for repeated in draw(st.lists(st.sampled_from(delivered), max_size=15)) if delivered else []:
+        first = delivered.index(repeated)
+        delivered.insert(draw(st.integers(first + 1, len(delivered))), repeated)
+    return accounts, delivered
+
+
+def in_any_order(draw: st.DrawFn | None, period: Period) -> list[BusEvent]:
+    opening: list[BusEvent] = [] if period.opening is None else [period.opening]
+    return opening + (period.fills if draw is None else draw(st.permutations(period.fills)))
+
+
+def venue_balances(period: Period) -> dict[str, Decimal]:
+    balances = dict(period.opening.balances) if period.opening else {}
 
     def move(asset: str, amount: Decimal) -> None:
         balances[asset] = balances.get(asset, Decimal(0)) + amount
 
-    for each in fills:
+    for each in period.fills:
         sign = 1 if each.side == "BUY" else -1
         move(each.symbol.removesuffix("USDT"), sign * each.quantity)
         move("USDT", -sign * each.quantity * each.price)
@@ -68,23 +114,26 @@ def venue_balances(fills: list[FillEvent]) -> dict[str, Decimal]:
 
 @settings(max_examples=50, deadline=None)
 @given(deliveries())
-def test_books_match_the_venue_after_repeated_and_reordered_deliveries(
-    ledger: LedgerService, stream: tuple[list[list[FillEvent]], list[FillEvent]]
+def test_books_match_the_venue_after_resets_and_repeated_and_reordered_deliveries(
+    ledger: LedgerService, stream: tuple[list[list[Period]], list[BusEvent]]
 ) -> None:
     accounts, delivered = stream
 
     ledger.book(delivered)
 
-    for fills in accounts:
-        assert_books_match(ledger, fills)
-        booked = {each.event_id: each for each in delivered if each in fills}
-        assert_average_cost(ledger, list(booked.values()))
+    for periods in accounts:
+        events = [each for period in periods for each in in_any_order(None, period)]
+        if events:
+            account_id = events[0].account_id
+            assert_books_match(ledger, account_id, periods)
+            assert ledger.entry_count(account_id) == len(events)
+            booked = {each.event_id: each for each in delivered if each in events}
+            assert_average_cost(ledger, account_id, list(booked.values()))
 
 
-def assert_books_match(ledger: LedgerService, fills: list[FillEvent]) -> None:
-    account_id = fills[0].account_id
-    assert ledger.holdings(account_id) == venue_balances(fills)
-    assert ledger.entry_count(account_id) == len(fills)
+def assert_books_match(ledger: LedgerService, account_id: UUID, periods: list[Period]) -> None:
+    current = periods[-1]
+    assert without_zeros(ledger.holdings(account_id)) == without_zeros(venue_balances(current))
     unbalanced = ledger.query(
         """
         SELECT entry_id, asset, sum(amount) FROM postings WHERE owner_account_id = %s
@@ -96,17 +145,29 @@ def assert_books_match(ledger: LedgerService, fills: list[FillEvent]) -> None:
     for symbol, position in ledger.positions(account_id).items():
         assert position.quantity == sum(
             each.quantity if each.side == "BUY" else -each.quantity
-            for each in fills
+            for each in current.fills
             if each.symbol == symbol
         )
+    if current.opening is not None:
+        assert [sorted(fills) for _, _, fills in booked_periods(ledger, account_id)] == [
+            sorted(each.venue_fill_id for each in period.fills) for period in periods
+        ]
 
 
-def assert_average_cost(ledger: LedgerService, fills: list[FillEvent]) -> None:
+def without_zeros(balances: dict[str, Decimal]) -> dict[str, Decimal]:
+    return {asset: amount for asset, amount in balances.items() if amount}
+
+
+def assert_average_cost(ledger: LedgerService, account_id: UUID, booked: list[BusEvent]) -> None:
     """Work out Average cost and realized P&L again, in exact fractions and the order booked."""
     held: dict[str, Fraction] = {}
     average: dict[str, Fraction] = {}
     realized_pnl = Fraction(0)
-    for each in fills:
+    for each in booked:
+        if isinstance(each, VenueResetEvent):
+            held.clear()
+        if not isinstance(each, FillEvent):
+            continue
         before = held.get(each.symbol, Fraction(0))
         quantity, price = Fraction(each.quantity), Fraction(each.price)
         after = before + (quantity if each.side == "BUY" else -quantity)
@@ -120,12 +181,12 @@ def assert_average_cost(ledger: LedgerService, fills: list[FillEvent]) -> None:
             realized_pnl += (before - after) * (price - average[each.symbol])
         held[each.symbol] = after
 
-    account_id = fills[0].account_id
-    booked_pnl = ledger.balances(account_id)["USDT"].realized_pnl
+    quote = ledger.balances(account_id).get("USDT")
+    booked_pnl = quote.realized_pnl if quote else 0
     assert abs(Fraction(booked_pnl) - realized_pnl) < ROUNDING
     for symbol, position in ledger.positions(account_id).items():
         if position.average_cost is None:
-            assert held[symbol] == 0
+            assert held.get(symbol, 0) == 0
         else:
             # The cost is what gets rounded, so the error shrinks with the quantity.
             cost_error = (Fraction(position.average_cost) - average[symbol]) * held[symbol]
