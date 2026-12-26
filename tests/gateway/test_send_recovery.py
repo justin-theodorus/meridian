@@ -1,53 +1,22 @@
 """Send recovery: every test stops a gateway part way through a send, then starts another."""
 
 import time
-from collections.abc import Callable, Iterator
-from contextlib import AbstractContextManager, contextmanager
 
 import psycopg
 import pytest
-from fastapi.testclient import TestClient
 
 from meridian.gateway.venue import VenueOrder, VenueOrderRef, VenueRejectedError
 
-from .conftest import PASSWORD, GatewayDatabaseUrls
+from .conftest import GatewayDatabaseUrls, RunGateway
 from .fake_venue import TIMEOUT_SECONDS, DuplicateOrderError, FakeVenue
 from .killed_gateway import KillPoint, submit_and_kill
 from .saved_events import outbox
 from .trader import Trader
 
-type RunGateway = Callable[..., AbstractContextManager[list[Trader]]]
-
 
 @pytest.fixture(autouse=True)
 def _retry_quickly(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("meridian.gateway._order_router.RETRY_SECONDS", 0.01)
-
-
-@pytest.fixture
-def run_gateway(
-    start_gateway: Callable[[], AbstractContextManager[Callable[[], TestClient]]],
-    create_user: Callable[..., None],
-) -> RunGateway:
-    """Run a gateway for one trader per username, who keeps their Account between gateways."""
-    account_ids: dict[str, str] = {}
-
-    def trader(client: TestClient, username: str) -> Trader:
-        is_new = username not in account_ids
-        if is_new:
-            create_user(username)
-        client.post("/v1/sessions", json={"username": username, "password": PASSWORD})
-        if is_new:
-            created = client.post("/v1/accounts", json={"venue": "simulator"})
-            account_ids[username] = created.json()["id"]
-        return Trader(client, account_ids[username])
-
-    @contextmanager
-    def run(*usernames: str) -> Iterator[list[Trader]]:
-        with start_gateway() as new_client:
-            yield [trader(new_client(), username) for username in usernames or ("justin",)]
-
-    return run
 
 
 def wait_for_status(trader: Trader, ref: VenueOrderRef, status: str) -> None:

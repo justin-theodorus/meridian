@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
-# Start the stack in its own Compose project, use it as an Operator, a User and a Bot, relay an
-# event to the bus and a fill to the Ledger, read it back, and remove it again with its volumes.
+# Start the stack in its own Compose project on a fake Binance, use it as an Operator, a User and a
+# Bot, follow an Order's fill from the Simulator over the bus to the Ledger and back, and remove the
+# stack again with its volumes.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
 work=$(mktemp -d)
 export COMPOSE_PROJECT_NAME="meridian-smoke-$$"
+export COMPOSE_FILE=compose.yaml:deploy/smoke-test.compose.yaml
 GATEWAY_OWNER_PASSWORD=$(openssl rand -hex 24)
 GATEWAY_APP_PASSWORD=$(openssl rand -hex 24)
 GATEWAY_OPERATOR_PASSWORD=$(openssl rand -hex 24)
@@ -29,7 +31,7 @@ trap clean_up EXIT
 fail() { echo "smoke test: $1" >&2; exit 1; }
 field() { python3 -c 'import json, sys; print(json.load(sys.stdin)[sys.argv[1]])' "$1"; }
 
-docker compose up --build --detach --wait gateway gateway-relay ledger ledger-api
+docker compose up --build --detach --wait gateway gateway-relay simulator ledger ledger-api
 url="http://$(docker compose port gateway 8000)"
 password=$(openssl rand -hex 16)
 docker compose run --rm -T gateway-cli create-user smoke --role user <<<"$password"
@@ -46,13 +48,27 @@ as_bot() { curl --silent --output "$work/body" --write-out '%{http_code}' --head
 [ "$(as_bot "$account")" = 200 ] || fail "the API key could not address its own Account"
 [ "$(as_bot "$url/v1/accounts")" = 403 ] || fail "the API key could list Accounts"
 
-# The Simulator is not connected yet, so no Order can be placed: save an event the way the gateway does.
-save_event() {
-  docker compose exec -T gateway-db psql -U gateway_owner -d gateway -q -v ON_ERROR_STOP=1 -c "
-    INSERT INTO outbox (event_id, account_id, topic, payload)
-    VALUES (gen_random_uuid(), '$account_id', '$1', '$2')"
+# The Simulator refuses Orders until it has a book, so submit new ones until one is taken.
+submit_order() {
+  request "${json[@]}" --header "Idempotency-Key: smoke-$1" "$account/orders" --data \
+    '{"symbol":"BTCUSDT","side":"BUY","type":"LIMIT","price":"101","quantity":"0.1"}' | field id
 }
-save_event orders smoke
+order_status() {
+  request "$account/orders" | python3 -c '
+import json, sys
+print(next(order["status"] for order in json.load(sys.stdin) if order["id"] == sys.argv[1]))' "$1"
+}
+order_id=$(submit_order 0)
+for attempt in $(seq 60); do
+  order=$(order_status "$order_id")
+  case $order in
+    FILLED) break ;;
+    REJECTED) order_id=$(submit_order "$attempt") ;;
+  esac
+  sleep 1
+done
+[ "$order" = FILLED ] || fail "the Order did not fill: $(request "$account/orders")"
+
 unpublished() {
   docker compose exec -T gateway-db psql -U gateway_owner -d gateway -qtA -v ON_ERROR_STOP=1 \
     -c 'SELECT count(*) FROM outbox WHERE published_at IS NULL'
@@ -61,21 +77,11 @@ for _ in $(seq 30); do
   [ "$(unpublished)" != 0 ] || break
   sleep 1
 done
-[ "$(unpublished)" = 0 ] || fail "the relay did not publish the event"
-relayed=$(docker compose exec -T redpanda \
-  rpk topic consume orders --num 1 --offset start --format '%k %v')
-[ "$relayed" = "$account_id smoke" ] || fail "the bus delivered '$relayed'"
+[ "$(unpublished)" = 0 ] || fail "the relay did not publish the events"
+relayed=$(docker compose exec -T redpanda rpk topic consume fills --num 1 --offset start --format '%k %v')
+[ "${relayed%% *}" = "$account_id" ] || fail "the bus delivered '$relayed'"
+[ "$(field order_id <<<"${relayed#* }")" = "$order_id" ] || fail "the bus delivered '$relayed'"
 
-save_event fills "$(python3 - "$account_id" <<'EOF'
-import json, sys, uuid
-print(json.dumps({
-    "event_type": "fill_recorded", "event_id": str(uuid.uuid4()), "account_id": sys.argv[1],
-    "order_id": str(uuid.uuid4()), "symbol": "BTCUSDT", "side": "BUY", "venue": "simulator",
-    "venue_fill_id": "smoke", "price": "60000", "quantity": "0.1", "fee": "6",
-    "fee_asset": "USDT", "filled_at": "2026-01-01T00:00:00Z",
-}))
-EOF
-)"
 holdings() {
   docker compose exec -T ledger-db psql -U ledger_owner -d ledger -qtA -v ON_ERROR_STOP=1 -c "
     SELECT string_agg(asset || '=' || total, ' ' ORDER BY asset) FROM (
@@ -87,11 +93,11 @@ for _ in $(seq 30); do
   [ -z "$(holdings)" ] || break
   sleep 1
 done
-[ "$(holdings)" = "BTC=0.1 USDT=-6006" ] || fail "the Ledger booked '$(holdings)'"
+[ "$(holdings)" = "BTC=0.1 USDT=-10.1" ] || fail "the Ledger booked '$(holdings)'"
 
 [ "$(as_bot "$account/balances")" = 200 ] || fail "the balances could not be read: $(cat "$work/body")"
 held=$(python3 -c 'import json, sys; print(*(b["asset"] + "=" + b["holding"] for b in json.load(sys.stdin)))' <"$work/body")
-[ "$held" = "BTC=0.1 USDT=-6006" ] || fail "the gateway returned the balances '$held'"
+[ "$held" = "BTC=0.1 USDT=-10.1" ] || fail "the gateway returned the balances '$held'"
 [ "$(as_bot "$account/positions")" = 200 ] || fail "the positions could not be read: $(cat "$work/body")"
 position=$(python3 -c 'import json, sys; print(*(p["symbol"] + "=" + p["quantity"] for p in json.load(sys.stdin)))' <"$work/body")
 [ "$position" = "BTCUSDT=0.1" ] || fail "the gateway returned the positions '$position'"

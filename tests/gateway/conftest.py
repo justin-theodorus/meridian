@@ -1,6 +1,6 @@
 """Runs the gateway against a real Postgres, with one migrated database per test."""
 
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass
 from uuid import uuid4
@@ -12,7 +12,7 @@ from postgres_cluster import PostgresCluster
 from meridian.gateway import GatewaySettings, create_app
 from meridian.gateway.binance_testnet import BinanceTestnet
 from meridian.gateway.cli import main
-from meridian.gateway.venue import Venue
+from meridian.gateway.venue import Venue, VenueAdapter
 
 from .fake_binance import FakeBinance
 from .fake_marks import FakeMarks
@@ -22,6 +22,8 @@ from .trader import Trader
 PASSWORD = "correct horse battery staple"
 GATEWAY_URL = "https://gateway.test"
 MASTER_KEY = bytes(range(32))
+
+type RunGateway = Callable[..., AbstractContextManager[list[Trader]]]
 
 
 @dataclass(frozen=True)
@@ -105,8 +107,15 @@ def gateway_settings(database: GatewayDatabaseUrls) -> GatewaySettings:
 
 
 @pytest.fixture
+def venues(fake_venue: FakeVenue) -> Mapping[Venue, VenueAdapter]:
+    """The adapters that replace those of `start_gateway`'s gateway."""
+    return {Venue.SIMULATOR: fake_venue}
+
+
+@pytest.fixture
 def start_gateway(
     gateway_settings: GatewaySettings,
+    venues: Mapping[Venue, VenueAdapter],
     fake_venue: FakeVenue,
     binance_testnet: BinanceTestnet,
     fake_marks: FakeMarks,
@@ -120,7 +129,7 @@ def start_gateway(
     def start() -> Iterator[Callable[[], TestClient]]:
         app = create_app(
             gateway_settings,
-            {Venue.SIMULATOR: fake_venue},
+            venues,
             binance_testnet=binance_testnet,
             mark_source=fake_marks,
         )
@@ -140,6 +149,32 @@ def start_gateway(
             fake_venue.disconnect()
 
     return start
+
+
+@pytest.fixture
+def run_gateway(
+    start_gateway: Callable[[], AbstractContextManager[Callable[[], TestClient]]],
+    create_user: Callable[..., None],
+) -> RunGateway:
+    """Run a gateway for one trader per username, who keeps their Account between gateways."""
+    account_ids: dict[str, str] = {}
+
+    def trader(client: TestClient, username: str) -> Trader:
+        is_new = username not in account_ids
+        if is_new:
+            create_user(username)
+        client.post("/v1/sessions", json={"username": username, "password": PASSWORD})
+        if is_new:
+            created = client.post("/v1/accounts", json={"venue": "simulator"})
+            account_ids[username] = created.json()["id"]
+        return Trader(client, account_ids[username])
+
+    @contextmanager
+    def run(*usernames: str) -> Iterator[list[Trader]]:
+        with start_gateway() as new_client:
+            yield [trader(new_client(), username) for username in usernames or ("justin",)]
+
+    return run
 
 
 @pytest.fixture

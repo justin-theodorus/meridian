@@ -2,6 +2,7 @@ import os
 import re
 from dataclasses import dataclass, field
 from typing import Self
+from urllib.parse import urlsplit
 
 from meridian.environment import required_env
 
@@ -25,6 +26,16 @@ def _positive_int_from_env(name: str, default: int) -> int:
     return int(value)
 
 
+def _optional_url_from_env(name: str) -> str | None:
+    value = os.environ.get(name)
+    if value is None:
+        return None
+    url = urlsplit(value)
+    if url.scheme not in ("http", "https") or not url.hostname:
+        raise ValueError(f"{name} must be an http or https URL")
+    return value
+
+
 @dataclass(frozen=True, slots=True)
 class GatewaySettings:
     database_url: str = field(repr=False)
@@ -38,6 +49,9 @@ class GatewaySettings:
     submit_window_seconds: int = DEFAULT_SUBMIT_WINDOW_SECONDS
     ledger_url: str = DEFAULT_LEDGER_URL
     """The Ledger's internal read API."""
+    simulator_url: str | None = None
+    """The live Simulator, reached directly (ADR 0011). Without it, submits and cancels for
+    Simulator-routed Accounts are refused."""
 
     @classmethod
     def from_env(cls) -> Self:
@@ -55,4 +69,5 @@ class GatewaySettings:
                 "MERIDIAN_GATEWAY_SUBMIT_WINDOW_SECONDS", DEFAULT_SUBMIT_WINDOW_SECONDS
             ),
             ledger_url=os.environ.get("MERIDIAN_LEDGER_URL", DEFAULT_LEDGER_URL),
+            simulator_url=_optional_url_from_env("MERIDIAN_SIMULATOR_URL"),
         )
