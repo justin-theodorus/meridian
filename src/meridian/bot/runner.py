@@ -350,6 +350,7 @@ class _Bot:
                 price=fill.price,
                 quantity=fill.quantity,
                 remaining=remaining,
+                fee=fill.quote_fee,
             ),
             self,
         )
