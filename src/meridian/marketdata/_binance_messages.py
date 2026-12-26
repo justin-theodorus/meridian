@@ -2,7 +2,8 @@
 
 Formats: the diff-depth stream (`<symbol>@depth`), the trade stream (`<symbol>@trade`), either bare
 or inside a combined-stream envelope, and the REST depth snapshot (`GET /api/v3/depth`).
-Timestamps arrive in milliseconds.
+Timestamps arrive in milliseconds, or in microseconds on a connection opened with
+`timeUnit=MICROSECOND`, which is how Tardis has recorded Binance since 2025-02-28.
 """
 
 import json
@@ -11,11 +12,13 @@ from decimal import Decimal, InvalidOperation
 from meridian.marketdata._events import BookSnapshot, BookUpdate, PriceLevel, Side, Trade
 
 _NS_PER_MS = 1_000_000
+_NS_PER_US = 1_000
+# As milliseconds this is the year 5138, as microseconds 1973, so no real timestamp is ambiguous.
+_MIN_MICROSECOND_TIMESTAMP = 10**14
 
 # What the Tape can hold (see tape_codec), checked here so an update that cannot be recorded is
 # rejected whole and shows up as a Gap. Binance's own values have at most 8 decimal places.
 _MAX_INT = 2**63 - 1
-_MAX_TIME_MS = _MAX_INT // _NS_PER_MS
 _MAX_DECIMAL_PLACES = 8
 _MAX_DECIMAL = Decimal(_MAX_INT).scaleb(-_MAX_DECIMAL_PLACES)
 _MAX_SYMBOL_LENGTH = 50
@@ -56,7 +59,7 @@ def _book_update(message: _Message, receive_ts_ns: int) -> BookUpdate:
         raise BinanceMessageError(f"first update ID {first} is after final update ID {last}")
     return BookUpdate(
         symbol=_symbol(message),
-        exchange_ts_ns=_non_negative_int(message, "E", _MAX_TIME_MS) * _NS_PER_MS,
+        exchange_ts_ns=_timestamp_ns(message, "E"),
         receive_ts_ns=receive_ts_ns,
         first_venue_sequence=first,
         last_venue_sequence=last,
@@ -70,7 +73,7 @@ def _trade(message: _Message, receive_ts_ns: int) -> Trade:
         raise BinanceMessageError(f"'m' must be a boolean, got {buyer_is_maker!r}")
     return Trade(
         symbol=_symbol(message),
-        exchange_ts_ns=_non_negative_int(message, "T", _MAX_TIME_MS) * _NS_PER_MS,
+        exchange_ts_ns=_timestamp_ns(message, "T"),
         receive_ts_ns=receive_ts_ns,
         venue_sequence=_non_negative_int(message, "t"),
         # A maker buyer means the seller crossed the spread.
@@ -115,12 +118,20 @@ def _list(value: object, key: str) -> list[object]:
     return value
 
 
-def _non_negative_int(message: _Message, key: str, maximum: int = _MAX_INT) -> int:
+def _non_negative_int(message: _Message, key: str) -> int:
     value = message.get(key)
     # bool is a subclass of int, so compare the exact type.
-    if type(value) is not int or not 0 <= value <= maximum:
-        raise BinanceMessageError(f"{key!r} must be an integer from 0 to {maximum}, got {value!r}")
+    if type(value) is not int or not 0 <= value <= _MAX_INT:
+        raise BinanceMessageError(f"{key!r} must be an integer from 0 to {_MAX_INT}, got {value!r}")
     return value
+
+
+def _timestamp_ns(message: _Message, key: str) -> int:
+    value = _non_negative_int(message, key)
+    timestamp_ns = value * (_NS_PER_US if value >= _MIN_MICROSECOND_TIMESTAMP else _NS_PER_MS)
+    if timestamp_ns > _MAX_INT:
+        raise BinanceMessageError(f"{key!r} is too large for a timestamp, got {value}")
+    return timestamp_ns
 
 
 def _symbol(message: _Message) -> str:

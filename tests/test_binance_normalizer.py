@@ -117,6 +117,19 @@ def test_snapshot_normalizes_to_book_snapshot_with_both_sides() -> None:
     assert not normalizer.awaiting_snapshot("BTCUSDT")
 
 
+def test_microsecond_timestamps_normalize_to_the_right_exchange_time() -> None:
+    normalizer = synced_normalizer(1)
+    update = json.loads(depth_update(2, 2)) | {"E": 1_740_787_200_014_616}
+
+    (trade_event,) = normalizer.on_message(trade_with(T=1_740_787_200_015_622), RECEIVED_NS)
+    (book_event,) = normalizer.on_message(json.dumps(update), RECEIVED_NS)
+
+    assert isinstance(trade_event, Trade)
+    assert trade_event.exchange_ts_ns == 1_740_787_200_015_622_000
+    assert isinstance(book_event, BookUpdate)
+    assert book_event.exchange_ts_ns == 1_740_787_200_014_616_000
+
+
 def test_diff_depth_update_after_the_snapshot_normalizes_to_book_update() -> None:
     normalizer = synced_normalizer(156)
     raw = """{
