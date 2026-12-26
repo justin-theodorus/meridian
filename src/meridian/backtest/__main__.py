@@ -1,27 +1,43 @@
-"""Run a Backtest: `python -m meridian.backtest <tape> --symbol BTCUSDT --out <directory>`."""
+"""Run a Backtest: `python -m meridian.backtest <tape> --symbol BTCUSDT --out <directory>`.
+
+With `--sweep '{"order_quantity": [1000000, 2000000]}'` it runs one per combination of the values.
+"""
 
 import argparse
 import json
 import sys
+import time
 from collections.abc import Sequence
+from concurrent.futures.process import BrokenProcessPool
 from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
+from typing import Any
+
+import polars as pl
 
 from meridian.backtest._pnl import UNITS_PER_ONE
 from meridian.backtest.loading import REFERENCE_STRATEGY, load_strategy
 from meridian.backtest.results import BacktestResult
 from meridian.backtest.runner import EmptyTapeRangeError, TapePosition, run_backtest
+from meridian.backtest.sweep import SWEEP_FILE, InvalidSweepError, run_sweep
 from meridian.engine import FeeRates, QueueModel
 from meridian.tape import TapeCorruptError
 
 
 def main(arguments: Sequence[str] | None = None) -> int:
-    options = _parser().parse_args(arguments)
+    parser = _parser()
+    options = parser.parse_args(arguments)
+    if options.processes is not None and options.sweep is None:
+        parser.error("--processes needs --sweep")
     if options.out.exists():
         # Checked before the replay, which can take minutes.
         print(f"{options.out} already exists", file=sys.stderr)
         return 1
+    return _backtest(options) if options.sweep is None else _sweep(options)
+
+
+def _backtest(options: argparse.Namespace) -> int:
     try:
         strategy = load_strategy(options.strategy, options.params)
     except ValueError as error:
@@ -46,6 +62,36 @@ def main(arguments: Sequence[str] | None = None) -> int:
     return 0
 
 
+def _sweep(options: argparse.Namespace) -> int:
+    started = time.perf_counter()
+    try:
+        table = run_sweep(
+            options.strategy,
+            options.sweep,
+            options.tape,
+            options.symbols,
+            options.out,
+            params=options.params,
+            processes=options.processes,
+            start=options.start,
+            until=options.until,
+            queue_model=QueueModel[options.queue_model.upper()],
+            fee_rates=FeeRates(maker=options.maker_fee, taker=options.taker_fee),
+            latency_ns=options.latency_ms,
+        )
+    except (
+        BrokenProcessPool,
+        EmptyTapeRangeError,
+        InvalidSweepError,
+        OSError,
+        TapeCorruptError,
+    ) as error:
+        print(error, file=sys.stderr)
+        return 1
+    _print_sweep(table, time.perf_counter() - started, options.out)
+    return 0
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="python -m meridian.backtest",
@@ -60,7 +106,15 @@ def _parser() -> argparse.ArgumentParser:
         "--strategy", default=REFERENCE_STRATEGY, help="module:Class, default: %(default)s"
     )
     parser.add_argument(
-        "--params", type=json.loads, default={}, help="JSON object of the strategy's arguments"
+        "--params", type=_json_object, default={}, help="JSON object of the strategy's arguments"
+    )
+    parser.add_argument(
+        "--sweep",
+        type=_json_object,
+        help="JSON object with a list of values per argument; runs every combination of them",
+    )
+    parser.add_argument(
+        "--processes", type=_process_count, help="runs of a sweep at once, default: one per CPU"
     )
     position = "Tape offset or ISO 8601 time with a UTC offset"
     parser.add_argument("--from", dest="start", type=_tape_position, help=position)
@@ -85,6 +139,22 @@ def _parser() -> argparse.ArgumentParser:
         help="event time an order needs to reach the engine, default: 0",
     )
     return parser
+
+
+def _json_object(text: str) -> dict[str, Any]:
+    try:
+        value = json.loads(text)
+    except ValueError:
+        value = None
+    if not isinstance(value, dict):
+        raise argparse.ArgumentTypeError(f"{text} is not a JSON object")
+    return value
+
+
+def _process_count(text: str) -> int:
+    if not text.isdecimal() or int(text) < 1:
+        raise argparse.ArgumentTypeError(f"{text} is not a whole number of at least 1")
+    return int(text)
 
 
 def _tape_position(text: str) -> TapePosition:
@@ -140,6 +210,32 @@ def _print_report(result: BacktestResult, directory: Path) -> None:
         f"({summary.tape_records:,} in {result.elapsed_seconds:.1f} s)"
     )
     print(f"results        {directory}")
+
+
+def _print_sweep(table: pl.DataFrame, elapsed_seconds: float, directory: Path) -> None:
+    summary = table.row(0, named=True)
+    print(f"strategy       {summary['strategy']} on {', '.join(summary['symbols'])}")
+    if table["tape_hash"].n_unique() == 1:
+        print(f"Tape hash      {summary['tape_hash']}")
+    else:
+        # A Tape that is still being recorded grows from one run to the next.
+        print("The runs did not replay the same records. Set --until.", file=sys.stderr)
+    columns = ["pnl", "max_drawdown", "sharpe", "turnover", "fees", "fill_ratio", "orders", "fills"]
+    parameters = [
+        ", ".join(f"{name}={value}" for name, value in json.loads(swept).items())
+        for swept in table["swept"]
+    ]
+    with pl.Config(
+        tbl_rows=-1,
+        tbl_cols=-1,
+        tbl_width_chars=-1,
+        fmt_str_lengths=1000,
+        tbl_hide_dataframe_shape=True,
+        tbl_hide_column_data_types=True,
+    ):
+        print(table.select("run", pl.Series("parameters", parameters), *columns, "output_hash"))
+    print(f"{table.height} runs in {elapsed_seconds:.1f} s")
+    print(f"results        {directory / SWEEP_FILE}")
 
 
 if __name__ == "__main__":
