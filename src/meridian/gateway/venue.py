@@ -3,7 +3,7 @@
 The Simulator, the Binance testnet and the tests' fake Venue each implement `VenueAdapter`.
 """
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator
 from dataclasses import dataclass, field
 from datetime import datetime
 from decimal import Decimal
@@ -129,7 +129,7 @@ class VenueAdapter(Protocol):
         """Ask the Venue to cancel. Safe to repeat, and only a request: `updates` reports the end,
         in order with any fill that beat it."""
 
-    def updates(self) -> AsyncIterator[VenueUpdate]:
+    def updates(self) -> AsyncGenerator[VenueUpdate]:
         """Stream what happens to every Account's Orders, in the order it happened at the Venue.
 
         This includes what happened while no gateway was listening, such as a fill during a restart.

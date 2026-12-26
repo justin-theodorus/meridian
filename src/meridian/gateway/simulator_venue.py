@@ -1,6 +1,6 @@
 """The live Simulator as a Venue, spoken to over HTTP."""
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator
 from typing import Self
 
 import httpx
@@ -79,7 +79,7 @@ class SimulatorVenue:
     async def cancel(self, ref: VenueOrderRef, symbol: Symbol) -> None:
         (await self._http.delete(_path(ref))).raise_for_status()
 
-    async def updates(self) -> AsyncIterator[VenueUpdate]:
+    async def updates(self) -> AsyncGenerator[VenueUpdate]:
         while True:
             parameters = {"wait_seconds": _POLL_SECONDS}
             if self._cursor is not None:

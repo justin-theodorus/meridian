@@ -6,18 +6,20 @@ import logging
 import time
 from collections.abc import Callable
 from decimal import Decimal
-from threading import Timer
+from threading import Event, Timer
 from uuid import UUID
 
 import psycopg
 import pytest
 from fastapi.testclient import TestClient
 
+from meridian.gateway._order_router import OrderRouter
 from meridian.gateway.binance_testnet import (
     BinanceTestnet,
     DuplicateClientOrderIdError,
     RequestRefusedError,
 )
+from meridian.gateway.database import GatewayDatabase
 from meridian.gateway.venue import (
     OrderType,
     Side,
@@ -410,6 +412,31 @@ def test_missed_fill_is_recorded_before_the_order_ends(
         else:
             fake_binance.end(ref.venue_client_order_id, "CANCELED")
         wait_for(trader, ref, status, filled)
+
+
+def test_gateway_stopped_while_recording_an_update_closes_its_streams(
+    run_gateway: RunGateway, fake_binance: FakeBinance, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    is_recording = Event()
+    left_open: list[str] = []
+
+    async def record_forever(*_: object) -> None:
+        is_recording.set()
+        await asyncio.Event().wait()
+
+    async def close(database: GatewayDatabase) -> None:
+        names = (task.get_name() for task in asyncio.all_tasks())
+        left_open.extend(name for name in names if name.startswith("follow Account"))
+        await close_database(database)
+
+    close_database = GatewayDatabase.close
+    monkeypatch.setattr(OrderRouter, "_record", record_forever)
+    with run_gateway() as trader:
+        monkeypatch.setattr(GatewayDatabase, "close", close)
+        place(trader, fake_binance)
+        assert is_recording.wait(10)
+
+    assert left_open == []
 
 
 def test_order_whose_every_fill_was_streamed_needs_no_trade_history(

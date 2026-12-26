@@ -4,7 +4,7 @@ import multiprocessing
 import os
 import signal
 from asyncio import Event
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator
 from enum import Enum, auto
 from multiprocessing.connection import Connection
 from typing import Any
@@ -51,7 +51,7 @@ class _LethalVenue:
     async def cancel(self, ref: VenueOrderRef, symbol: Symbol) -> None:
         raise AssertionError(f"nothing was canceled, but {ref} was")
 
-    async def updates(self) -> AsyncIterator[VenueUpdate]:
+    async def updates(self) -> AsyncGenerator[VenueUpdate]:
         await Event().wait()
         yield  # type: ignore[misc]  # Never reached; makes this a generator.
 

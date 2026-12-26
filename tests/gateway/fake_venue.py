@@ -1,7 +1,7 @@
 """A Venue that does only what a test scripts, driven from the test's thread."""
 
 import asyncio
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator
 from datetime import UTC, datetime
 from decimal import Decimal
 from itertools import count
@@ -73,7 +73,7 @@ class FakeVenue:
         if error is not None:
             raise error
 
-    async def updates(self) -> AsyncIterator[VenueUpdate]:
+    async def updates(self) -> AsyncGenerator[VenueUpdate]:
         while True:
             update = await self._updates.get()
             yield update

@@ -3,7 +3,7 @@
 import asyncio
 import logging
 import time
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator
 from dataclasses import dataclass
 from decimal import Decimal
 from uuid import UUID
@@ -92,7 +92,7 @@ class BinanceRoute:
         if not await self._testnet.cancel_order(credentials, symbol, ref.venue_client_order_id):
             logger.info("Order %s: not open at the testnet, so there is nothing to cancel", ref)
 
-    async def updates(self) -> AsyncIterator[VenueUpdate]:
+    async def updates(self) -> AsyncGenerator[VenueUpdate]:
         """Follow each Account from the first time it has an open Order.
 
         Whatever a stream missed is looked up when it starts, for the Orders that the gateway's

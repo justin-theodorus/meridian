@@ -3,7 +3,7 @@
 import asyncio
 import logging
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
-from contextlib import asynccontextmanager
+from contextlib import aclosing, asynccontextmanager
 from dataclasses import dataclass
 from decimal import Decimal
 from functools import partial
@@ -191,8 +191,10 @@ class OrderRouter:
     async def _follow(self, venue: Venue, adapter: VenueAdapter) -> None:
         while True:
             try:
-                async for update in adapter.updates():
-                    await _save_when_possible(update, partial(self._record, venue, update))
+                # Closed here because a loop that is canceled leaves its generator open.
+                async with aclosing(adapter.updates()) as updates:
+                    async for update in updates:
+                        await _save_when_possible(update, partial(self._record, venue, update))
                 logger.warning("The update stream of %s ended; reconnecting", venue)
             except Exception:
                 logger.exception("The update stream of %s failed; reconnecting", venue)
