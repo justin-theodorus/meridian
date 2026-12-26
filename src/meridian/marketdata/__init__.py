@@ -10,6 +10,14 @@ from meridian.marketdata._events import (
     Trade,
 )
 from meridian.marketdata.binance import BinanceMessageError, BinanceNormalizer
+from meridian.marketdata.tape_codec import (
+    MarketRecord,
+    MarketRecordType,
+    RawMessage,
+    RawSnapshot,
+    decode_market_record,
+    encode_market_record,
+)
 
 __all__ = [
     "BinanceMessageError",
@@ -18,7 +26,13 @@ __all__ = [
     "BookUpdate",
     "Gap",
     "MarketEvent",
+    "MarketRecord",
+    "MarketRecordType",
     "PriceLevel",
+    "RawMessage",
+    "RawSnapshot",
     "Side",
     "Trade",
+    "decode_market_record",
+    "encode_market_record",
 ]
