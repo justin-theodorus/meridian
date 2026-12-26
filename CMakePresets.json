@@ -10,9 +10,22 @@
         "CMAKE_BUILD_TYPE": "Debug",
         "MERIDIAN_BUILD_TESTS": "ON"
       }
+    },
+    {
+      "name": "bench",
+      "displayName": "Engine benchmarks, optimized; not run in CI",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/bench",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "MERIDIAN_BUILD_BENCHMARKS": "ON"
+      }
     }
   ],
-  "buildPresets": [{ "name": "dev", "configurePreset": "dev" }],
+  "buildPresets": [
+    { "name": "dev", "configurePreset": "dev" },
+    { "name": "bench", "configurePreset": "bench" }
+  ],
   "testPresets": [
     {
       "name": "dev",
@@ -27,6 +40,13 @@
         { "type": "configure", "name": "dev" },
         { "type": "build", "name": "dev" },
         { "type": "test", "name": "dev" }
+      ]
+    },
+    {
+      "name": "bench",
+      "steps": [
+        { "type": "configure", "name": "bench" },
+        { "type": "build", "name": "bench" }
       ]
     }
   ]

@@ -15,6 +15,7 @@ add_executable(meridian_tests
   engine_replay_test.cpp
   engine_test.cpp
   engine_trace_test.cpp
+  spsc_queue_test.cpp
   tape_files.cpp
   tape_reader_test.cpp)
 target_link_libraries(meridian_tests PRIVATE meridian_core meridian_warnings ZLIB::ZLIB GTest::gmock GTest::gtest_main)
