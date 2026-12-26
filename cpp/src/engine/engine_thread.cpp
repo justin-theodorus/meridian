@@ -75,7 +75,7 @@ std::uint64_t EngineThread::take_events(std::vector<OrderEvent>& events, std::ui
     events.insert(events.end(), std::make_move_iterator(events_.begin()),
                   std::make_move_iterator(events_.end()));
     events_.clear();
-    return matched_to(progress_.matched_to, tape_end);
+    return report_matched_to(progress_.matched_to, tape_end);
 }
 
 std::optional<TopOfBookChanged> EngineThread::top_of_book() const {
@@ -85,10 +85,11 @@ std::optional<TopOfBookChanged> EngineThread::top_of_book() const {
 
 EngineProgress EngineThread::progress(std::uint64_t tape_end) {
     const std::scoped_lock lock(mutex_);
-    return {matched_to(progress_.matched_to, tape_end), progress_.output_hash};
+    return {report_matched_to(progress_.matched_to, tape_end), progress_.output_hash};
 }
 
-std::uint64_t EngineThread::matched_to(std::uint64_t last_matched_end, std::uint64_t tape_end) {
+std::uint64_t EngineThread::report_matched_to(std::uint64_t last_matched_end,
+                                              std::uint64_t tape_end) {
     // An idle engine is as far as the Tape. The next record does not take that back.
     const auto known = last_matched_end == pushed_end_ ? tape_end : last_matched_end;
     reported_matched_to_ = std::max(reported_matched_to_, known);

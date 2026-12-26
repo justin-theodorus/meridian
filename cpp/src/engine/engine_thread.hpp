@@ -59,7 +59,7 @@ private:
     void run();
     // Returns whether the record did anything to an order.
     bool process(const tape::TapeRecordView& record);
-    std::uint64_t matched_to(std::uint64_t last_matched_end, std::uint64_t tape_end);
+    std::uint64_t report_matched_to(std::uint64_t last_matched_end, std::uint64_t tape_end);
     void wake();
 
     Engine engine_;

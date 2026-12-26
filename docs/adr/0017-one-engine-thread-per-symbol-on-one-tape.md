@@ -6,7 +6,7 @@ Order and fill IDs are Tape offsets, and the gateway holds fill IDs unique per V
 
 There is no output hash over all symbols any more, because their engines do not emit in one order. `GET /v1/progress` reports a hash per symbol, with the Tape offset that symbol is matched up to. The single hash was never stored, so nothing has to be converted.
 
-The updates for the gateway still come in Tape order, because their cursor is one Tape offset (ADR 0011). An update waits until every engine has matched the records before it. Matching never waits for another symbol, but hearing of a fill can wait for the slowest engine. A full ring also makes the one feeding thread wait, and with it every symbol. When one engine fails, the whole Simulator stops, and a restart recovers all symbols.
+The updates for the gateway still come in Tape order, because their cursor is one Tape offset (ADR 0011). An update waits until every engine has matched the records before it. Matching never waits for another symbol, but hearing of a fill can wait for the slowest engine. A full ring also makes the one feeding thread wait, and with it every symbol. When one engine fails, the whole Simulator stops, and a restart recovers all symbols. That replay still runs on one thread, so recovery is no faster than before.
 
 Backtests keep one engine on one thread for all their symbols (ADR 0003).
 

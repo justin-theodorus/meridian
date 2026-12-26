@@ -33,7 +33,7 @@ struct OrderEvent {
     Event event;
 };
 
-// How far one symbol's engine got through the Tape, and the hash of every event it emitted on the way.
+// How far one symbol's engine got through the Tape, and the hash of every event it emitted.
 struct EngineProgress {
     // Every record of the symbol below this Tape offset is matched.
     std::uint64_t matched_to = 0;
@@ -48,8 +48,8 @@ class EngineThread;
 //
 // The caller appends each record to the Tape before it pushes it (ADR 0008), so an engine never
 // matches anything a restart would not replay. Construction replays the Tape through the same
-// engines, and so repeats every event the Simulator ever emitted. The Queue model comes from the Tape
-// too: the first record names it, or it is proportional.
+// engines, and so repeats every event the Simulator ever emitted. The Queue model comes from the
+// Tape too: the first record names it, or it is proportional.
 //
 // A symbol gets its engine with its first record. All symbols share one Tape, so order and fill IDs
 // are unique across them, and what an engine emits does not depend on which other symbols there are.
