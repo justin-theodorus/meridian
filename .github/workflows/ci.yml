@@ -34,6 +34,10 @@ jobs:
           git diff --exit-code src/meridian/_core.pyi
       - name: Type check
         run: uv run --locked mypy
+      # The gateway tests start their own Postgres; the Ubuntu image already includes one.
+      - name: Install Postgres
+        if: runner.os == 'macOS'
+        run: brew install postgresql@17
       - name: Tests
         run: uv run --locked pytest
 
@@ -49,6 +53,14 @@ jobs:
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       - name: Configure, build with warnings as errors, and test
         run: uv run --locked --only-group cpp cmake --workflow --preset dev
+
+  compose:
+    name: Docker Compose smoke test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Start the stack, use it and remove it
+        run: deploy/smoke-test.sh
 
   data-guard:
     name: No market data in git
