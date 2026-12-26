@@ -41,7 +41,7 @@ class VenueOrderRef:
     """Names an Order at its Venue. The Account selects the Venue account it was placed with."""
 
     account_id: UUID
-    client_order_id: str
+    venue_client_order_id: str
 
 
 @dataclass(frozen=True, slots=True)

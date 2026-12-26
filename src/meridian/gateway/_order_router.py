@@ -2,16 +2,16 @@
 
 import asyncio
 import logging
-from collections.abc import AsyncIterator, Mapping
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from decimal import Decimal
+from functools import partial
 from uuid import UUID
 
 import psycopg
 
 from meridian.gateway._order_status import (
-    IllegalTransitionError,
     OrderStatus,
     check_transition,
 )
@@ -29,6 +29,7 @@ from meridian.gateway.venue import (
 )
 
 RETRY_SECONDS = 1.0
+VENUE_TIMEOUT_SECONDS = 10.0
 
 logger = logging.getLogger(__name__)
 
@@ -64,45 +65,52 @@ class OrderRouter:
                 follower.cancel()
             await asyncio.gather(*followers, return_exceptions=True)
 
-    def adapter(self, venue: Venue) -> VenueAdapter:
-        try:
-            return self._adapters[venue]
-        except KeyError:
-            raise VenueNotConnectedError(venue) from None
+    def require_connected(self, venue: Venue) -> None:
+        if venue not in self._adapters:
+            raise VenueNotConnectedError(venue)
 
     async def send(self, venue: Venue, order: VenueOrder) -> None:
-        """Place a saved Order. A failure is logged and leaves the Order in its saved status."""
+        """Place a saved Order and record the Venue's answer."""
+        ref = order.ref
+        is_acknowledged = False
         try:
-            adapter = self.adapter(venue)
-            try:
-                await adapter.submit(order)
-            except VenueRejectedError as rejection:
-                await self._reject(order.ref, rejection.reason)
-                return
-            status = await self._acknowledge(order.ref)
-            if status is OrderStatus.PENDING_CANCEL:
-                # The cancel was requested mid-send, so it may have reached the Venue first.
-                await adapter.cancel(order.ref)
-        except IllegalTransitionError:
-            pass  # Already logged where it was refused.
+            async with asyncio.timeout(VENUE_TIMEOUT_SECONDS):
+                await self._adapters[venue].submit(order)
+            is_acknowledged = True
+        except VenueRejectedError as rejection:
+            reason = rejection.reason
+            await _save_when_possible(ref, lambda: self._reject(ref, reason))
+            return
         except Exception:
-            logger.exception("Order %s: the outcome of its send is unknown", order.ref)
+            logger.exception("Order %s: the outcome of its send is unknown", ref)
+
+        async def finish_send() -> None:
+            # A cancel requested mid-send may have reached the Venue before the Order did.
+            if await self._finish_send(ref, is_acknowledged) is OrderStatus.PENDING_CANCEL:
+                await self.cancel(venue, ref)
+
+        await _save_when_possible(ref, finish_send)
 
     async def cancel(self, venue: Venue, ref: VenueOrderRef) -> None:
         """Pass on a saved cancel request. A failure is logged; the caller may ask again."""
         try:
-            await self.adapter(venue).cancel(ref)
+            async with asyncio.timeout(VENUE_TIMEOUT_SECONDS):
+                await self._adapters[venue].cancel(ref)
         except Exception:
             logger.exception("Order %s: its cancel request failed", ref)
 
-    async def _acknowledge(self, ref: VenueOrderRef) -> OrderStatus | None:
-        """Record that the Venue holds the Order, and return its status."""
+    async def _finish_send(self, ref: VenueOrderRef, is_acknowledged: bool) -> OrderStatus | None:
+        """Record an acknowledgement, if there was one, and return the Order's status."""
         async with self._database.transaction(account_id=ref.account_id) as connection:
             order = await _lock_order(connection, ref)
-            if order is None or order.status is not OrderStatus.PENDING_SEND:
-                return None if order is None else order.status
-            await _save(connection, ref, order, OrderStatus.ACCEPTED)
-            return OrderStatus.ACCEPTED
+            if order is None:
+                return None
+            if is_acknowledged and order.status is OrderStatus.PENDING_SEND:
+                await _save(connection, ref, order, OrderStatus.ACCEPTED)
+                return OrderStatus.ACCEPTED
+            if is_acknowledged:
+                await _mark_acknowledged(connection, ref)
+            return order.status
 
     async def _reject(self, ref: VenueOrderRef, reason: str) -> None:
         async with self._database.transaction(account_id=ref.account_id) as connection:
@@ -114,25 +122,11 @@ class OrderRouter:
         while True:
             try:
                 async for update in adapter.updates():
-                    await self._record_until_saved(venue, update)
+                    await _save_when_possible(update, partial(self._record, venue, update))
                 logger.warning("The update stream of %s ended; reconnecting", venue)
             except Exception:
                 logger.exception("The update stream of %s failed; reconnecting", venue)
             await asyncio.sleep(RETRY_SECONDS)
-
-    async def _record_until_saved(self, venue: Venue, update: VenueUpdate) -> None:
-        while True:
-            try:
-                await self._record(venue, update)
-            except IllegalTransitionError:
-                logger.error("Venue update dropped: %s", update)
-            except psycopg.OperationalError:
-                logger.exception("Database unavailable; retrying a Venue update")
-                await asyncio.sleep(RETRY_SECONDS)
-                continue
-            except Exception:
-                logger.exception("Venue update dropped: %s", update)
-            return
 
     async def _record(self, venue: Venue, update: VenueUpdate) -> None:
         async with self._database.transaction(account_id=update.ref.account_id) as connection:
@@ -151,13 +145,28 @@ class OrderRouter:
                     await _record_end(connection, update.ref, order, OrderStatus.EXPIRED)
 
 
+async def _save_when_possible(subject: object, save: Callable[[], Awaitable[None]]) -> None:
+    """Run `save`, waiting out a database outage. What it refuses is logged and dropped."""
+    while True:
+        try:
+            await save()
+        except psycopg.OperationalError:
+            logger.exception("Database unavailable; will save again: %s", subject)
+            await asyncio.sleep(RETRY_SECONDS)
+        except Exception:
+            logger.exception("Dropped what the Venue reported: %s", subject)
+            return
+        else:
+            return
+
+
 async def _lock_order(connection: Connection, ref: VenueOrderRef) -> _OrderState | None:
     cursor = await connection.execute(
         """
         SELECT id, status, quantity, filled_quantity FROM orders
         WHERE venue_client_order_id = %s AND account_id = %s FOR UPDATE
         """,
-        (ref.client_order_id, ref.account_id),
+        (ref.venue_client_order_id, ref.account_id),
     )
     row = await cursor.fetchone()
     return None if row is None else _OrderState(**{**row, "status": OrderStatus(row["status"])})
@@ -186,7 +195,12 @@ async def _record_fill(
         ),
     )
     if inserted.rowcount == 0:
-        logger.info("Fill %s was already recorded", fill.venue_fill_id)
+        recorded = await connection.execute(
+            "SELECT 1 FROM fills WHERE venue = %s AND venue_fill_id = %s AND order_id = %s",
+            (venue.value, fill.venue_fill_id, order.id),
+        )
+        if await recorded.fetchone() is None:
+            logger.error("Fill dropped, its ID belongs to another Order's fill: %s", fill)
         return
     filled_quantity = order.filled_quantity + fill.quantity
     if filled_quantity >= order.quantity:
@@ -210,6 +224,16 @@ async def _record_end(
         await _save(connection, ref, order, status, reason=reason)
 
 
+async def _mark_acknowledged(connection: Connection, ref: VenueOrderRef) -> None:
+    await connection.execute(
+        """
+        UPDATE orders SET acknowledged_at = coalesce(acknowledged_at, now())
+        WHERE venue_client_order_id = %s AND account_id = %s
+        """,
+        (ref.venue_client_order_id, ref.account_id),
+    )
+
+
 async def _save(
     connection: Connection,
     ref: VenueOrderRef,
@@ -219,10 +243,12 @@ async def _save(
     filled_quantity: Decimal | None = None,
     reason: str | None = None,
 ) -> None:
+    """Move the Order on because of something its Venue reported, which also acknowledges it."""
     check_transition(order.id, order.status, status)
     await connection.execute(
         """
-        UPDATE orders SET status = %s, filled_quantity = %s, reason = %s, updated_at = now()
+        UPDATE orders SET status = %s, filled_quantity = %s, reason = %s, updated_at = now(),
+            acknowledged_at = coalesce(acknowledged_at, now())
         WHERE id = %s AND account_id = %s
         """,
         (

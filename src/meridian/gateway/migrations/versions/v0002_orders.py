@@ -30,6 +30,9 @@ def upgrade() -> None:
                 'PENDING_SEND', 'ACCEPTED', 'PARTIALLY_FILLED', 'PENDING_CANCEL',
                 'FILLED', 'CANCELED', 'EXPIRED', 'REJECTED')),
             reason text,
+            -- NULL until the Venue is known to hold the Order. The status alone cannot tell,
+            -- because an Order can be PENDING_CANCEL before its submit is acknowledged.
+            acknowledged_at timestamptz,
             created_at timestamptz NOT NULL,
             updated_at timestamptz NOT NULL,
             UNIQUE (account_id, idempotency_key),
@@ -62,7 +65,8 @@ def upgrade() -> None:
             USING (account_id = current_account_id());
 
         -- No DELETE, and no UPDATE of the key or the response: a used key is never reusable.
-        GRANT SELECT, INSERT, UPDATE (status, filled_quantity, reason, updated_at)
+        GRANT SELECT, INSERT, UPDATE (
+                status, filled_quantity, reason, acknowledged_at, updated_at)
             ON orders TO gateway_app;
         GRANT SELECT, INSERT ON fills TO gateway_app;
         """

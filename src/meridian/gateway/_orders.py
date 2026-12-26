@@ -41,6 +41,7 @@ from meridian.gateway.venue import (
     VenueOrderRef,
 )
 
+DEFAULT_PAGE = 100
 MAX_PAGE = 500
 
 # Fits the database's numeric(18, 8) and the engine's 64-bit count of 1e-8 units.
@@ -153,7 +154,7 @@ async def submit_order(
         if not await _insert(connection, account_id, idempotency_key, body, order, answer):
             return await _original_answer(connection, account_id, idempotency_key, body)
         # Raising rolls the insert back, so the Idempotency key stays unused.
-        order_router.adapter(venue)
+        order_router.require_connected(venue)
     background.add_task(
         order_router.send,
         venue,
@@ -179,7 +180,7 @@ async def list_orders(
         list[OrderStatus] | None, Query(alias="status", description="Repeat for several")
     ] = None,
     symbol: Symbol | None = None,
-    limit: Annotated[int, Query(ge=1, le=MAX_PAGE)] = 100,
+    limit: Annotated[int, Query(ge=1, le=MAX_PAGE)] = DEFAULT_PAGE,
     before: Annotated[
         UUID | None, Query(description="The last Order of the previous page, for older ones")
     ] = None,
@@ -230,6 +231,7 @@ async def cancel_order(
         if current is None:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "Order not found")
         check_transition(order_id, current.status, OrderStatus.PENDING_CANCEL)
+        order_router.require_connected(venue)
         await cursor.execute(
             f"""
             UPDATE orders SET status = %s, updated_at = now() WHERE id = %s AND account_id = %s
@@ -245,8 +247,8 @@ async def cancel_order(
 
 
 def _venue_ref(account_id: UUID, order_id: UUID) -> VenueOrderRef:
-    # 36 characters of letters, digits and dashes: the most Binance allows in a client order ID.
-    return VenueOrderRef(account_id=account_id, client_order_id=str(order_id))
+    # A UUID is 36 characters, the longest client order ID Binance allows.
+    return VenueOrderRef(account_id=account_id, venue_client_order_id=str(order_id))
 
 
 def _json(content: str, status_code: int) -> Response:
@@ -305,7 +307,7 @@ async def _insert(
         {
             "id": order.id,
             "account_id": account_id,
-            "venue_client_order_id": _venue_ref(account_id, order.id).client_order_id,
+            "venue_client_order_id": _venue_ref(account_id, order.id).venue_client_order_id,
             "idempotency_key": idempotency_key,
             "request_hash": body.request_hash(),
             "response_status": status.HTTP_201_CREATED,

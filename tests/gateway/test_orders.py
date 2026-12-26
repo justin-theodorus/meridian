@@ -63,7 +63,7 @@ class Trader:
         return VenueOrderRef(UUID(self.account_id), order_id)
 
     def cancel(self, ref: VenueOrderRef) -> Response:
-        return self.client.delete(f"{self.orders_url}/{ref.client_order_id}")
+        return self.client.delete(f"{self.orders_url}/{ref.venue_client_order_id}")
 
     def list(self, **filters: Any) -> list[dict[str, Any]]:
         response = self.client.get(self.orders_url, params=filters)
@@ -72,7 +72,7 @@ class Trader:
         return orders
 
     def order(self, ref: VenueOrderRef) -> dict[str, Any]:
-        [order] = [order for order in self.list() if order["id"] == ref.client_order_id]
+        [order] = [order for order in self.list() if order["id"] == ref.venue_client_order_id]
         return order
 
     def progress(self, ref: VenueOrderRef) -> tuple[str, str]:
@@ -144,7 +144,7 @@ def test_bot_submits_lists_and_cancels_with_its_api_key(
     ref = bot.place()
 
     assert bot.cancel(ref).status_code == 202
-    assert [order["id"] for order in bot.list()] == [ref.client_order_id]
+    assert [order["id"] for order in bot.list()] == [ref.venue_client_order_id]
 
 
 @pytest.mark.parametrize(
@@ -283,7 +283,7 @@ def test_list_filters_by_status_and_symbol_newest_first(
         return [order["id"] for order in trader.list(**filters)]
 
     def ids(*refs: VenueOrderRef) -> list[str]:
-        return [ref.client_order_id for ref in refs]
+        return [ref.venue_client_order_id for ref in refs]
 
     assert listed() == ids(eth_open, btc_open, btc_filled)
     assert listed(status="ACCEPTED") == ids(eth_open, btc_open)
@@ -292,7 +292,7 @@ def test_list_filters_by_status_and_symbol_newest_first(
 
 
 def test_list_pages_through_older_orders(trader: Trader) -> None:
-    ids = [trader.place().client_order_id for _ in range(3)]
+    ids = [trader.place().venue_client_order_id for _ in range(3)]
 
     first_page = [order["id"] for order in trader.list(limit=2)]
     second_page = [order["id"] for order in trader.list(limit=2, before=first_page[-1])]
@@ -332,28 +332,6 @@ def test_failed_cancel_request_can_be_repeated(trader: Trader, fake_venue: FakeV
     assert fake_venue.cancel_requests == [ref, ref]
 
 
-def test_cancel_requested_while_the_submit_is_in_flight_reaches_the_venue_after_it(
-    trader: Trader, fake_venue: FakeVenue
-) -> None:
-    fake_venue.hold_acknowledgements()
-    with ThreadPoolExecutor(1) as thread:
-        submit = thread.submit(trader.place)
-        try:
-            assert fake_venue.submit_arrived.wait(TIMEOUT_SECONDS)
-            [order] = trader.list()
-            assert order["status"] == "PENDING_SEND"
-            ref = trader.ref(order["id"])
-            assert trader.cancel(ref).status_code == 202
-            requests_before_acknowledgement = list(fake_venue.cancel_requests)
-        finally:
-            fake_venue.release_acknowledgements()
-        submit.result(TIMEOUT_SECONDS)
-
-    assert requests_before_acknowledgement == [ref]
-    assert fake_venue.cancel_requests == [ref, ref]
-    assert trader.progress(ref) == ("PENDING_CANCEL", "0")
-
-
 def test_fill_that_overtakes_the_acknowledgement_is_kept(
     trader: Trader, fake_venue: FakeVenue
 ) -> None:
@@ -381,6 +359,82 @@ def test_unknown_send_outcome_leaves_the_order_pending(
     assert "outcome of its send is unknown" in caplog.text
 
 
+def is_acknowledged(database: GatewayDatabaseUrls, ref: VenueOrderRef) -> bool:
+    """Not in the API: what send recovery reads to find Orders the Venue may not hold."""
+    with psycopg.connect(database.owner) as connection:
+        row = connection.execute(
+            "SELECT acknowledged_at IS NOT NULL FROM orders WHERE venue_client_order_id = %s",
+            (ref.venue_client_order_id,),
+        ).fetchone()
+    assert row is not None
+    return bool(row[0])
+
+
+@pytest.mark.parametrize("error", [None, ConnectionError("venue unreachable")])
+def test_cancel_mid_send_is_repeated_and_remembers_whether_the_venue_acknowledged(
+    error: Exception | None,
+    trader: Trader,
+    fake_venue: FakeVenue,
+    database: GatewayDatabaseUrls,
+) -> None:
+    fake_venue.hold_acknowledgements()
+    fake_venue.next_submit_error = error
+    with ThreadPoolExecutor(1) as thread:
+        submit = thread.submit(trader.place)
+        try:
+            assert fake_venue.submit_arrived.wait(TIMEOUT_SECONDS)
+            ref = fake_venue.submitted[0].ref
+            trader.cancel(ref)
+            before = is_acknowledged(database, ref)
+        finally:
+            fake_venue.release_acknowledgements()
+        submit.result(TIMEOUT_SECONDS)
+
+    assert fake_venue.cancel_requests == [ref, ref]
+    assert trader.progress(ref) == ("PENDING_CANCEL", "0")
+    assert (before, is_acknowledged(database, ref)) == (False, error is None)
+
+
+def test_venue_that_never_answers_does_not_hold_the_order_forever(
+    trader: Trader,
+    fake_venue: FakeVenue,
+    caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("meridian.gateway._order_router.VENUE_TIMEOUT_SECONDS", 0.01)
+    fake_venue.hold_acknowledgements()
+
+    ref = trader.place()
+
+    assert trader.progress(ref) == ("PENDING_SEND", "0")
+    assert "outcome of its send is unknown" in caplog.text
+
+
+def test_venue_answers_are_saved_once_the_database_is_back(
+    trader: Trader,
+    fake_venue: FakeVenue,
+    monkeypatch: pytest.MonkeyPatch,
+    database: GatewayDatabaseUrls,
+) -> None:
+    monkeypatch.setattr("meridian.gateway._order_router.RETRY_SECONDS", 0.01)
+    fake_venue.hold_acknowledgements()
+    fake_venue.next_submit_error = VenueRejectedError("insufficient balance")
+    with ThreadPoolExecutor(1) as thread:
+        submit = thread.submit(trader.place)
+        try:
+            assert fake_venue.submit_arrived.wait(TIMEOUT_SECONDS)
+            with psycopg.connect(database.owner, autocommit=True) as connection:
+                connection.execute(
+                    "SELECT pg_terminate_backend(pid) FROM pg_stat_activity"
+                    " WHERE usename = 'gateway_app' AND datname = current_database()"
+                )
+        finally:
+            fake_venue.release_acknowledgements()
+        ref = submit.result(TIMEOUT_SECONDS)
+
+    assert trader.progress(ref) == ("REJECTED", "0")
+
+
 def test_partial_fills_add_up_to_a_filled_order(trader: Trader, fake_venue: FakeVenue) -> None:
     ref = trader.place()
 
@@ -402,6 +456,18 @@ def test_fill_delivered_twice_counts_once(trader: Trader, fake_venue: FakeVenue)
     fake_venue.fill(ref, "0.75", fill_id=fill_id)
 
     assert trader.progress(ref) == ("PARTIALLY_FILLED", "0.75")
+
+
+def test_fill_id_reused_for_another_order_is_logged_and_not_counted(
+    trader: Trader, fake_venue: FakeVenue, caplog: pytest.LogCaptureFixture
+) -> None:
+    first, second = trader.place(), trader.place()
+
+    fill_id = fake_venue.fill(first, "0.5")
+    fake_venue.fill(second, "0.5", fill_id=fill_id)
+
+    assert trader.progress(second) == ("ACCEPTED", "0")
+    assert "belongs to another Order" in caplog.text
 
 
 def test_order_can_still_fill_while_its_cancel_is_pending(
@@ -481,7 +547,9 @@ def test_final_order_refuses_and_logs_every_transition(
         if "Illegal transition rejected" in record.getMessage()
     ]
     assert len(refusals) == 3
-    assert all(f"{ref.client_order_id} cannot go from {before['status']}" in r for r in refusals)
+    assert all(
+        f"{ref.venue_client_order_id} cannot go from {before['status']}" in r for r in refusals
+    )
 
 
 def test_updates_that_make_no_sense_are_logged_and_do_not_stop_later_ones(
@@ -493,7 +561,7 @@ def test_updates_that_make_no_sense_are_logged_and_do_not_stop_later_ones(
     fake_venue.fill(trader.ref(str(uuid4())), "1")
 
     assert trader.progress(ref) == ("ACCEPTED", "0")
-    assert "Venue update dropped" in caplog.text
+    assert "Dropped what the Venue reported" in caplog.text
     assert "unknown Order" in caplog.text
     fake_venue.fill(ref, "1.5")
     assert trader.progress(ref) == ("FILLED", "1.5")
@@ -516,15 +584,18 @@ def test_unknown_order_cannot_be_canceled(trader: Trader) -> None:
     assert trader.cancel(trader.ref(str(uuid4()))).status_code == 404
 
 
-def test_submit_to_a_venue_without_an_adapter_is_refused_and_leaves_its_key_unused(
+def test_unconnected_venue_refuses_submits_and_cancels_without_changing_anything(
     trader: Trader, database: GatewayDatabaseUrls
 ) -> None:
+    ref = trader.place()
     unconnected = create_app(GatewaySettings(database_url=database.app))
     with TestClient(unconnected, base_url="https://gateway.test") as client:
         client.post("/v1/sessions", json={"username": "justin", "password": PASSWORD})
-        assert Trader(client, trader.account_id).submit(key="k").status_code == 503
+        cut_off = Trader(client, trader.account_id)
+        assert cut_off.submit(key="k").status_code == 503
+        assert cut_off.cancel(ref).status_code == 503
 
-    assert trader.list() == []
+    assert [order["status"] for order in trader.list()] == ["ACCEPTED"]
     assert trader.submit(key="k").status_code == 201
 
 
@@ -539,7 +610,7 @@ def test_user_cannot_reach_another_users_orders(
     assert bob_on_justins_account.cancel(ref).status_code == 404
     assert bob.client.get(trader.orders_url).status_code == 404
     assert bob.cancel(ref).status_code == 404
-    assert bob.list(before=ref.client_order_id) == bob.list() == []
+    assert bob.list(before=ref.venue_client_order_id) == bob.list() == []
     assert trader.progress(ref) == ("ACCEPTED", "0")
     assert len(fake_venue.submitted) == 1
 
