@@ -45,6 +45,9 @@ class LedgerClient:
             response = await self._http.get(path)
             response.raise_for_status()
             return answer.validate_json(response.content)
+        except httpx.HTTPStatusError as error:
+            logger.warning("The Ledger answered %s with HTTP %d", path, error.response.status_code)
+            raise LedgerUnavailableError from error
         except (httpx.HTTPError, ValidationError) as error:
-            logger.warning("The Ledger gave no usable answer: %s", type(error).__name__)
-            raise LedgerUnavailableError from None
+            logger.warning("The Ledger gave no usable answer to %s: %s", path, type(error).__name__)
+            raise LedgerUnavailableError from error

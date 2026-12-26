@@ -93,6 +93,8 @@ done
 held=$(python3 -c 'import json, sys; print(*(b["asset"] + "=" + b["holding"] for b in json.load(sys.stdin)))' <"$work/body")
 [ "$held" = "BTC=0.1 USDT=-6006" ] || fail "the gateway returned the balances '$held'"
 [ "$(as_bot "$account/positions")" = 200 ] || fail "the positions could not be read: $(cat "$work/body")"
+position=$(python3 -c 'import json, sys; print(*(p["symbol"] + "=" + p["quantity"] for p in json.load(sys.stdin)))' <"$work/body")
+[ "$position" = "BTCUSDT=0.1" ] || fail "the gateway returned the positions '$position'"
 [ "$(as_bot "$url/accounts/$account_id/balances")" = 404 ] || fail "the gateway forwarded a Ledger path"
 published=$(docker compose --profile cli config --format json |
   python3 -c 'import json, sys; print(*(n for n, s in json.load(sys.stdin)["services"].items() if s.get("ports")))')
