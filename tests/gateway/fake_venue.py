@@ -15,11 +15,14 @@ from meridian.gateway.venue import (
     FillReported,
     VenueOrder,
     VenueOrderRef,
-    VenueRejectedError,
     VenueUpdate,
 )
 
 TIMEOUT_SECONDS = 10
+
+
+class DuplicateOrderError(Exception):
+    """An open Order already has this Venue client order ID."""
 
 
 class FakeVenue:
@@ -81,12 +84,12 @@ class FakeVenue:
     # The script, called by the test.
 
     def place(self, order: VenueOrder) -> None:
-        """Accept a submit, refusing a used client order ID only while its Order is open.
+        """Accept a submit, refusing a used Venue client order ID only while it is open.
 
         That is Binance's rule, so a second submit of a filled Order is placed again.
         """
         if order.ref in self._open_quantities:
-            raise VenueRejectedError("Duplicate order sent.")
+            raise DuplicateOrderError(order.ref)
         self.placed.append(order)
         self._open_quantities[order.ref] = order.quantity
 

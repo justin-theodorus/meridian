@@ -98,7 +98,8 @@ class VenueAdapter(Protocol):
         """Place the Order, returning once the Venue has acknowledged it.
 
         Raises `VenueRejectedError` for a refusal. Any other exception means the outcome is
-        unknown: the Venue may hold the Order.
+        unknown: the Venue may hold the Order. That includes a refusal because the Venue client
+        order ID is already in use, which means an earlier submit of this same Order got through.
         """
 
     async def has_order(self, order: VenueOrder) -> bool:

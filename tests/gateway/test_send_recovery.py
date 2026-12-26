@@ -11,7 +11,7 @@ from fastapi.testclient import TestClient
 from meridian.gateway.venue import VenueOrder, VenueOrderRef, VenueRejectedError
 
 from .conftest import PASSWORD, GatewayDatabaseUrls
-from .fake_venue import TIMEOUT_SECONDS, FakeVenue
+from .fake_venue import TIMEOUT_SECONDS, DuplicateOrderError, FakeVenue
 from .killed_gateway import KillPoint, submit_and_kill
 from .trader import Trader
 
@@ -111,7 +111,10 @@ def test_order_sent_by_a_gateway_killed_before_the_acknowledgement_is_not_resent
     assert [order.ref for order in fake_venue.placed] == [sent.ref, later]
 
 
-def test_without_the_lookup_a_filled_order_would_be_placed_twice(
+@pytest.mark.parametrize(("is_lookup_working", "placements"), [(True, 1), (False, 2)])
+def test_only_the_lookup_keeps_a_filled_order_from_being_placed_twice(
+    is_lookup_working: bool,
+    placements: int,
     run_gateway: RunGateway,
     fake_venue: FakeVenue,
     database: GatewayDatabaseUrls,
@@ -122,7 +125,7 @@ def test_without_the_lookup_a_filled_order_would_be_placed_twice(
     sent = submit_and_kill(database.app, trader, KillPoint.BEFORE_ACKNOWLEDGEMENT, key="k")
     assert sent is not None
     fake_venue.place(sent)
-    with pytest.raises(VenueRejectedError, match="Duplicate"):
+    with pytest.raises(DuplicateOrderError):
         fake_venue.place(sent)
     fake_venue.fill(sent.ref, "1.5")
     fake_venue.disconnect()  # Loses the fill, which could tell the gateway the Order was placed.
@@ -130,11 +133,12 @@ def test_without_the_lookup_a_filled_order_would_be_placed_twice(
     async def find_nothing(_: VenueOrder) -> bool:
         return False
 
-    monkeypatch.setattr(fake_venue, "has_order", find_nothing)
+    if not is_lookup_working:
+        monkeypatch.setattr(fake_venue, "has_order", find_nothing)
     with run_gateway() as [trader]:
         wait_for_status(trader, sent.ref, "ACCEPTED")
 
-    assert fake_venue.placed == [sent, sent]
+    assert fake_venue.placed == [sent] * placements
 
 
 def test_every_resend_is_identical_and_follows_its_own_lookup(

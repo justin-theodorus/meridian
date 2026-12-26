@@ -58,7 +58,11 @@ class OrderRouter:
 
     @asynccontextmanager
     async def running(self) -> AsyncIterator[None]:
-        """Follow every Venue's updates and finish interrupted sends until the context ends."""
+        """Follow every Venue's updates and finish interrupted sends until the context ends.
+
+        Stop any other gateway on this database first: a send it still has under way looks
+        interrupted from here, and could be placed twice.
+        """
         # Read before the first new submit, whose send is not an interrupted one.
         unacknowledged = await self._unacknowledged_orders()
         tasks = [
@@ -129,7 +133,7 @@ class OrderRouter:
         try:
             async with asyncio.timeout(VENUE_TIMEOUT_SECONDS):
                 is_placed = await self._adapters[venue].has_order(order)
-            if not is_placed and not await self._should_resend(ref):
+            if not is_placed and not await self._prepare_resend(ref):
                 return True
         except Exception:
             logger.exception("Order %s: its lookup failed; will look it up again", ref)
@@ -140,8 +144,8 @@ class OrderRouter:
         logger.warning("Order %s: %s does not have it; sending it again", ref, venue)
         return await self.send(venue, order)
 
-    async def _should_resend(self, ref: VenueOrderRef) -> bool:
-        """Decide for an Order its Venue does not have, ending it if its cancel was requested."""
+    async def _prepare_resend(self, ref: VenueOrderRef) -> bool:
+        """Say whether to resend an Order its Venue lacks. One with a cancel requested ends here."""
         async with self._database.transaction(account_id=ref.account_id) as connection:
             order = await _lock_order(connection, ref)
             if order is None or order.is_acknowledged:
