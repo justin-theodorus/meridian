@@ -21,6 +21,7 @@ from meridian.marketdata.tape_codec import (
     RawSnapshot,
     decode_market_record,
     encode_market_record,
+    market_record_symbol,
 )
 
 __all__ = [
@@ -39,5 +40,6 @@ __all__ = [
     "Trade",
     "decode_market_record",
     "encode_market_record",
+    "market_record_symbol",
     "received_venue_sequence",
 ]

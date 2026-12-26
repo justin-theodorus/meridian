@@ -18,6 +18,7 @@ from meridian.marketdata import (
     Trade,
     decode_market_record,
     encode_market_record,
+    market_record_symbol,
 )
 from meridian.tape import TapeWriter, read_tape
 
@@ -46,6 +47,18 @@ def test_every_kind_of_record_reads_back_from_the_tape_as_written(tmp_path: Path
     read_back = [decode_market_record(r.record_type, r.payload) for r in read_tape(tmp_path)]
 
     assert read_back == RECORDS
+
+
+def test_symbol_is_read_without_decoding_the_record() -> None:
+    symbols = [market_record_symbol(encode_market_record(record)[1]) for record in RECORDS]
+
+    assert symbols == ["" if isinstance(r, RawMessage) else r.symbol for r in RECORDS]
+
+
+@pytest.mark.parametrize("payload", [b"", struct.pack("<qB3s", 6, 7, b"BTC")])
+def test_payload_without_its_whole_symbol_raises_value_error(payload: bytes) -> None:
+    with pytest.raises(ValueError, match="market record payload"):
+        market_record_symbol(payload)
 
 
 def test_trade_layout_matches_the_documented_bytes() -> None:
