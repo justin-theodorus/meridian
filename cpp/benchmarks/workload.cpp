@@ -8,6 +8,7 @@
 
 #include "meridian/engine/engine.hpp"
 #include "meridian/engine/replay.hpp"
+#include "meridian/tape/reader.hpp"
 
 namespace meridian::benchmarks {
 namespace {
@@ -64,6 +65,35 @@ Workload with_orders(const Workload& market) {
         throw std::runtime_error("Too few records, or none with a trade, to add orders to");
     }
     return checked_workload(std::move(merged));
+}
+
+LiveWorkload live_workload(const std::filesystem::path& tape, const Workload& market,
+                           const std::set<std::string>& symbols) {
+    LiveWorkload live;
+    std::map<std::string, engine::Engine> engines;
+    auto reader = tape::TapeReader::from_start(tape);
+    for (const auto& command : market.commands) {
+        const auto& symbol = std::visit(
+            [](const auto& action) -> const std::string& { return action.symbol; }, command.action);
+        if (!symbols.contains(symbol)) {
+            continue;
+        }
+        auto record = reader.next();
+        while (record && record->offset < command.tape_offset) {
+            record = reader.next();
+        }
+        if (!record) {
+            throw std::runtime_error("The Tape became shorter during the run");
+        }
+        live.records.push_back(
+            {record->offset, record->timestamp_ns, record->record_type,
+             {reinterpret_cast<const char*>(record->payload.data()), record->payload.size()}});
+        engines[symbol].process(command);
+    }
+    for (const auto& [symbol, engine] : engines) {
+        live.output_hashes.emplace(symbol, engine.output_hash());
+    }
+    return live;
 }
 
 }  // namespace meridian::benchmarks

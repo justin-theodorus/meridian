@@ -3,10 +3,12 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <map>
 #include <set>
 #include <string>
 #include <vector>
 
+#include "meridian/engine/live_engine.hpp"
 #include "meridian/engine/messages.hpp"
 
 namespace meridian::benchmarks {
@@ -29,5 +31,16 @@ struct Workload {
 // are too few market events for a single order.
 inline constexpr std::size_t kCommandsPerOrder = 10;
 [[nodiscard]] Workload with_orders(const Workload& market);
+
+// Records as the live Simulator hands them over, and the hash each symbol's engine gets from them.
+struct LiveWorkload {
+    std::vector<engine::LiveRecord> records;
+    std::map<std::string, std::uint64_t> output_hashes;
+};
+
+// The market events of the named symbols among those of the workload, still encoded. The workload
+// must come from the same Tape.
+[[nodiscard]] LiveWorkload live_workload(const std::filesystem::path& tape, const Workload& market,
+                                         const std::set<std::string>& symbols);
 
 }  // namespace meridian::benchmarks

@@ -501,7 +501,7 @@ class Engine:
 
 class LiveEngine:
     """
-    The live Simulator's engine on its own thread, fed Tape records through a lock-free ring.
+    The live Simulator's engines, one per symbol on its own thread, each fed Tape records through a lock-free ring.
 
     Starts by replaying the Tape in directory, which repeats every event it ever emitted. Append each record to the Tape before pushing it. Call it from one thread.
     """
@@ -523,14 +523,14 @@ class LiveEngine:
 
     def push(self, offset: int, timestamp_ns: int, record_type: int, payload: bytes) -> None:
         """
-        Hand over the record after the last one on the Tape, waiting while the ring is full.
+        Hand the record after the last one on the Tape to its symbol's engine, waiting while that engine's ring is full.
         """
 
     def take_events(self) -> list[tuple[int, int, OrderAccepted | OrderFilled | OrderCanceled | CancelRejected | OrderExpired | OrderRejected]]:
         """
         Everything that happened to orders since the last call, as (offset, timestamp_ns, event) with the offset and timestamp of the record that caused it.
 
-        Raises the failure that stopped the engine, if one did.
+        In Tape order across all symbols, so an event waits until every engine has matched the records before it. Raises the failure that stopped an engine, if one did.
         """
 
     def top_of_book(self, symbol: str) -> TopOfBookChanged:
@@ -539,10 +539,16 @@ class LiveEngine:
         """
 
     @property
-    def progress(self) -> tuple[int, int]:
+    def matched_to(self) -> int:
         """
-        The Tape offset below which every record is matched, and the hash of every event emitted so far.
+        The Tape offset below which every record is matched, whatever its symbol.
+        """
+
+    @property
+    def progress(self) -> dict[str, tuple[int, int]]:
+        """
+        For each symbol that has had a record, the Tape offset below which every record of it is matched, and the hash of every event its engine emitted.
         """
 
     def stop(self) -> None:
-        """Process what was pushed and end the thread. Safe to repeat."""
+        """Process what was pushed and end the threads. Safe to repeat."""

@@ -11,6 +11,7 @@
 #include <exception>
 #include <filesystem>
 #include <iostream>
+#include <map>
 #include <memory>
 #include <new>
 #include <stdexcept>
@@ -23,6 +24,7 @@
 #include <vector>
 
 #include "meridian/engine/engine.hpp"
+#include "meridian/engine/live_engine.hpp"
 #include "meridian/engine/mutex_queue.hpp"
 #include "meridian/engine/replay.hpp"
 #include "meridian/engine/spsc_queue.hpp"
@@ -33,6 +35,7 @@
 namespace {
 
 using namespace meridian::engine;
+using meridian::benchmarks::LiveWorkload;
 using meridian::benchmarks::Workload;
 using Clock = std::chrono::steady_clock;
 
@@ -121,6 +124,30 @@ void one_thread_throughput(benchmark::State& state, const Workload& workload) {
         state.SetIterationTime(seconds_since(start));
         check_output(state, engine, workload);
         records += workload.commands.size();
+    }
+    report_throughput(state, records);
+}
+
+// The live Simulator's engines, from the first record handed over until the last one is matched.
+void live_throughput(benchmark::State& state, const LiveWorkload& workload) {
+    const auto empty_tape = std::filesystem::temp_directory_path() / "meridian-benchmark-tape";
+    std::filesystem::create_directory(empty_tape);
+    std::size_t records = 0;
+    for (auto _ : state) {
+        auto unmatched = workload.records;
+        LiveEngine engine(empty_tape, [] {});
+        const auto start = Clock::now();
+        for (auto& record : unmatched) {
+            engine.push(std::move(record));
+        }
+        engine.stop();
+        state.SetIterationTime(seconds_since(start));
+        for (const auto& [symbol, progress] : engine.progress()) {
+            if (progress.output_hash != workload.output_hashes.at(symbol)) {
+                state.SkipWithError("The output hash differs from the single-threaded replay");
+            }
+        }
+        records += unmatched.size();
     }
     report_throughput(state, records);
 }
@@ -289,6 +316,16 @@ void run(const Options& options) {
         [&](benchmark::State& state) { one_thread_throughput(state, market); });
     add("ReplayThroughput/OneThreadFromTape",
         [&](benchmark::State& state) { tape_throughput(state, options.tape, market); });
+    std::map<std::string, LiveWorkload> live;
+    for (const auto& symbol : meridian::benchmarks::kSymbols) {
+        live.emplace(symbol, meridian::benchmarks::live_workload(options.tape, market, {symbol}));
+    }
+    live.emplace("AllSymbols", meridian::benchmarks::live_workload(options.tape, market,
+                                                                 meridian::benchmarks::kSymbols));
+    for (const auto& [name, workload] : live) {
+        add("LiveThroughput/" + name,
+            [&workload](benchmark::State& state) { live_throughput(state, workload); });
+    }
     add("MatchLatency/SpscRing", [&](benchmark::State& state) {
         match_latency<SpscRing<Command>>(state, orders, options.commands_per_second);
     })->Iterations(1);

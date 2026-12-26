@@ -4,6 +4,7 @@
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <utility>
 
 #include "engine/field_reader.hpp"
@@ -13,8 +14,14 @@ namespace {
 
 constexpr std::size_t kAccountIdSize = 16;
 
-std::string read_symbol(FieldReader& fields) {
-    return std::string(fields.read_text(fields.read<std::uint8_t>()));
+std::string_view read_symbol(FieldReader& fields) {
+    return fields.read_text(fields.read<std::uint8_t>());
+}
+
+// Whose order it is matters to the service, not to matching.
+void skip_owner(FieldReader& fields) {
+    fields.read_text(kAccountIdSize);
+    fields.read_text(fields.read<std::uint8_t>());  // Venue client order ID.
 }
 
 }  // namespace
@@ -24,14 +31,20 @@ bool is_order_record(const tape::TapeRecordView& record) noexcept {
     return type == OrderRecordType::Submit || type == OrderRecordType::Cancel;
 }
 
+std::string_view view_order_symbol(const tape::TapeRecordView& record) {
+    FieldReader fields(record.offset, record.payload);
+    if (static_cast<OrderRecordType>(record.record_type) == OrderRecordType::Submit) {
+        skip_owner(fields);
+    }
+    return read_symbol(fields);
+}
+
 Command decode_order_command(const tape::TapeRecordView& record) {
     FieldReader fields(record.offset, record.payload);
     switch (static_cast<OrderRecordType>(record.record_type)) {
         case OrderRecordType::Submit: {
-            // Whose order it is matters to the service, not to matching.
-            fields.read_text(kAccountIdSize);
-            fields.read_text(fields.read<std::uint8_t>());  // Venue client order ID.
-            auto symbol = read_symbol(fields);
+            skip_owner(fields);
+            std::string symbol(read_symbol(fields));
             const Side side = fields.read_side();
             const bool is_market = fields.read_is_market_order();
             const auto time_in_force = fields.read_time_in_force();
@@ -44,7 +57,7 @@ Command decode_order_command(const tape::TapeRecordView& record) {
                                        time_in_force}};
         }
         case OrderRecordType::Cancel: {
-            auto symbol = read_symbol(fields);
+            std::string symbol(read_symbol(fields));
             const OrderId order_id{fields.read<std::uint64_t>()};
             fields.finish();
             return Command{record.offset, CancelOrder{std::move(symbol), order_id}};

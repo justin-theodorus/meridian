@@ -32,6 +32,13 @@ raw Venue messages that the Tape also holds are not counted.
   each command and start a thread, so the difference is not the cost of the queue alone.
 - `OneThreadFromTape`: the same, including reading, decompressing and decoding the Tape.
 
+`LiveThroughput` is the same for the live Simulator's engines, which decode the records themselves
+and run one thread per symbol.
+
+- `BTCUSDT`, `ETHUSDT`: only that symbol's records, so one engine.
+- `AllSymbols`: the records of both in Tape order, so two engines at once, fed by one thread. It
+  takes at least as long as the busier symbol alone, so compare the times, not just the rates.
+
 `MatchLatency` adds a Participant order after every tenth market event, because the Tape holds none,
 and measures only how long those orders take to process, whether they fill at once or rest. Commands
 arrive evenly spaced; real market data comes in bursts.

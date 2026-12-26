@@ -135,7 +135,7 @@ async def read_balances(account_id: UUID, simulator: CurrentSimulator) -> Balanc
 
 @router.get("/progress")
 async def read_progress(simulator: CurrentSimulator) -> Progress:
-    """How far the engine got, with its output hash, to compare a rebuilt Simulator by."""
+    """How far each engine got, with its output hash, to compare a rebuilt Simulator by."""
     return simulator.progress()
 
 
