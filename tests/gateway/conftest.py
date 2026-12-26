@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import tempfile
 from collections.abc import Callable, Iterator
+from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from uuid import uuid4
@@ -27,6 +28,7 @@ from .fake_venue import FakeVenue
 
 ROLES_SQL = Path(__file__).parents[2] / "deploy" / "gateway-db" / "10-roles.sql"
 PASSWORD = "correct horse battery staple"
+GATEWAY_URL = "https://gateway.test"
 
 
 def _postgres_bin() -> Path:
@@ -138,21 +140,41 @@ def fake_venue() -> FakeVenue:
 
 
 @pytest.fixture
-def new_client(
+def start_gateway(
     database: GatewayDatabaseUrls, fake_venue: FakeVenue
+) -> Callable[[], AbstractContextManager[Callable[[], TestClient]]]:
+    """Run a gateway for the length of a `with`, giving what makes its HTTP clients.
+
+    Each client has its own cookie jar. Start a second gateway after the first for a restart.
+    """
+
+    @contextmanager
+    def start() -> Iterator[Callable[[], TestClient]]:
+        app = create_app(GatewaySettings(database_url=database.app), {Venue.SIMULATOR: fake_venue})
+        try:
+            with TestClient(app) as running:
+                fake_venue.portal = running.portal
+
+                def new() -> TestClient:
+                    # Over https because the session cookie is Secure.
+                    client = TestClient(app, base_url=GATEWAY_URL)
+                    # Requests must run on the event loop that the connection pool was opened on.
+                    client.portal = running.portal
+                    return client
+
+                yield new
+        finally:
+            fake_venue.disconnect()
+
+    return start
+
+
+@pytest.fixture
+def new_client(
+    start_gateway: Callable[[], AbstractContextManager[Callable[[], TestClient]]],
 ) -> Iterator[Callable[[], TestClient]]:
     """Make HTTP clients of one running gateway, each with its own cookie jar."""
-    app = create_app(GatewaySettings(database_url=database.app), {Venue.SIMULATOR: fake_venue})
-    with TestClient(app) as running:
-        fake_venue.portal = running.portal
-
-        def new() -> TestClient:
-            # Over https because the session cookie is Secure.
-            client = TestClient(app, base_url="https://gateway.test")
-            # Requests must run on the event loop that the connection pool was opened on.
-            client.portal = running.portal
-            return client
-
+    with start_gateway() as new:
         yield new
 
 

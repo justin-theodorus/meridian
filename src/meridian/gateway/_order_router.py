@@ -20,6 +20,10 @@ from meridian.gateway.venue import (
     CancelReported,
     ExpiryReported,
     FillReported,
+    OrderType,
+    Side,
+    Symbol,
+    TimeInForce,
     Venue,
     VenueAdapter,
     VenueOrder,
@@ -44,6 +48,7 @@ class _OrderState:
     status: OrderStatus
     quantity: Decimal
     filled_quantity: Decimal
+    is_acknowledged: bool
 
 
 class OrderRouter:
@@ -53,24 +58,34 @@ class OrderRouter:
 
     @asynccontextmanager
     async def running(self) -> AsyncIterator[None]:
-        """Follow every Venue's updates until the context ends."""
-        followers = [
-            asyncio.create_task(self._follow(venue, adapter), name=f"follow {venue}")
+        """Follow every Venue's updates and finish interrupted sends until the context ends.
+
+        Stop any other gateway on this database first: a send it still has under way looks
+        interrupted from here, and could be placed twice.
+        """
+        # Read before the first new submit, whose send is not an interrupted one.
+        unacknowledged = await self._unacknowledged_orders()
+        tasks = [
+            asyncio.create_task(work, name=f"{purpose} {venue}")
             for venue, adapter in self._adapters.items()
+            for purpose, work in (
+                ("follow", self._follow(venue, adapter)),
+                ("recover sends to", self._recover_sends(venue, unacknowledged.get(venue, []))),
+            )
         ]
         try:
             yield
         finally:
-            for follower in followers:
-                follower.cancel()
-            await asyncio.gather(*followers, return_exceptions=True)
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
 
     def require_connected(self, venue: Venue) -> None:
         if venue not in self._adapters:
             raise VenueNotConnectedError(venue)
 
-    async def send(self, venue: Venue, order: VenueOrder) -> None:
-        """Place a saved Order and record the Venue's answer."""
+    async def send(self, venue: Venue, order: VenueOrder) -> bool:
+        """Place a saved Order and record the Venue's answer. False means there was none."""
         ref = order.ref
         is_acknowledged = False
         try:
@@ -80,16 +95,11 @@ class OrderRouter:
         except VenueRejectedError as rejection:
             reason = rejection.reason
             await _save_when_possible(ref, lambda: self._reject(ref, reason))
-            return
+            return True
         except Exception:
             logger.exception("Order %s: the outcome of its send is unknown", ref)
-
-        async def finish_send() -> None:
-            # A cancel requested mid-send may have reached the Venue before the Order did.
-            if await self._finish_send(ref, is_acknowledged) is OrderStatus.PENDING_CANCEL:
-                await self.cancel(venue, ref)
-
-        await _save_when_possible(ref, finish_send)
+        await self._finish_send(venue, ref, is_acknowledged)
+        return is_acknowledged
 
     async def cancel(self, venue: Venue, ref: VenueOrderRef) -> None:
         """Pass on a saved cancel request. A failure is logged; the caller may ask again."""
@@ -99,7 +109,62 @@ class OrderRouter:
         except Exception:
             logger.exception("Order %s: its cancel request failed", ref)
 
-    async def _finish_send(self, ref: VenueOrderRef, is_acknowledged: bool) -> OrderStatus | None:
+    async def _unacknowledged_orders(self) -> dict[Venue, list[VenueOrder]]:
+        """The Orders whose send was interrupted, oldest first within each Account."""
+        async with self._database.transaction() as connection:
+            cursor = await connection.execute("SELECT * FROM accounts_with_unacknowledged_orders()")
+            accounts = await cursor.fetchall()
+        orders: dict[Venue, list[VenueOrder]] = {}
+        for account in accounts:
+            async with self._database.transaction(account_id=account["account_id"]) as connection:
+                found = await _read_unacknowledged(connection, account["account_id"])
+            orders.setdefault(Venue(account["venue"]), []).extend(found)
+        return orders
+
+    async def _recover_sends(self, venue: Venue, orders: list[VenueOrder]) -> None:
+        while orders:
+            orders = [order for order in orders if not await self._recover_send(venue, order)]
+            if orders:
+                await asyncio.sleep(RETRY_SECONDS)
+
+    async def _recover_send(self, venue: Venue, order: VenueOrder) -> bool:
+        """Resend the Order only if its Venue confirms it has none. False means try again."""
+        ref = order.ref
+        try:
+            async with asyncio.timeout(VENUE_TIMEOUT_SECONDS):
+                is_placed = await self._adapters[venue].has_order(order)
+            if not is_placed and not await self._prepare_resend(ref):
+                return True
+        except Exception:
+            logger.exception("Order %s: its lookup failed; will look it up again", ref)
+            return False
+        if is_placed:
+            await self._finish_send(venue, ref, is_acknowledged=True)
+            return True
+        logger.warning("Order %s: %s does not have it; sending it again", ref, venue)
+        return await self.send(venue, order)
+
+    async def _prepare_resend(self, ref: VenueOrderRef) -> bool:
+        """Say whether to resend an Order its Venue lacks. One with a cancel requested ends here."""
+        async with self._database.transaction(account_id=ref.account_id) as connection:
+            order = await _lock_order(connection, ref)
+            if order is None or order.is_acknowledged:
+                return False
+            if order.status is OrderStatus.PENDING_CANCEL:
+                reason = "canceled before it was placed"
+                await _save(connection, ref, order, OrderStatus.CANCELED, reason=reason)
+                return False
+            return order.status is OrderStatus.PENDING_SEND
+
+    async def _finish_send(self, venue: Venue, ref: VenueOrderRef, is_acknowledged: bool) -> None:
+        async def finish() -> None:
+            # A cancel requested mid-send may have reached the Venue before the Order did.
+            if await self._save_send(ref, is_acknowledged) is OrderStatus.PENDING_CANCEL:
+                await self.cancel(venue, ref)
+
+        await _save_when_possible(ref, finish)
+
+    async def _save_send(self, ref: VenueOrderRef, is_acknowledged: bool) -> OrderStatus | None:
         """Record an acknowledgement, if there was one, and return the Order's status."""
         async with self._database.transaction(account_id=ref.account_id) as connection:
             order = await _lock_order(connection, ref)
@@ -160,10 +225,35 @@ async def _save_when_possible(subject: object, save: Callable[[], Awaitable[None
             return
 
 
+async def _read_unacknowledged(connection: Connection, account_id: UUID) -> list[VenueOrder]:
+    cursor = await connection.execute(
+        """
+        SELECT venue_client_order_id, symbol, side, type, time_in_force, price, quantity FROM orders
+        WHERE account_id = %s AND acknowledged_at IS NULL
+          AND status IN ('PENDING_SEND', 'PENDING_CANCEL')
+        ORDER BY created_at, id
+        """,
+        (account_id,),
+    )
+    return [
+        VenueOrder(
+            ref=VenueOrderRef(account_id, row["venue_client_order_id"]),
+            symbol=Symbol(row["symbol"]),
+            side=Side(row["side"]),
+            type=OrderType(row["type"]),
+            time_in_force=TimeInForce(row["time_in_force"]),
+            price=row["price"],
+            quantity=row["quantity"],
+        )
+        for row in await cursor.fetchall()
+    ]
+
+
 async def _lock_order(connection: Connection, ref: VenueOrderRef) -> _OrderState | None:
     cursor = await connection.execute(
         """
-        SELECT id, status, quantity, filled_quantity FROM orders
+        SELECT id, status, quantity, filled_quantity, acknowledged_at IS NOT NULL AS is_acknowledged
+        FROM orders
         WHERE venue_client_order_id = %s AND account_id = %s FOR UPDATE
         """,
         (ref.venue_client_order_id, ref.account_id),
@@ -243,7 +333,7 @@ async def _save(
     filled_quantity: Decimal | None = None,
     reason: str | None = None,
 ) -> None:
-    """Move the Order on because of something its Venue reported, which also acknowledges it."""
+    """Move the Order on because of its Venue's answer, which also ends any recovery of its send."""
     check_transition(order.id, order.status, status)
     await connection.execute(
         """

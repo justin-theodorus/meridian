@@ -98,7 +98,15 @@ class VenueAdapter(Protocol):
         """Place the Order, returning once the Venue has acknowledged it.
 
         Raises `VenueRejectedError` for a refusal. Any other exception means the outcome is
-        unknown: the Venue may hold the Order.
+        unknown: the Venue may hold the Order. That includes a refusal because the Venue client
+        order ID is already in use, which means an earlier submit of this same Order got through.
+        """
+
+    async def has_order(self, order: VenueOrder) -> bool:
+        """Look the Order up by its Venue client order ID, whatever has become of it since.
+
+        False leads to a resend, so return it only when the Venue confirms it has no such Order and
+        no earlier submit of it can still arrive. Raise when that is not certain.
         """
 
     async def cancel(self, ref: VenueOrderRef) -> None:
@@ -108,5 +116,6 @@ class VenueAdapter(Protocol):
     def updates(self) -> AsyncIterator[VenueUpdate]:
         """Stream what happens to every Account's Orders, in the order it happened at the Venue.
 
+        This includes what happened while no gateway was listening, such as a fill during a restart.
         An update may be delivered again. Asking for the next one means the last one is dealt with.
         """
