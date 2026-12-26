@@ -1,6 +1,7 @@
 """Whatever the bus does to a random stream of fills, the books match the Venue's (LG-10)."""
 
 from decimal import Decimal
+from fractions import Fraction
 from uuid import UUID, uuid4
 
 from hypothesis import given, settings
@@ -11,6 +12,7 @@ from meridian.bus import FillEvent
 from .service import LedgerService, fill
 
 SATOSHI = Decimal("0.00000001")
+ROUNDING = Fraction(1, 10**11)
 amounts = st.integers(1, 10**12).map(lambda units: units * SATOSHI)
 fees = st.integers(-(10**8), 10**9).map(lambda units: units * SATOSHI)
 
@@ -75,6 +77,8 @@ def test_books_match_the_venue_after_repeated_and_reordered_deliveries(
 
     for fills in accounts:
         assert_books_match(ledger, fills)
+        booked = {each.event_id: each for each in delivered if each in fills}
+        assert_average_cost(ledger, list(booked.values()))
 
 
 def assert_books_match(ledger: LedgerService, fills: list[FillEvent]) -> None:
@@ -95,7 +99,34 @@ def assert_books_match(ledger: LedgerService, fills: list[FillEvent]) -> None:
             for each in fills
             if each.symbol == symbol
         )
-    # Everything paid and received is either realized or still in the cost of an open position.
-    assert ledger.balances(account_id)["USDT"].realized_pnl == venue_balances(
-        [each.model_copy(update={"fee": Decimal(0)}) for each in fills]
-    )["USDT"] + ledger.open_cost(account_id)
+
+
+def assert_average_cost(ledger: LedgerService, fills: list[FillEvent]) -> None:
+    """Work out Average cost and realized P&L again, in exact fractions and the order booked."""
+    held: dict[str, Fraction] = {}
+    average: dict[str, Fraction] = {}
+    realized_pnl = Fraction(0)
+    for each in fills:
+        before = held.get(each.symbol, Fraction(0))
+        quantity, price = Fraction(each.quantity), Fraction(each.price)
+        after = before + (quantity if each.side == "BUY" else -quantity)
+        if before * after < 0 or before == 0:
+            realized_pnl += before * (price - average.get(each.symbol, price))
+            average[each.symbol] = price
+        elif abs(after) > abs(before):
+            cost = abs(before) * average[each.symbol] + quantity * price
+            average[each.symbol] = cost / abs(after)
+        else:
+            realized_pnl += (before - after) * (price - average[each.symbol])
+        held[each.symbol] = after
+
+    account_id = fills[0].account_id
+    booked_pnl = ledger.balances(account_id)["USDT"].realized_pnl
+    assert abs(Fraction(booked_pnl) - realized_pnl) < ROUNDING
+    for symbol, position in ledger.positions(account_id).items():
+        if position.average_cost is None:
+            assert held[symbol] == 0
+        else:
+            # The cost is what gets rounded, so the error shrinks with the quantity.
+            cost_error = (Fraction(position.average_cost) - average[symbol]) * held[symbol]
+            assert abs(cost_error) < ROUNDING

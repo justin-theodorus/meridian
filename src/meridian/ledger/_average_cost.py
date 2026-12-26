@@ -1,11 +1,15 @@
-"""Realized P&L against Average cost, in the Quote asset and without fees."""
+"""Realized P&L against Average cost, in the Quote asset and without fees.
+
+Unlike balances, both depend on the order of the fills. That is the order they are booked in, which
+the bus keeps the same as the gateway's for each Account.
+"""
 
 from dataclasses import dataclass
 from decimal import ROUND_HALF_EVEN, Decimal, localcontext
 
 COST_STEP = Decimal("1e-18")
-# Well past the digits of any product below, so only the division rounds.
-_PRECISION = 200
+# Enough digits to keep every product of stored amounts exact, so only the division rounds.
+PRECISION = 200
 
 
 @dataclass(frozen=True, slots=True)
@@ -22,7 +26,7 @@ class Holding:
 
 def trade(before: Holding, bought: Decimal, price: Decimal) -> tuple[Holding, Decimal]:
     """The holding after buying (or, when negative, selling) a quantity, and the realized P&L."""
-    with localcontext(prec=_PRECISION, rounding=ROUND_HALF_EVEN):
+    with localcontext(prec=PRECISION, rounding=ROUND_HALF_EVEN):
         is_adding = before.quantity * bought >= 0
         closed = (
             Decimal(0) if is_adding else min(abs(bought), abs(before.quantity)).copy_sign(bought)

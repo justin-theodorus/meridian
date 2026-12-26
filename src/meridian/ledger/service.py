@@ -3,10 +3,8 @@
 import psycopg
 
 from meridian.bus import IdempotentConsumer, Topic
-from meridian.ledger._posting import book_event
+from meridian.ledger._posting import CONSUMER_NAME, book_event
 from meridian.postgres import ROLE_ESCAPES_ISOLATION
-
-CONSUMER_NAME = "ledger"
 
 
 def consume_events(database_url: str, bootstrap_servers: str) -> None:

@@ -13,16 +13,14 @@ from dataclasses import dataclass
 from decimal import Decimal, localcontext
 
 from meridian.bus import BusEvent, Connection, FillEvent
-from meridian.ledger._average_cost import Holding, trade
+from meridian.ledger._average_cost import PRECISION, Holding, trade
 from meridian.ledger._scope import set_account_scope
 
-CREATED_BY = "ledger"
+CONSUMER_NAME = "ledger"
+"""Names the Ledger on the bus, and as the creator of the entries it books."""
 
 ASSETS = {"BTCUSDT": ("BTC", "USDT"), "ETHUSDT": ("ETH", "USDT")}
 """The coin and the Quote asset of each symbol."""
-
-# Exact for any product of two amounts the gateway can store.
-_PRECISION = 200
 
 
 @dataclass(frozen=True, slots=True)
@@ -51,7 +49,7 @@ def _book_fill(connection: Connection, fill: FillEvent) -> None:
 
 def _fill_postings(fill: FillEvent, bought: Decimal, realized_pnl: Decimal) -> list[_Posting]:
     coin, quote = ASSETS[fill.symbol]
-    with localcontext(prec=_PRECISION):
+    with localcontext(prec=PRECISION):
         paid = bought * fill.price
         postings = [
             _Posting("holding", coin, bought),
@@ -107,7 +105,7 @@ def _write_entry(connection: Connection, fill: FillEvent, postings: list[_Postin
             fill.event_id,
             fill.venue,
             fill.venue_fill_id,
-            CREATED_BY,
+            CONSUMER_NAME,
             fill.filled_at,
         ),
     ).fetchone()

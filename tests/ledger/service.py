@@ -125,13 +125,6 @@ class LedgerService:
         )
         return int(count)
 
-    def open_cost(self, account_id: UUID) -> Decimal:
-        """What the open positions cost, exactly; Average cost is this divided and rounded."""
-        [(cost,)] = self.query(
-            "SELECT sum(cost) FROM positions WHERE owner_account_id = %s", account_id
-        )
-        return Decimal(cost)
-
     def query(self, sql: str, *parameters: object) -> list[tuple[Any, ...]]:
         """Read as the owner, whom row-level security does not hide anything from."""
         with psycopg.connect(self.database.owner) as connection:
