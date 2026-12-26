@@ -2,6 +2,9 @@
 
 #include <nanobind/make_iterator.h>
 #include <nanobind/operators.h>
+#include <nanobind/stl/filesystem.h>
+#include <nanobind/stl/optional.h>
+#include <nanobind/stl/set.h>
 #include <nanobind/stl/string.h>
 #include <nanobind/stl/variant.h>
 #include <nanobind/stl/vector.h>
@@ -9,13 +12,19 @@
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
+#include <filesystem>
 #include <iterator>
+#include <optional>
+#include <set>
+#include <stdexcept>
 #include <string>
 #include <type_traits>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include "meridian/engine/engine.hpp"
+#include "meridian/engine/lockstep.hpp"
 
 namespace nb = nanobind;
 
@@ -170,6 +179,12 @@ void bind_events(nb::module_& m) {
                 Field{"price", &OrderFilled::price}, Field{"quantity", &OrderFilled::quantity},
                 Field{"remaining", &OrderFilled::remaining});
 
+    bind_struct(m, "TopOfBookChanged",
+                "The best bid or ask of a symbol's Market liquidity changed its price or size. A "
+                "side without Market liquidity is None.",
+                Field{"symbol", &TopOfBookChanged::symbol}, Field{"bid", &TopOfBookChanged::bid},
+                Field{"ask", &TopOfBookChanged::ask});
+
     nb::class_<EventBatch>(m, "EventBatch", nb::is_final(),
                            "The events one command caused, in order. Each becomes a Python object "
                            "only when it is read.")
@@ -184,12 +199,104 @@ void bind_events(nb::module_& m) {
             nb::keep_alive<0, 1>());
 }
 
+std::optional<TapePosition> tape_position(std::optional<std::uint64_t> offset,
+                                          std::optional<std::int64_t> timestamp_ns) {
+    if (offset && timestamp_ns) {
+        throw std::invalid_argument("Give each end of the range an offset or a timestamp, not both");
+    }
+    if (offset) {
+        return TapeOffset{*offset};
+    }
+    if (timestamp_ns) {
+        return TapeTimestamp{*timestamp_ns};
+    }
+    return std::nullopt;
+}
+
+void bind_lockstep(nb::module_& m) {
+    nb::class_<LockstepUpdate>(m, "LockstepUpdate", nb::is_final(),
+                               "What one Tape record did that the strategy has to react to.")
+        .def_ro("timestamp_ns", &LockstepUpdate::timestamp_ns)
+        .def_ro("fills", &LockstepUpdate::fills)
+        .def_prop_ro(
+            "tick",
+            [](const LockstepUpdate& update) -> nb::object {
+                if (const auto* trade = std::get_if<Trade>(&update.tick)) {
+                    return nb::cast(*trade);
+                }
+                if (const auto* top = std::get_if<TopOfBookChanged>(&update.tick)) {
+                    return nb::cast(*top);
+                }
+                return nb::none();
+            },
+            nb::sig("def tick(self) -> Trade | TopOfBookChanged | None"),
+            "None when the record only filled orders and its kind is not subscribed to.");
+
+    nb::class_<LockstepReplay>(
+        m, "LockstepReplay",
+        "Replays a Tape range through an engine one strategy trades on, on one thread, and stops "
+        "only at records the strategy has to react to.\n\n"
+        "Records and orders share one numbering, so an order ID here is not a Tape offset.")
+        .def(
+            "__init__",
+            [](LockstepReplay* self, const std::filesystem::path& directory,
+               const std::set<std::string>& symbols, bool trades, bool top_of_book,
+               std::optional<std::uint64_t> from_offset,
+               std::optional<std::int64_t> from_timestamp_ns,
+               std::optional<std::uint64_t> until_offset,
+               std::optional<std::int64_t> until_timestamp_ns) {
+                const TapeRange range{tape_position(from_offset, from_timestamp_ns),
+                                      tape_position(until_offset, until_timestamp_ns)};
+                new (self)
+                    LockstepReplay(directory, symbols, range, Subscription{trades, top_of_book});
+            },
+            nb::arg("directory"), nb::arg("symbols"), nb::kw_only(), nb::arg("trades") = true,
+            nb::arg("top_of_book") = true, nb::arg("from_offset") = nb::none(),
+            nb::arg("from_timestamp_ns") = nb::none(), nb::arg("until_offset") = nb::none(),
+            nb::arg("until_timestamp_ns") = nb::none(),
+            nb::sig("def __init__(self, directory: str | os.PathLike[str], "
+                    "symbols: collections.abc.Set[str], *, trades: bool = True, "
+                    "top_of_book: bool = True, from_offset: int | None = None, "
+                    "from_timestamp_ns: int | None = None, until_offset: int | None = None, "
+                    "until_timestamp_ns: int | None = None) -> None"))
+        .def("advance", &LockstepReplay::advance, nb::arg("deadline_ns"),
+             "Process records up to and including the next one the strategy has to react to.\n\n"
+             "Returns None when only records stamped at or after the deadline are left, or none.")
+        .def(
+            "submit",
+            [](LockstepReplay& replay, const SubmitOrder& order) {
+                return EventBatch{replay.submit(order)};
+            },
+            nb::arg("order"),
+            "Submit an order right after the last processed record and return its events.\n\n"
+            "Raises ValueError when the symbol is not replayed, its book is out of sync, or the "
+            "engine refuses the order.")
+        .def("is_synced", &LockstepReplay::is_synced, nb::arg("symbol"),
+             "False before the symbol's first snapshot and from a Gap to the next one.")
+        .def("top_of_book", &LockstepReplay::top_of_book, nb::arg("symbol"), nb::rv_policy::copy,
+             "The best bid and ask as last known, also while the book is out of sync.")
+        .def_prop_ro("next_timestamp_ns", &LockstepReplay::next_timestamp_ns,
+                     "The timestamp of the next record, or None once the range is through.")
+        .def_prop_ro("last_tape_offset", &LockstepReplay::last_tape_offset,
+                     "The Tape offset of the last processed record, warm-up included.")
+        .def_prop_ro("last_timestamp_ns", &LockstepReplay::last_timestamp_ns,
+                     "The timestamp of the last processed record, warm-up included.")
+        .def_prop_ro("record_count", &LockstepReplay::record_count,
+                     "Market records processed inside the range, so without the warm-up.")
+        .def_prop_ro("gap_count", &LockstepReplay::gap_count, "Gaps inside the range.")
+        .def_prop_ro("tape_hash", &LockstepReplay::tape_hash,
+                     "Hash of the replayed symbols' records, final once the range is through.")
+        .def_prop_ro("output_hash", &LockstepReplay::output_hash,
+                     "The engine's output hash, final once the range is through.");
+}
+
 }  // namespace
 
 void bind_engine(nb::module_& m) {
     nb::enum_<Side>(m, "Side").value("BUY", Side::Buy).value("SELL", Side::Sell);
     bind_commands(m);
     bind_events(m);
+    bind_lockstep(m);
 
     nb::class_<Engine>(m, "Engine",
                        "The Simulator's matching core, with one book per symbol. The same commands "

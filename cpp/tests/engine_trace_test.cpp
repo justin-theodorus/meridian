@@ -3,7 +3,7 @@
 // tests/test_engine_bindings.py replays from Python.
 //
 // Each command's line is followed by one line per event it caused. Fields are in declaration order
-// and a book level is SIDE:price:size. The last line is the output hash. After a deliberate engine
+// and a book level is SIDE:price:size; a top-of-book change has price:size or none per side. The last line is the output hash. After a deliberate engine
 // change, write a new trace with
 //   MERIDIAN_UPDATE_TRACE=1 uv run ctest --preset dev -R EngineTrace
 
@@ -14,6 +14,7 @@
 #include <fstream>
 #include <iomanip>
 #include <limits>
+#include <optional>
 #include <ostream>
 #include <random>
 #include <sstream>
@@ -121,7 +122,22 @@ public:
             << '\n';
     }
 
+    void operator()(const TopOfBookChanged& event) const {
+        out_ << "top " << event.symbol;
+        write_best(event.bid);
+        write_best(event.ask);
+        out_ << '\n';
+    }
+
 private:
+    void write_best(const std::optional<PriceLevel>& level) const {
+        if (level) {
+            out_ << ' ' << level->price.units << ':' << level->size.units;
+        } else {
+            out_ << " none";
+        }
+    }
+
     void write_levels(const std::vector<PriceLevel>& levels) const {
         for (const auto& level : levels) {
             out_ << ' ' << name(level.side) << ':' << level.price.units << ':' << level.size.units;

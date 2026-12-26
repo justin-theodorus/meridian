@@ -18,6 +18,7 @@ from meridian.engine import (
     PriceLevel,
     Side,
     SubmitOrder,
+    TopOfBookChanged,
     Trade,
 )
 
@@ -62,6 +63,10 @@ COMMAND_PARSERS: dict[str, Callable[..., Command]] = {
 }
 
 
+def _format_best(level: PriceLevel | None) -> str:
+    return "none" if level is None else f"{level.price}:{level.size}"
+
+
 def _format_event(event: Event) -> str:
     match event:
         case OrderAccepted():
@@ -75,6 +80,8 @@ def _format_event(event: Event) -> str:
                 f"{event.symbol} {event.side.name} {event.price} {event.quantity} "
                 f"{event.remaining}"
             )
+        case TopOfBookChanged():
+            return f"top {event.symbol} {_format_best(event.bid)} {_format_best(event.ask)}"
 
 
 def test_python_gets_the_events_and_output_hash_cpp_gets_for_the_same_commands() -> None:
@@ -159,6 +166,7 @@ def test_commands_and_events_are_readable_but_not_writable() -> None:
     command = _submit(7, Side.SELL, 100, 5)
     (accepted,) = Engine().process(command)
 
+    assert isinstance(accepted, OrderAccepted)
     assert command.tape_offset == 7
     assert isinstance(command.action, SubmitOrder)
     assert command.action.symbol == "BTCUSDT"

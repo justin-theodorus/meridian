@@ -15,6 +15,7 @@ dependencies = []
 meridian-gateway = "meridian.gateway.cli:main"
 
 [dependency-groups]
+backtest = ["polars>=2.2"]
 cpp = ["cmake>=3.27", "ninja>=1.11"]
 bus = ["confluent-kafka>=2.16", "psycopg[binary]>=3.3", "pydantic>=2.12"]
 gateway = [
@@ -30,6 +31,7 @@ gateway = [
 ]
 recorder = ["httpx>=0.29.0", "websockets>=17.4"]
 dev = [
+  { include-group = "backtest" },
   { include-group = "cpp" },
   { include-group = "gateway" },
   { include-group = "recorder" },

@@ -156,6 +156,17 @@ void fill_at_trade_price(Levels& levels, Side side, const Trade& trade, FillWrit
     }
 }
 
+// The best price with Market liquidity, past any that hold only Participant orders.
+template <typename Levels>
+std::optional<PriceLevel> best_market_level(const Levels& levels, Side side) {
+    for (const auto& [price, level] : levels) {
+        if (level.market_size.units > 0) {
+            return PriceLevel{side, price, level.market_size};
+        }
+    }
+    return std::nullopt;
+}
+
 }  // namespace
 
 void Book::Level::set_market_size(Quantity size) {
@@ -184,12 +195,13 @@ void Book::submit(OrderId order_id, const SubmitOrder& order, std::vector<Event>
     level.orders.push_back({order_id, remaining, level.market_size});
 }
 
-void Book::apply(const BookSnapshot& snapshot) {
+void Book::apply(const BookSnapshot& snapshot, std::vector<Event>& events) {
     replace_market(bids_, Side::Buy, snapshot);
     replace_market(asks_, Side::Sell, snapshot);
+    emit_top_change(snapshot.symbol, events);
 }
 
-void Book::apply(const BookUpdate& update) {
+void Book::apply(const BookUpdate& update, std::vector<Event>& events) {
     for (const auto& level : update.levels) {
         if (level.side == Side::Buy) {
             set_market_size(bids_, level.price, level.size);
@@ -197,6 +209,18 @@ void Book::apply(const BookUpdate& update) {
             set_market_size(asks_, level.price, level.size);
         }
     }
+    emit_top_change(update.symbol, events);
+}
+
+void Book::emit_top_change(const std::string& symbol, std::vector<Event>& events) {
+    const auto bid = best_market_level(bids_, Side::Buy);
+    const auto ask = best_market_level(asks_, Side::Sell);
+    if (bid == best_bid_ && ask == best_ask_) {
+        return;
+    }
+    best_bid_ = bid;
+    best_ask_ = ask;
+    events.emplace_back(TopOfBookChanged{symbol, bid, ask});
 }
 
 void Book::apply(std::uint64_t tape_offset, const Trade& trade, std::vector<Event>& events) {

@@ -2,6 +2,7 @@ add_library(meridian_core STATIC
   src/core.cpp
   src/engine/book.cpp
   src/engine/engine.cpp
+  src/engine/lockstep.cpp
   src/engine/market_records.cpp
   src/engine/output_hash.cpp
   src/engine/replay.cpp

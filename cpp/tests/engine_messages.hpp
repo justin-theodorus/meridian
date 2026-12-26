@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -45,6 +46,11 @@ inline Event filled(FillId id, std::uint64_t order, Side side, Fill fill,
                        Price{fill.price},
                        Quantity{fill.quantity},
                        Quantity{fill.remaining}};
+}
+
+inline Event top_of_book(std::optional<PriceLevel> best_bid, std::optional<PriceLevel> best_ask,
+                         const std::string& symbol = kBtc) {
+    return TopOfBookChanged{symbol, best_bid, best_ask};
 }
 
 inline std::vector<Event> process(Engine& engine, const Command& command) {

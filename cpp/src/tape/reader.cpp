@@ -233,6 +233,7 @@ std::optional<TapeRecordView> TapeReader::State::next() {
             .offset = header->offset,
             .timestamp_ns = header->timestamp_ns,
             .record_type = header->record_type,
+            .crc32 = header->crc32,
             .payload = payload,
         };
     }

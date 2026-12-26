@@ -36,6 +36,8 @@ public:
     //   shrinks the estimate in proportion (the proportional Queue model). It never fills an order.
     //   A trade must come before the update that shows it, or its size counts twice.
     //
+    // A snapshot or update that moves the best bid or ask emits one top-of-book change.
+    //
     // Participant orders never change Market liquidity, so until Consumed liquidity is modeled two
     // orders in a row can fill against the same recorded size.
     //
