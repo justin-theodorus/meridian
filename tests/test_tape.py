@@ -328,3 +328,14 @@ def test_reopen_warns_where_it_quarantined_the_torn_tail(
     assert sidecar.read_bytes() == _flip_byte(data, 0)
     assert str(sidecar) in caplog.text
     assert f"{len(data)} bytes" in caplog.text
+
+
+def test_last_timestamp_survives_reopening_the_tape(tmp_path: Path) -> None:
+    with TapeWriter(tmp_path) as writer:
+        before = writer.last_timestamp_ns
+        writer.append(1_700_000_000_000_000_000, 1, b"")
+
+    with TapeWriter(tmp_path) as writer:
+        reopened = writer.last_timestamp_ns
+
+    assert (before, reopened) == (None, 1_700_000_000_000_000_000)
