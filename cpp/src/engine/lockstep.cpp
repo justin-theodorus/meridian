@@ -18,8 +18,9 @@ constexpr auto kTimestamp = [](const auto& pending) { return pending.timestamp_n
 
 LockstepReplay::LockstepReplay(const std::filesystem::path& directory,
                                const std::set<std::string>& symbols, const TapeRange& range,
-                               Subscription subscription, QueueModel queue_model)
-    : replay_(directory, symbols, range), engine_(queue_model), subscription_(subscription) {
+                               Subscription subscription, QueueModel queue_model,
+                               FeeRates fee_rates)
+    : replay_(directory, symbols, range), engine_(queue_model, fee_rates), subscription_(subscription) {
     for (const auto& symbol : symbols) {
         symbols_[symbol].top_of_book.symbol = symbol;
     }

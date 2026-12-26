@@ -1,6 +1,7 @@
 """The Simulator's C++ matching core: commands in, events out.
 
-Prices and quantities are integers in units of 1e-8, and order IDs are Tape offsets.
+Prices, quantities, fees and fee rates are integers in units of 1e-8, and order IDs are Tape
+offsets.
 """
 
 from meridian._core import (
@@ -11,6 +12,7 @@ from meridian._core import (
     Command,
     Engine,
     EventBatch,
+    FeeRates,
     FillId,
     LiveEngine,
     LockstepReplay,
@@ -49,6 +51,7 @@ __all__ = [
     "Engine",
     "Event",
     "EventBatch",
+    "FeeRates",
     "FillId",
     "LiveEngine",
     "LockstepReplay",

@@ -58,6 +58,9 @@ template <>
 struct type_caster<meridian::engine::Quantity>
     : IntegerCaster<meridian::engine::Quantity, &meridian::engine::Quantity::units> {};
 template <>
+struct type_caster<meridian::engine::Amount>
+    : IntegerCaster<meridian::engine::Amount, &meridian::engine::Amount::units> {};
+template <>
 struct type_caster<meridian::engine::OrderId>
     : IntegerCaster<meridian::engine::OrderId, &meridian::engine::OrderId::tape_offset> {};
 
@@ -183,14 +186,16 @@ void bind_events(nb::module_& m) {
                 Field{"queue_model", &OrderAccepted::queue_model});
 
     bind_struct(m, "OrderFilled",
-                "One order's side of a match. remaining is what the order still has open.",
+                "One order's side of a match. remaining is what the order still has open. fee is "
+                "in units of 1e-8 of the symbol's Quote asset.",
                 Field{"fill_id", &OrderFilled::fill_id}, Field{"order_id", &OrderFilled::order_id},
                 Field{"symbol", &OrderFilled::symbol}, Field{"side", &OrderFilled::side},
                 Field{"price", &OrderFilled::price}, Field{"quantity", &OrderFilled::quantity},
-                Field{"remaining", &OrderFilled::remaining})
-        .def(nb::init<FillId, OrderId, std::string, Side, Price, Quantity, Quantity>(),
+                Field{"remaining", &OrderFilled::remaining}, Field{"fee", &OrderFilled::fee})
+        .def(nb::init<FillId, OrderId, std::string, Side, Price, Quantity, Quantity, Amount>(),
              nb::kw_only(), nb::arg("fill_id"), nb::arg("order_id"), nb::arg("symbol"),
-             nb::arg("side"), nb::arg("price"), nb::arg("quantity"), nb::arg("remaining"));
+             nb::arg("side"), nb::arg("price"), nb::arg("quantity"), nb::arg("remaining"),
+             nb::arg("fee") = Amount{});
 
     bind_struct(m, "TopOfBookChanged",
                 "The best bid or ask of a symbol's Market liquidity changed its price or size. A "
@@ -280,23 +285,24 @@ void bind_lockstep(nb::module_& m) {
                std::optional<std::uint64_t> from_offset,
                std::optional<std::int64_t> from_timestamp_ns,
                std::optional<std::uint64_t> until_offset,
-               std::optional<std::int64_t> until_timestamp_ns, QueueModel queue_model) {
+               std::optional<std::int64_t> until_timestamp_ns, QueueModel queue_model,
+               FeeRates fee_rates) {
                 const TapeRange range{tape_position(from_offset, from_timestamp_ns),
                                       tape_position(until_offset, until_timestamp_ns)};
                 new (self) LockstepReplay(directory, symbols, range,
-                                          Subscription{trades, top_of_book}, queue_model);
+                                          Subscription{trades, top_of_book}, queue_model, fee_rates);
             },
             nb::arg("directory"), nb::arg("symbols"), nb::kw_only(), nb::arg("trades") = true,
             nb::arg("top_of_book") = true, nb::arg("from_offset") = nb::none(),
             nb::arg("from_timestamp_ns") = nb::none(), nb::arg("until_offset") = nb::none(),
             nb::arg("until_timestamp_ns") = nb::none(),
-            nb::arg("queue_model") = QueueModel::Proportional,
+            nb::arg("queue_model") = QueueModel::Proportional, nb::arg("fee_rates") = FeeRates{},
             nb::sig("def __init__(self, directory: str | os.PathLike[str], "
                     "symbols: collections.abc.Set[str], *, trades: bool = True, "
                     "top_of_book: bool = True, from_offset: int | None = None, "
                     "from_timestamp_ns: int | None = None, until_offset: int | None = None, "
                     "until_timestamp_ns: int | None = None, "
-                    "queue_model: QueueModel = ...) -> None"))
+                    "queue_model: QueueModel = ..., fee_rates: FeeRates = ...) -> None"))
         .def("advance", &LockstepReplay::advance, nb::arg("deadline_ns"),
              "Process records up to and including the next one the strategy has to react to.\n\n"
              "Returns None when only records stamped at or after the deadline are left, or none.")
@@ -351,6 +357,12 @@ void bind_engine(nb::module_& m) {
                "A market order has no price to rest at.")
         .value("ORDER_NOT_OPEN", RejectReason::OrderNotOpen,
                "The order to cancel finished before or never existed.");
+    bind_struct(m, "FeeRates",
+                "What a fill costs, as a share of its value in units of 1e-8: 100_000 is 0.1 "
+                "percent. An order pays taker for what fills on arrival and maker after that.",
+                Field{"maker", &FeeRates::maker}, Field{"taker", &FeeRates::taker})
+        .def(nb::init<std::int64_t, std::int64_t>(), nb::kw_only(), nb::arg("maker") = 0,
+             nb::arg("taker") = 0);
     bind_commands(m);
     bind_events(m);
     bind_lockstep(m);
@@ -358,7 +370,11 @@ void bind_engine(nb::module_& m) {
     nb::class_<Engine>(m, "Engine",
                        "The Simulator's matching core, with one book per symbol. The same commands "
                        "always produce the same events and output hash.")
-        .def(nb::init<QueueModel>(), nb::arg("queue_model") = QueueModel::Proportional)
+        .def(nb::init<QueueModel, FeeRates>(), nb::arg("queue_model") = QueueModel::Proportional,
+             nb::arg("fee_rates") = FeeRates{},
+             nb::sig("def __init__(self, queue_model: QueueModel = ..., "
+                     "fee_rates: FeeRates = ...) -> None"),
+             "Raises ValueError for a fee rate below 0 or above 1.")
         .def(
             "process",
             [](Engine& engine, const Command& command) {

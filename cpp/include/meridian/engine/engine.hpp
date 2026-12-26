@@ -13,8 +13,9 @@ namespace meridian::engine {
 // Deterministic: the same commands always produce the same events and output hash.
 class Engine {
 public:
-    // The Queue model holds for the engine's whole life. Every accepted event names it.
-    explicit Engine(QueueModel queue_model = QueueModel::Proportional);
+    // Both hold for the engine's whole life. Every accepted event names the Queue model, and every
+    // fill has its fee. Throws std::invalid_argument for a fee rate below 0 or above 1.
+    explicit Engine(QueueModel queue_model = QueueModel::Proportional, FeeRates fee_rates = {});
     Engine(Engine&&) noexcept;
     Engine& operator=(Engine&&) noexcept;
     Engine(const Engine&) = delete;
@@ -29,6 +30,10 @@ public:
     // resting order's when it was a Participant order, both at the resting price.
     // A limit order stops at its price, a market order only at the end of the book. What is left
     // rests when the order is GTC and emits an expired event when it is IOC.
+    //
+    // Each fill is charged price times quantity times its rate in the Quote asset, rounded up to a
+    // whole unit and capped at the largest Amount. The incoming order pays the taker rate, a
+    // resting one the maker rate.
     //
     // A cancel emits a canceled event.
     //

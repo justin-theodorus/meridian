@@ -38,10 +38,10 @@ struct LockstepUpdate {
 class LockstepReplay {
 public:
     // Processes the range's warm-up. Throws what TapeReplay's constructor and next() throw, and
-    // what Engine::process throws for a record it refuses.
+    // what Engine throws for its arguments and for a record it refuses.
     LockstepReplay(const std::filesystem::path& directory, const std::set<std::string>& symbols,
                    const TapeRange& range, Subscription subscription,
-                   QueueModel queue_model = QueueModel::Proportional);
+                   QueueModel queue_model = QueueModel::Proportional, FeeRates fee_rates = {});
 
     // Processes records up to and including the next one the strategy has to react to. Returns
     // nullopt when only records stamped at or after the deadline are left, or none at all.

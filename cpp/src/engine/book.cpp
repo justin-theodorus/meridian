@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <iterator>
+#include <limits>
 #include <string>
 #include <variant>
 
@@ -30,20 +31,51 @@ Quantity scale_up(Quantity value, Quantity numerator, Quantity denominator) {
     return {static_cast<std::int64_t>((product + denominator.units - 1) / denominator.units)};
 }
 
+// Rounds up, so that many small fills never cost less than one large one.
+Amount fee_on(Price price, Quantity quantity, std::int64_t rate) {
+    constexpr Int128 kScale = Int128{kUnitsPerOne} * kUnitsPerOne;
+    const Int128 value = Int128{price.units} * quantity.units;
+    // Split, because the value times the rate does not always fit in 128 bits.
+    const Int128 fee = value / kScale * rate + (value % kScale * rate + kScale - 1) / kScale;
+    constexpr Int128 kLargest = std::numeric_limits<std::int64_t>::max();
+    return {static_cast<std::int64_t>(std::min(fee, kLargest))};
+}
+
 // Appends the fills one command causes, numbering them in order.
 class FillWriter {
 public:
-    FillWriter(std::uint64_t tape_offset, const std::string& symbol, std::vector<Event>& events)
-        : tape_offset_(tape_offset), symbol_(symbol), events_(events) {}
+    FillWriter(std::uint64_t tape_offset, const std::string& symbol, FeeRates fee_rates,
+               std::vector<Event>& events)
+        : tape_offset_(tape_offset), symbol_(symbol), fee_rates_(fee_rates), events_(events) {}
 
-    void add(OrderId order_id, Side side, Price price, Quantity quantity, Quantity remaining) {
-        events_.emplace_back(OrderFilled{
-            {tape_offset_, next_index_++}, order_id, symbol_, side, price, quantity, remaining});
+    // The fill of the incoming order.
+    void add_taker(OrderId order_id, Side side, Price price, Quantity quantity,
+                   Quantity remaining) {
+        add(order_id, side, price, quantity, remaining, fee_rates_.taker);
+    }
+
+    // The fill of a resting order.
+    void add_maker(OrderId order_id, Side side, Price price, Quantity quantity,
+                   Quantity remaining) {
+        add(order_id, side, price, quantity, remaining, fee_rates_.maker);
     }
 
 private:
+    void add(OrderId order_id, Side side, Price price, Quantity quantity, Quantity remaining,
+             std::int64_t fee_rate) {
+        events_.emplace_back(OrderFilled{{tape_offset_, next_index_++},
+                                         order_id,
+                                         symbol_,
+                                         side,
+                                         price,
+                                         quantity,
+                                         remaining,
+                                         fee_on(price, quantity, fee_rate)});
+    }
+
     std::uint64_t tape_offset_;
     const std::string& symbol_;
+    FeeRates fee_rates_;
     std::vector<Event>& events_;
     std::uint32_t next_index_ = 0;
 };
@@ -65,7 +97,7 @@ Quantity match(OrderId order_id, const SubmitOrder& order, Levels& levels, FillW
             if (quantity.units > 0) {
                 level.consume(quantity);
                 remaining = remaining - quantity;
-                fills.add(order_id, order.side, price, quantity, remaining);
+                fills.add_taker(order_id, order.side, price, quantity, remaining);
             }
         };
 
@@ -78,8 +110,8 @@ Quantity match(OrderId order_id, const SubmitOrder& order, Levels& levels, FillW
             const Quantity quantity = std::min(remaining, resting.remaining);
             remaining = remaining - quantity;
             resting.remaining = resting.remaining - quantity;
-            fills.add(order_id, order.side, price, quantity, remaining);
-            fills.add(resting.id, opposite(order.side), price, quantity, resting.remaining);
+            fills.add_taker(order_id, order.side, price, quantity, remaining);
+            fills.add_maker(resting.id, opposite(order.side), price, quantity, resting.remaining);
             if (resting.remaining.units == 0) {
                 level.orders.pop_front();
             }
@@ -124,7 +156,7 @@ void fill_traded_through(Levels& levels, Side side, Price trade_price, FillWrite
     while (position != levels.end() && levels.key_comp()(position->first, trade_price)) {
         auto& [price, level] = *position;
         for (const auto& resting : level.orders) {
-            fills.add(resting.id, side, price, resting.remaining, Quantity{0});
+            fills.add_maker(resting.id, side, price, resting.remaining, Quantity{0});
         }
         level.orders.clear();
         position = level.empty() ? levels.erase(position) : std::next(position);
@@ -154,7 +186,7 @@ void fill_at_trade_price(Levels& levels, Side side, const Trade& trade, FillWrit
         if (quantity.units > 0) {
             unfilled = unfilled - quantity;
             resting->remaining = resting->remaining - quantity;
-            fills.add(resting->id, side, trade.price, quantity, resting->remaining);
+            fills.add_maker(resting->id, side, trade.price, quantity, resting->remaining);
         }
         resting = resting->remaining.units == 0 ? level.orders.erase(resting) : std::next(resting);
     }
@@ -221,7 +253,7 @@ bool Book::Level::empty() const {
 
 void Book::submit(OrderId order_id, const SubmitOrder& order, std::vector<Event>& events) {
     const bool is_buy = order.side == Side::Buy;
-    FillWriter fills(order_id.tape_offset, order.symbol, events);
+    FillWriter fills(order_id.tape_offset, order.symbol, fee_rates_, events);
     const Quantity remaining =
         is_buy ? match(order_id, order, asks_, fills) : match(order_id, order, bids_, fills);
     forget_filled(events);
@@ -281,7 +313,7 @@ void Book::emit_top_change(const std::string& symbol, std::vector<Event>& events
 }
 
 void Book::apply(std::uint64_t tape_offset, const Trade& trade, std::vector<Event>& events) {
-    FillWriter fills(tape_offset, trade.symbol, events);
+    FillWriter fills(tape_offset, trade.symbol, fee_rates_, events);
     fill_traded_through(bids_, Side::Buy, trade.price, fills);
     fill_traded_through(asks_, Side::Sell, trade.price, fills);
     if (trade.aggressor == Side::Sell) {

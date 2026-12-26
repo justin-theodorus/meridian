@@ -14,6 +14,7 @@ namespace meridian::engine {
 //
 // An accepted order differs: its time in force picks the tag, and a market order's price is 0. Runs
 // with only GTC orders and no rejected cancel thus keep the hashes they had before other orders.
+// A fill without a fee likewise has a tag of its own and leaves the fee out.
 class OutputHash {
 public:
     void add(const Event& event) noexcept;
