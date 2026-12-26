@@ -14,6 +14,7 @@ from meridian.engine import (
     Command,
     Engine,
     Event,
+    FeeRates,
     FillId,
     OrderAccepted,
     OrderCanceled,
@@ -101,7 +102,7 @@ def _format_event(event: Event) -> str:
             return (
                 f"filled {event.fill_id.tape_offset} {event.fill_id.index} {event.order_id} "
                 f"{event.symbol} {event.side.name} {event.price} {event.quantity} "
-                f"{event.remaining}"
+                f"{event.remaining} {event.fee}"
             )
         case TopOfBookChanged():
             return f"top {event.symbol} {_format_best(event.bid)} {_format_best(event.ask)}"
@@ -117,7 +118,7 @@ def _format_event(event: Event) -> str:
 
 def test_python_gets_the_events_and_output_hash_cpp_gets_for_the_same_commands() -> None:
     expected = TRACE.read_text().splitlines()
-    engine = Engine()
+    engine = Engine(fee_rates=FeeRates(maker=0, taker=100_000))
 
     actual = []
     for line in expected:
@@ -148,6 +149,20 @@ def test_the_queue_model_is_chosen_per_engine() -> None:
 
     assert run(Engine()) == (QueueModel.PROPORTIONAL, [1])
     assert run(Engine(QueueModel.PESSIMISTIC)) == (QueueModel.PESSIMISTIC, [])
+
+
+def test_the_fee_rates_are_chosen_per_engine() -> None:
+    one = 10**8
+    engine = Engine(fee_rates=FeeRates(maker=50_000, taker=100_000))
+    engine.process(_submit(1, Side.SELL, 100 * one, one))
+
+    _, taker, maker = engine.process(_submit(2, Side.BUY, 100 * one, one))
+
+    assert isinstance(taker, OrderFilled)
+    assert isinstance(maker, OrderFilled)
+    assert (taker.fee, maker.fee) == (10_000_000, 5_000_000)
+    with pytest.raises(ValueError, match="fee rate"):
+        Engine(fee_rates=FeeRates(taker=one + 1))
 
 
 def test_a_batch_stays_readable_after_later_commands_and_the_engine_are_gone() -> None:

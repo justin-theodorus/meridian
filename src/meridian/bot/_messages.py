@@ -111,6 +111,13 @@ class Fill(_Message):
     side: Literal["BUY", "SELL"]
     price: _Units
     quantity: _Units
+    fee: Decimal
+    fee_asset: str
+
+    @property
+    def quote_fee(self) -> int:
+        """The fee if it was charged in the symbol's Quote asset, else 0."""
+        return _to_units(self.fee) if self.symbol.endswith(self.fee_asset) else 0
 
 
 class SnapshotMessage(_Message):

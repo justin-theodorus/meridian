@@ -5,12 +5,14 @@ import json
 import sys
 from collections.abc import Sequence
 from datetime import datetime
+from decimal import Decimal
 from pathlib import Path
 
+from meridian.backtest._pnl import UNITS_PER_ONE
 from meridian.backtest.loading import REFERENCE_STRATEGY, load_strategy
 from meridian.backtest.results import BacktestResult
 from meridian.backtest.runner import EmptyTapeRangeError, TapePosition, run_backtest
-from meridian.engine import QueueModel
+from meridian.engine import FeeRates, QueueModel
 from meridian.tape import TapeCorruptError
 
 
@@ -33,6 +35,8 @@ def main(arguments: Sequence[str] | None = None) -> int:
             start=options.start,
             until=options.until,
             queue_model=QueueModel[options.queue_model.upper()],
+            fee_rates=FeeRates(maker=options.maker_fee, taker=options.taker_fee),
+            latency_ns=options.latency_ms,
         )
         result.write(options.out)
     except (EmptyTapeRangeError, OSError, TapeCorruptError) as error:
@@ -67,6 +71,19 @@ def _parser() -> argparse.ArgumentParser:
         default="proportional",
         help="how cancels move a Queue estimate, default: %(default)s",
     )
+    fee = "as a share of its value, such as 0.001 for 0.1 percent, default: 0"
+    parser.add_argument(
+        "--maker-fee", type=_fee_rate, default=0, help=f"fee of a resting order's fill, {fee}"
+    )
+    parser.add_argument(
+        "--taker-fee", type=_fee_rate, default=0, help=f"fee of a fill on arrival, {fee}"
+    )
+    parser.add_argument(
+        "--latency-ms",
+        type=_milliseconds,
+        default=0,
+        help="event time an order needs to reach the engine, default: 0",
+    )
     return parser
 
 
@@ -79,16 +96,42 @@ def _tape_position(text: str) -> TapePosition:
     return position
 
 
+def _fee_rate(text: str) -> int:
+    """The rate in units of 1e-8."""
+    return _whole_units(text, 8, "a rate from 0 to 1 with up to 8 decimals", largest=UNITS_PER_ONE)
+
+
+def _milliseconds(text: str) -> int:
+    """The duration in nanoseconds, at most a day."""
+    largest = 24 * 60 * 60 * 10**9
+    return _whole_units(text, 6, "milliseconds from 0 to a day", largest=largest)
+
+
+def _whole_units(text: str, decimal_places: int, expected: str, *, largest: int) -> int:
+    try:
+        units = Decimal(text).scaleb(decimal_places)
+    except ArithmeticError:
+        units = Decimal(-1)
+    if not units.is_finite() or units != units.to_integral_value() or not 0 <= units <= largest:
+        raise argparse.ArgumentTypeError(f"{text} is not {expected}")
+    return int(units)
+
+
 def _print_report(result: BacktestResult, directory: Path) -> None:
     summary = result.summary
     print(f"strategy       {summary.strategy} on {', '.join(summary.symbols)}")
     print(f"P&L            {summary.pnl} (max drawdown {summary.max_drawdown})")
+    print(
+        f"fees           {summary.fees} "
+        f"(maker {summary.maker_fee_rate:%}, taker {summary.taker_fee_rate:%})"
+    )
     print(f"Sharpe         {'n/a' if summary.sharpe is None else f'{summary.sharpe:.2f}'}")
     print(f"turnover       {summary.turnover}")
     fill_ratio = "n/a" if summary.fill_ratio is None else f"{summary.fill_ratio:.1%}"
     print(f"orders         {summary.orders} ({summary.refused_orders} refused)")
     print(f"fills          {summary.fills} (fill ratio {fill_ratio})")
     print(f"Queue model    {summary.queue_model}")
+    print(f"latency        {summary.latency_ns / 10**6:g} ms")
     print(f"Tape hash      {summary.tape_hash}")
     print(f"output hash    {summary.output_hash}")
     print(f"Gaps           {summary.gaps}")

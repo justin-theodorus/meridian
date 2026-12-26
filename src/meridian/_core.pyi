@@ -64,6 +64,25 @@ class RejectReason(enum.Enum):
     ORDER_NOT_OPEN = 3
     """The order to cancel finished before or never existed."""
 
+class FeeRates:
+    """
+    What a fill costs, as a share of its value in units of 1e-8: 100_000 is 0.1 percent. An order pays taker for what fills on arrival and maker after that.
+    """
+
+    def __init__(self, *, maker: int = 0, taker: int = 0) -> None: ...
+
+    @property
+    def maker(self) -> int: ...
+
+    @property
+    def taker(self) -> int: ...
+
+    def __repr__(self) -> str: ...
+
+    def __eq__(self, other: object, /) -> bool: ...
+
+    def __hash__(self) -> int: ...
+
 class SubmitOrder:
     """
     An order. A price of None makes it a market order, which must be IOC. Price and quantity are in units of 1e-8.
@@ -238,10 +257,10 @@ class OrderAccepted:
 
 class OrderFilled:
     """
-    One order's side of a match. remaining is what the order still has open.
+    One order's side of a match. remaining is what the order still has open. fee is in units of 1e-8 of the symbol's Quote asset.
     """
 
-    def __init__(self, *, fill_id: FillId, order_id: int, symbol: str, side: Side, price: int, quantity: int, remaining: int) -> None: ...
+    def __init__(self, *, fill_id: FillId, order_id: int, symbol: str, side: Side, price: int, quantity: int, remaining: int, fee: int = 0) -> None: ...
 
     @property
     def fill_id(self) -> FillId: ...
@@ -263,6 +282,9 @@ class OrderFilled:
 
     @property
     def remaining(self) -> int: ...
+
+    @property
+    def fee(self) -> int: ...
 
     def __repr__(self) -> str: ...
 
@@ -399,7 +421,7 @@ class LockstepReplay:
     Records and orders share one numbering, so an order ID here is not a Tape offset.
     """
 
-    def __init__(self, directory: str | os.PathLike[str], symbols: Set[str], *, trades: bool = True, top_of_book: bool = True, from_offset: int | None = None, from_timestamp_ns: int | None = None, until_offset: int | None = None, until_timestamp_ns: int | None = None, queue_model: QueueModel = ...) -> None: ...
+    def __init__(self, directory: str | os.PathLike[str], symbols: Set[str], *, trades: bool = True, top_of_book: bool = True, from_offset: int | None = None, from_timestamp_ns: int | None = None, until_offset: int | None = None, until_timestamp_ns: int | None = None, queue_model: QueueModel = ..., fee_rates: FeeRates = ...) -> None: ...
 
     def advance(self, deadline_ns: int) -> LockstepUpdate | None:
         """
@@ -463,7 +485,8 @@ class Engine:
     The Simulator's matching core, with one book per symbol. The same commands always produce the same events and output hash.
     """
 
-    def __init__(self, queue_model: QueueModel = QueueModel.PROPORTIONAL) -> None: ...
+    def __init__(self, queue_model: QueueModel = ..., fee_rates: FeeRates = ...) -> None:
+        """Raises ValueError for a fee rate below 0 or above 1."""
 
     def process(self, command: Command) -> EventBatch:
         """

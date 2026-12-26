@@ -17,6 +17,7 @@ constexpr std::uint8_t kCancelRejectedTag = 5;
 constexpr std::uint8_t kAcceptedIocTag = 6;
 constexpr std::uint8_t kExpiredTag = 7;
 constexpr std::uint8_t kRejectedTag = 8;
+constexpr std::uint8_t kFilledWithFeeTag = 9;
 
 class EventEncoder {
 public:
@@ -33,7 +34,8 @@ public:
     }
 
     void operator()(const OrderFilled& event) noexcept {
-        add(kFilledTag);
+        const bool has_fee = event.fee.units != 0;
+        add(has_fee ? kFilledWithFeeTag : kFilledTag);
         add(event.fill_id.tape_offset);
         add(event.fill_id.index);
         add(event.order_id.tape_offset);
@@ -42,6 +44,9 @@ public:
         add(event.price.units);
         add(event.quantity.units);
         add(event.remaining.units);
+        if (has_fee) {
+            add(event.fee.units);
+        }
     }
 
     void operator()(const TopOfBookChanged& event) noexcept {

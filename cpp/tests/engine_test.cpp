@@ -240,6 +240,13 @@ TEST(Engine, ProducesTheDocumentedHash) {
     order_kinds.process(cancel(4, 1));
 
     EXPECT_EQ(order_kinds.output_hash(), 0xefc476869fae89c7U);
+
+    // The first case again, now with a fee of one unit on the taker's fill.
+    Engine with_fees(QueueModel::Proportional, FeeRates{.maker = 0, .taker = 100'000});
+    with_fees.process(submit(1, Side::Sell, 100, 2));
+    with_fees.process(submit(2, Side::Buy, 101, 5));
+
+    EXPECT_EQ(with_fees.output_hash(), 0x2d755b069b96f5dbU);
 }
 
 TEST(Engine, HashesDifferentEventsDifferently) {

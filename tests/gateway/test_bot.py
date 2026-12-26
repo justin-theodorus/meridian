@@ -247,7 +247,7 @@ def test_only_fills_of_the_strategys_own_orders_are_delivered(
 
     fake_venue.fill(someone_elses, "1")
     fake_venue.fill(own.ref, "0.25", price="59999.5")
-    fake_venue.fill(own.ref, "0.75", price="60000")
+    fake_venue.fill(own.ref, "0.75", price="60000", fee_asset="BTC")
 
     first, second = (probe.fills.get(timeout=TIMEOUT_SECONDS) for _ in range(2))
     assert first.order_id == second.order_id == order_id
@@ -258,6 +258,8 @@ def test_only_fills_of_the_strategys_own_orders_are_delivered(
     )
     assert (second.quantity, second.remaining) == (75_000_000, 0)
     assert first.fill_id != second.fill_id
+    # Only a fee in the Quote asset is passed on.
+    assert (first.fee, second.fee) == (1_000_000, 0)
     assert probe.fills.empty()
 
 

@@ -4,7 +4,8 @@
 //
 // Each command's line is followed by one line per event it caused. Fields are in declaration order
 // and a book level is SIDE:price:size; a top-of-book change has price:size or none per side. A
-// market order has none as its price. The last line is the output hash. After a deliberate engine
+// market order has none as its price. The engine charges takers only, at 0.1 percent, so that fills
+// with and without a fee are both common. The last line is the output hash. After a deliberate engine
 // change, write a new trace with
 //   MERIDIAN_UPDATE_TRACE=1 uv run ctest --preset dev -R EngineTrace
 
@@ -188,7 +189,7 @@ public:
         out_ << "filled " << event.fill_id.tape_offset << ' ' << event.fill_id.index << ' '
             << event.order_id.tape_offset << ' ' << event.symbol << ' ' << name(event.side) << ' '
             << event.price.units << ' ' << event.quantity.units << ' ' << event.remaining.units
-            << '\n';
+            << ' ' << event.fee.units << '\n';
     }
 
     void operator()(const TopOfBookChanged& event) const {
@@ -228,7 +229,7 @@ private:
 
 std::string trace() {
     std::ostringstream out;
-    Engine engine;
+    Engine engine(QueueModel::Proportional, FeeRates{.maker = 0, .taker = 100'000});
     for (const auto& command : trace_commands()) {
         const TraceWriter writer(out, command.tape_offset);
         std::visit(writer, command.action);

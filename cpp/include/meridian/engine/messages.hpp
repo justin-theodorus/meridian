@@ -21,6 +21,12 @@ struct Quantity {
     friend auto operator<=>(const Quantity&, const Quantity&) = default;
 };
 
+// An amount of a symbol's Quote asset in units of 1e-8.
+struct Amount {
+    std::int64_t units;
+    friend auto operator<=>(const Amount&, const Amount&) = default;
+};
+
 enum class Side : std::uint8_t { Buy, Sell };
 
 // What happens to the part of an order that cannot fill on arrival.
@@ -37,6 +43,15 @@ enum class QueueModel : std::uint8_t {
     Proportional,
     // The cancels all came from behind, so only trades move an estimate.
     Pessimistic,
+};
+
+// What a fill costs, as a share of its value in units of 1e-8: 100'000 is 0.1 percent.
+struct FeeRates {
+    // For an order that was resting when it filled.
+    std::int64_t maker = 0;
+    // For an order that filled on arrival.
+    std::int64_t taker = 0;
+    friend bool operator==(const FeeRates&, const FeeRates&) = default;
 };
 
 // A Participant order is identified by the Tape offset of the command that submitted it.
@@ -130,6 +145,8 @@ struct OrderFilled {
     Quantity quantity;
     // What the order still has open after this fill; zero once it is complete.
     Quantity remaining;
+    // Charged on top of the price, at the run's rate for this side of the match.
+    Amount fee{};
     friend bool operator==(const OrderFilled&, const OrderFilled&) = default;
 };
 

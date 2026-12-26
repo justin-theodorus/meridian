@@ -115,6 +115,7 @@ class FakeVenue:
         price: str = "60000",
         fill_id: str | None = None,
         filled_at: datetime | None = None,
+        fee_asset: str = "USDT",
     ) -> str:
         venue_fill_id = fill_id or f"fill-{next(self._fill_ids)}"
         remaining = self._open_quantities.pop(ref, Decimal(0)) - Decimal(quantity)
@@ -127,7 +128,7 @@ class FakeVenue:
                 price=Decimal(price),
                 quantity=Decimal(quantity),
                 fee=Decimal("0.01"),
-                fee_asset="USDT",
+                fee_asset=fee_asset,
                 filled_at=filled_at or datetime.now(UTC),
             )
         )

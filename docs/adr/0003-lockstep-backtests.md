@@ -1,3 +1,7 @@
 # Backtests run in lockstep on one thread; the SPSC ring is for the live Simulator only
 
 A Python strategy reacting to ticks on a separate engine thread would make order arrival depend on thread timing and break the same-output-hash guarantee. Backtests step the engine, call the strategy, and feed its orders back before the next Tape record, all on one thread. The lock-free ring buffer sits between market data ingest and the engine thread in the live Simulator, which is where it is benchmarked. Simulated latency is measured in event time, never wall time.
+
+An order sent with simulated latency arrives at the time the strategy sent it plus the latency, before the first Tape record stamped at or after that moment, as a timer due then runs before that record. The runner splits the replay at that point, so the engine itself knows nothing of latency. Only the way to the engine is delayed: the strategy sees records and fills at once. A latency measured from a real Venue should therefore cover the way there and the news on the way back.
+
+An order that finds its symbol's book out of sync or too old when it arrives is refused, long after `submit` has returned an ID for it. The strategy hears of it through the optional `on_refused` callback; without that it would count the order in its Exposure forever. A Bot never calls it, because its `submit` waits for the answer (ADR 0015). Waiting in a Backtest would hold up the ticks that arrive meanwhile and send several orders one after another.

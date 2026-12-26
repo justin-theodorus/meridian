@@ -27,12 +27,22 @@ std::optional<RejectReason> problem_with(const SubmitOrder& order) {
     return std::nullopt;
 }
 
+FeeRates checked(FeeRates rates) {
+    for (const auto rate : {rates.maker, rates.taker}) {
+        if (rate < 0 || rate > kUnitsPerOne) {
+            throw std::invalid_argument("A fee rate must be between 0 and 1");
+        }
+    }
+    return rates;
+}
+
 }  // namespace
 
 struct Engine::State {
-    explicit State(QueueModel model) : queue_model(model) {}
+    State(QueueModel model, FeeRates rates) : queue_model(model), fee_rates(checked(rates)) {}
 
     QueueModel queue_model;
+    FeeRates fee_rates;
     // Only ever looked up: iterating an unordered map would make output depend on its layout.
     std::unordered_map<std::string, Book> books;
     std::optional<std::uint64_t> last_offset;
@@ -40,7 +50,7 @@ struct Engine::State {
     OutputHash output_hash;
 
     Book& book(const std::string& symbol) {
-        return books.try_emplace(symbol, queue_model).first->second;
+        return books.try_emplace(symbol, queue_model, fee_rates).first->second;
     }
 
     void check_offset(std::uint64_t offset) const {
@@ -114,7 +124,8 @@ void check(const CancelOrder&) {}
 
 }  // namespace
 
-Engine::Engine(QueueModel queue_model) : state_(std::make_unique<State>(queue_model)) {}
+Engine::Engine(QueueModel queue_model, FeeRates fee_rates)
+    : state_(std::make_unique<State>(queue_model, fee_rates)) {}
 Engine::Engine(Engine&&) noexcept = default;
 Engine& Engine::operator=(Engine&&) noexcept = default;
 Engine::~Engine() = default;

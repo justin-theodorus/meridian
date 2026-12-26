@@ -12,11 +12,15 @@
 
 namespace meridian::engine {
 
+// How many units of 1e-8 make one.
+inline constexpr std::int64_t kUnitsPerOne = 100'000'000;
+
 // One symbol's book: at each price, the Market liquidity the Tape shows and the Participant orders
 // resting beside it. Every method appends the events it causes.
 class Book {
 public:
-    explicit Book(QueueModel queue_model) : queue_model_(queue_model) {}
+    Book(QueueModel queue_model, FeeRates fee_rates)
+        : queue_model_(queue_model), fee_rates_(fee_rates) {}
 
     // Matches a valid order against the other side, then rests or expires any remainder.
     void submit(OrderId order_id, const SubmitOrder& order, std::vector<Event>& events);
@@ -65,6 +69,7 @@ private:
     void forget_filled(const std::vector<Event>& events);
 
     QueueModel queue_model_;
+    FeeRates fee_rates_;
     // Both maps run from best price to worst.
     std::map<Price, Level, std::greater<>> bids_;
     std::map<Price, Level, std::less<>> asks_;

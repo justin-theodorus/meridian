@@ -6,7 +6,7 @@ The same class runs in a Backtest (`run_backtest`) and live as a Bot (`meridian.
 from dataclasses import dataclass
 from typing import Protocol
 
-from meridian.engine import OrderFilled, Side, TopOfBookChanged, Trade
+from meridian.engine import OrderFilled, Side, SubmitOrder, TopOfBookChanged, Trade
 
 type Tick = Trade | TopOfBookChanged
 
@@ -40,6 +40,9 @@ class Trading(Protocol):
         Raises ValueError when the price or quantity is not positive.
 
         Fills arrive through `Strategy.on_fill`, always after the calling callback returns.
+
+        In a Backtest with latency the order reaches the engine later, so the ID does not say that
+        it was taken. One that finds no current book on arrival goes to `Strategy.on_refused`.
         """
 
 
@@ -59,7 +62,17 @@ class Strategy:
         """A subscribed trade or top-of-book change. Fills it caused were delivered before it."""
 
     def on_fill(self, fill: OrderFilled, trading: Trading) -> None:
-        """One of the strategy's own orders was filled, in part or in full."""
+        """One of the strategy's own orders was filled, in part or in full.
+
+        `fill.fee` is in the symbol's Quote asset. A Bot's is 0 when the Venue charged the fee in
+        another Asset, because that has no exact value in the Quote asset.
+        """
+
+    def on_refused(self, order_id: int, order: SubmitOrder, trading: Trading) -> None:
+        """An order that `submit` gave an ID was refused on arrival, so it is not open.
+
+        Only a Backtest with latency calls this, because a Bot's `submit` waits for the answer.
+        """
 
     def on_timer(self, trading: Trading) -> None:
         """The timer interval has passed, and every earlier Tape record has been delivered."""
