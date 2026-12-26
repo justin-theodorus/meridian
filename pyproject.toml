@@ -9,10 +9,7 @@ description = "Personal trading desk: Tape recorder, C++20 Simulator, execution 
 license = "MIT"
 license-files = ["LICENSE"]
 requires-python = ">=3.13"
-dependencies = [
-    "httpx>=0.29.0",
-    "websockets>=17.4",
-]
+dependencies = []
 
 [project.scripts]
 meridian-gateway = "meridian.gateway.cli:main"
@@ -27,9 +24,11 @@ gateway = [
   "sqlalchemy>=2.1",
   "uvicorn>=0.58",
 ]
+recorder = ["httpx>=0.29.0", "websockets>=17.4"]
 dev = [
   { include-group = "cpp" },
   { include-group = "gateway" },
+  { include-group = "recorder" },
   "httpx2>=2.18",
   "mypy>=1.15",
   "nanobind>=2.4",

@@ -69,7 +69,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       - name: Build the image
-        run: docker build -f docker/recorder.Dockerfile -t meridian-recorder:ci .
+        run: docker build -f deploy/recorder.Dockerfile -t meridian-recorder:ci .
       - name: Record from a fake Binance, across a restart
         run: uv run --locked pytest tests/test_recorder_image.py
         env:

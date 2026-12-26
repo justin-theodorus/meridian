@@ -1,6 +1,6 @@
 """The recorder's Docker image against a fake Binance. Runs only when given an image to test:
 
-docker build -f docker/recorder.Dockerfile -t meridian-recorder .
+docker build -f deploy/recorder.Dockerfile -t meridian-recorder .
 MERIDIAN_RECORDER_IMAGE=meridian-recorder uv run pytest tests/test_recorder_image.py
 """
 

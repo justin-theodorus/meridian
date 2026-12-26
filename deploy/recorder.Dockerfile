@@ -1,6 +1,6 @@
 # The live recorder. Build from the repository root and keep the Tape on a volume:
 #
-#   docker build -f docker/recorder.Dockerfile -t meridian-recorder .
+#   docker build -f deploy/recorder.Dockerfile -t meridian-recorder .
 #   docker run -d --name recorder --restart unless-stopped -v tape:/data meridian-recorder
 #
 # MERIDIAN_SYMBOLS, MERIDIAN_STREAM_URL and MERIDIAN_REST_URL override what it records and from where.
@@ -13,9 +13,9 @@ RUN apt-get update \
 ENV UV_PYTHON_DOWNLOADS=0 UV_LINK_MODE=copy UV_COMPILE_BYTECODE=1
 WORKDIR /app
 COPY pyproject.toml uv.lock ./
-RUN uv sync --locked --no-default-groups --no-install-project
+RUN uv sync --locked --no-default-groups --group recorder --no-install-project
 COPY . .
-RUN uv sync --locked --no-default-groups --no-editable
+RUN uv sync --locked --no-default-groups --group recorder --no-editable
 
 FROM python:3.13-slim
 RUN apt-get update \

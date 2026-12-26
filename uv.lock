@@ -611,10 +611,6 @@ wheels = [
 name = "meridian"
 version = "0.1.0"
 source = { editable = "." }
-dependencies = [
-    { name = "httpx" },
-    { name = "websockets" },
-]
 
 [package.dev-dependencies]
 cpp = [
@@ -626,6 +622,7 @@ dev = [
     { name = "argon2-cffi" },
     { name = "cmake" },
     { name = "fastapi" },
+    { name = "httpx" },
     { name = "httpx2" },
     { name = "mypy" },
     { name = "nanobind" },
@@ -635,6 +632,7 @@ dev = [
     { name = "ruff" },
     { name = "sqlalchemy" },
     { name = "uvicorn" },
+    { name = "websockets" },
 ]
 gateway = [
     { name = "alembic" },
@@ -644,12 +642,12 @@ gateway = [
     { name = "sqlalchemy" },
     { name = "uvicorn" },
 ]
+recorder = [
+    { name = "httpx" },
+    { name = "websockets" },
+]
 
 [package.metadata]
-requires-dist = [
-    { name = "httpx", specifier = ">=0.29.0" },
-    { name = "websockets", specifier = ">=17.4" },
-]
 
 [package.metadata.requires-dev]
 cpp = [
@@ -661,6 +659,7 @@ dev = [
     { name = "argon2-cffi", specifier = ">=25.1" },
     { name = "cmake", specifier = ">=3.27" },
     { name = "fastapi", specifier = ">=0.168" },
+    { name = "httpx", specifier = ">=0.29.0" },
     { name = "httpx2", specifier = ">=2.18" },
     { name = "mypy", specifier = ">=1.15" },
     { name = "nanobind", specifier = ">=2.4" },
@@ -670,6 +669,7 @@ dev = [
     { name = "ruff", specifier = ">=0.11" },
     { name = "sqlalchemy", specifier = ">=2.1" },
     { name = "uvicorn", specifier = ">=0.58" },
+    { name = "websockets", specifier = ">=17.4" },
 ]
 gateway = [
     { name = "alembic", specifier = ">=1.20" },
@@ -678,6 +678,10 @@ gateway = [
     { name = "psycopg", extras = ["binary", "pool"], specifier = ">=3.3" },
     { name = "sqlalchemy", specifier = ">=2.1" },
     { name = "uvicorn", specifier = ">=0.58" },
+]
+recorder = [
+    { name = "httpx", specifier = ">=0.29.0" },
+    { name = "websockets", specifier = ">=17.4" },
 ]
 
 [[package]]
