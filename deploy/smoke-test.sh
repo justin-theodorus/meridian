@@ -45,7 +45,16 @@ as_bot() { curl --silent --output "$work/body" --write-out '%{http_code}' --head
 docker compose exec -T gateway-db psql -U gateway_owner -d gateway -q -v ON_ERROR_STOP=1 -c "
   INSERT INTO outbox (event_id, account_id, topic, payload)
   VALUES (gen_random_uuid(), '$account_id', 'orders', 'smoke')"
-relayed=$(timeout 60 docker compose exec -T redpanda \
+unpublished() {
+  docker compose exec -T gateway-db psql -U gateway_owner -d gateway -qtA -v ON_ERROR_STOP=1 \
+    -c 'SELECT count(*) FROM outbox WHERE published_at IS NULL'
+}
+for _ in $(seq 30); do
+  [ "$(unpublished)" != 0 ] || break
+  sleep 1
+done
+[ "$(unpublished)" = 0 ] || fail "the relay did not publish the event"
+relayed=$(docker compose exec -T redpanda \
   rpk topic consume orders --num 1 --offset start --format '%k %v')
 [ "$relayed" = "$account_id smoke" ] || fail "the bus delivered '$relayed'"
 echo

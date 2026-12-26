@@ -8,8 +8,9 @@ import time
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
+from enum import StrEnum
 from pathlib import Path
-from typing import Any
+from typing import Any, get_args
 from uuid import uuid4
 
 import psycopg
@@ -18,7 +19,8 @@ from confluent_kafka import OFFSET_BEGINNING, Consumer, TopicPartition
 from pydantic import ValidationError
 
 from meridian.bus import FillEvent, OrderEvent, decode_event
-from meridian.gateway.venue import VenueRejectedError
+from meridian.gateway._order_status import OrderStatus
+from meridian.gateway.venue import OrderType, Side, Symbol, TimeInForce, VenueRejectedError
 
 from . import sample_consumer
 from .conftest import GatewayDatabaseUrls
@@ -394,6 +396,21 @@ def test_consumer_whose_handler_fails_gets_the_event_again(
             ),
             "the consumer has counted the fill",
         )
+
+
+@pytest.mark.parametrize(
+    ("field", "values"),
+    [
+        ("symbol", Symbol),
+        ("side", Side),
+        ("type", OrderType),
+        ("time_in_force", TimeInForce),
+        ("status", OrderStatus),
+    ],
+)
+def test_order_events_know_every_value_the_gateway_uses(field: str, values: type[StrEnum]) -> None:
+    # The bus keeps its own lists, and a value missing there would fail every submit that uses it.
+    assert set(get_args(OrderEvent.model_fields[field].annotation)) == set(values)
 
 
 @pytest.mark.parametrize("message", [b"", b"{}", b'{"event_type": "unknown"}'])
