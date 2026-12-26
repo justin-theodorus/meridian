@@ -15,7 +15,8 @@ public:
     [[nodiscard]] std::uint64_t value() const noexcept { return value_; }
 
 private:
-    std::uint64_t value_ = 0xcbf29ce484222325;
+    static constexpr std::uint64_t kFnvOffsetBasis = 0xcbf29ce484222325;
+    std::uint64_t value_ = kFnvOffsetBasis;
 };
 
 }  // namespace meridian::engine

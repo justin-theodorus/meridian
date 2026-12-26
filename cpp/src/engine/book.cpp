@@ -20,10 +20,10 @@ Quantity match(OrderId order_id, const SubmitOrder& order, Levels& levels,
                std::vector<Event>& events) {
     Quantity remaining = order.quantity;
     std::uint32_t fill_index = 0;
-    const auto emit_fill = [&](OrderId filled, Side side, Price price, Quantity quantity,
-                               Quantity left) {
-        events.emplace_back(OrderFilled{{order_id.tape_offset, fill_index++}, filled, order.symbol,
-                                        side, price, quantity, left});
+    const auto emit_fill = [&](OrderId filled_order_id, Side side, Price price, Quantity quantity,
+                               Quantity left_open) {
+        events.emplace_back(OrderFilled{{order_id.tape_offset, fill_index++}, filled_order_id,
+                                        order.symbol, side, price, quantity, left_open});
     };
 
     while (remaining.units > 0 && !levels.empty()) {

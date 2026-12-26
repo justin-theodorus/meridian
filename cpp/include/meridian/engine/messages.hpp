@@ -43,6 +43,8 @@ struct SubmitOrder {
     Quantity quantity;
 };
 
+// Every command needs its own, increasing Tape offset. A caller that mixes a recorded Tape with
+// orders that are not on it, as a Backtest does, numbers the merged stream itself.
 struct Command {
     std::uint64_t tape_offset;
     std::variant<SubmitOrder> action;
