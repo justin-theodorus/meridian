@@ -81,6 +81,9 @@ void bind_live_engine(nb::module_& m) {
              "Everything that happened to orders since the last call, as (offset, timestamp_ns, "
              "event) with the offset and timestamp of the record that caused it.\n\n"
              "Raises the failure that stopped the engine, if one did.")
+        .def("top_of_book", &LiveEngine::top_of_book, nb::arg("symbol"),
+             "The best bid and ask of Market liquidity as last known, both None before there are "
+             "any.")
         .def_prop_ro(
             "progress",
             [](const LiveEngine& self) {
