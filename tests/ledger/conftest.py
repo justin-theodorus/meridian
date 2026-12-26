@@ -4,6 +4,7 @@ from collections.abc import Iterator
 from uuid import UUID, uuid4
 
 import pytest
+from message_bus import mock_bus
 from postgres_cluster import PostgresCluster
 
 from meridian.ledger.cli import main
@@ -21,6 +22,13 @@ def ledger_database(postgres: PostgresCluster) -> LedgerDatabaseUrls:
         patch.setenv("MERIDIAN_LEDGER_OWNER_DATABASE_URL", urls.owner)
         assert main(["migrate"]) == 0
     return urls
+
+
+@pytest.fixture(scope="session")
+def bus() -> Iterator[str]:
+    """Not the shared bus: there, each test's gateway starts its Venue fill IDs over."""
+    with mock_bus() as address:
+        yield address
 
 
 @pytest.fixture(scope="session")
