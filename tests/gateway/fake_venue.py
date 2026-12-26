@@ -15,6 +15,7 @@ from meridian.gateway.venue import (
     FillReported,
     VenueOrder,
     VenueOrderRef,
+    VenueRejectedError,
     VenueUpdate,
 )
 
@@ -24,10 +25,16 @@ TIMEOUT_SECONDS = 10
 class FakeVenue:
     def __init__(self) -> None:
         self.portal: BlockingPortal | None = None
-        """The running gateway's event loop, set once the gateway has started."""
+        """The running gateway's event loop, or None while no gateway is running."""
         self.submitted: list[VenueOrder] = []
+        """Every submit a gateway made, whatever became of it."""
+        self.placed: list[VenueOrder] = []
+        """Every submit the Venue accepted."""
+        self.lookups: list[VenueOrderRef] = []
         self.cancel_requests: list[VenueOrderRef] = []
         self.next_submit_error: Exception | None = None
+        """Raised by the next submit, which is not placed."""
+        self.next_lookup_error: Exception | None = None
         self.next_cancel_error: Exception | None = None
         self.next_updates_error: Exception | None = None
         self.submit_arrived = Event()
@@ -35,16 +42,26 @@ class FakeVenue:
         self._may_acknowledge.set()
         self._updates: asyncio.Queue[VenueUpdate] = asyncio.Queue()
         self._fill_ids = count(1)
+        self._open_quantities: dict[VenueOrderRef, Decimal] = {}
 
     # The Venue interface, called by the gateway.
 
     async def submit(self, order: VenueOrder) -> None:
         self.submitted.append(order)
+        error, self.next_submit_error = self.next_submit_error, None
+        if error is None:
+            self.place(order)
         self.submit_arrived.set()
         await self._may_acknowledge.wait()
-        error, self.next_submit_error = self.next_submit_error, None
         if error is not None:
             raise error
+
+    async def has_order(self, order: VenueOrder) -> bool:
+        self.lookups.append(order.ref)
+        error, self.next_lookup_error = self.next_lookup_error, None
+        if error is not None:
+            raise error
+        return any(placed.ref == order.ref for placed in self.placed)
 
     async def cancel(self, ref: VenueOrderRef) -> None:
         self.cancel_requests.append(ref)
@@ -63,6 +80,23 @@ class FakeVenue:
 
     # The script, called by the test.
 
+    def place(self, order: VenueOrder) -> None:
+        """Accept a submit, refusing a used client order ID only while its Order is open.
+
+        That is Binance's rule, so a second submit of a filled Order is placed again.
+        """
+        if order.ref in self._open_quantities:
+            raise VenueRejectedError("Duplicate order sent.")
+        self.placed.append(order)
+        self._open_quantities[order.ref] = order.quantity
+
+    def disconnect(self) -> None:
+        """Forget the stopped gateway's event loop. Later updates wait for the next gateway."""
+        self.portal = None
+        self._may_acknowledge = asyncio.Event()
+        self._may_acknowledge.set()
+        self._updates = asyncio.Queue()
+
     def hold_acknowledgements(self) -> None:
         self._running_portal().call(self._may_acknowledge.clear)
 
@@ -73,6 +107,9 @@ class FakeVenue:
         self, ref: VenueOrderRef, quantity: str, *, price: str = "60000", fill_id: str | None = None
     ) -> str:
         venue_fill_id = fill_id or f"fill-{next(self._fill_ids)}"
+        remaining = self._open_quantities.pop(ref, Decimal(0)) - Decimal(quantity)
+        if remaining > 0:
+            self._open_quantities[ref] = remaining
         self._report(
             FillReported(
                 ref=ref,
@@ -87,13 +124,18 @@ class FakeVenue:
         return venue_fill_id
 
     def confirm_cancel(self, ref: VenueOrderRef, *, reason: str | None = None) -> None:
+        self._open_quantities.pop(ref, None)
         self._report(CancelReported(ref, reason))
 
     def expire(self, ref: VenueOrderRef) -> None:
+        self._open_quantities.pop(ref, None)
         self._report(ExpiryReported(ref))
 
     def _report(self, update: VenueUpdate) -> None:
-        """Deliver an update and wait until the gateway has dealt with it."""
+        """Deliver an update and wait until the gateway, if one is running, has dealt with it."""
+        if self.portal is None:
+            self._updates.put_nowait(update)
+            return
 
         async def deliver() -> None:
             await self._updates.put(update)

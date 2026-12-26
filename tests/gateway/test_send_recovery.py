@@ -1,0 +1,267 @@
+"""Send recovery: every test stops a gateway part way through a send, then starts another."""
+
+import time
+from collections.abc import Callable, Iterator
+from contextlib import AbstractContextManager, contextmanager
+
+import psycopg
+import pytest
+from fastapi.testclient import TestClient
+
+from meridian.gateway.venue import VenueOrder, VenueOrderRef, VenueRejectedError
+
+from .conftest import PASSWORD, GatewayDatabaseUrls
+from .fake_venue import TIMEOUT_SECONDS, FakeVenue
+from .killed_gateway import KillPoint, submit_and_kill
+from .trader import Trader
+
+type RunGateway = Callable[..., AbstractContextManager[list[Trader]]]
+
+
+@pytest.fixture(autouse=True)
+def _retry_quickly(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("meridian.gateway._order_router.RETRY_SECONDS", 0.01)
+
+
+@pytest.fixture
+def run_gateway(
+    start_gateway: Callable[[], AbstractContextManager[Callable[[], TestClient]]],
+    create_user: Callable[..., None],
+) -> RunGateway:
+    """Run a gateway for one trader per username, who keeps their Account between gateways."""
+    account_ids: dict[str, str] = {}
+
+    def trader(client: TestClient, username: str) -> Trader:
+        is_new = username not in account_ids
+        if is_new:
+            create_user(username)
+        client.post("/v1/sessions", json={"username": username, "password": PASSWORD})
+        if is_new:
+            created = client.post("/v1/accounts", json={"venue": "simulator"})
+            account_ids[username] = created.json()["id"]
+        return Trader(client, account_ids[username])
+
+    @contextmanager
+    def run(*usernames: str) -> Iterator[list[Trader]]:
+        with start_gateway() as new_client:
+            yield [trader(new_client(), username) for username in usernames or ("justin",)]
+
+    return run
+
+
+def wait_for_status(trader: Trader, ref: VenueOrderRef, status: str) -> None:
+    deadline = time.monotonic() + TIMEOUT_SECONDS
+    while (current := trader.progress(ref)[0]) != status:
+        assert time.monotonic() < deadline, f"still {current}, not {status}"
+        time.sleep(0.01)
+
+
+def submit_and_lose(trader: Trader, venue: FakeVenue) -> VenueOrder:
+    """Submit an Order that never reaches the Venue, which the gateway cannot know."""
+    venue.next_submit_error = ConnectionError("venue unreachable")
+    trader.place()
+    return venue.submitted[-1]
+
+
+def test_order_committed_by_a_gateway_killed_before_the_send_is_placed_once(
+    run_gateway: RunGateway, fake_venue: FakeVenue, database: GatewayDatabaseUrls
+) -> None:
+    with run_gateway() as [trader]:
+        pass
+    assert submit_and_kill(database.app, trader, KillPoint.BEFORE_SEND, key="k") is None
+
+    with run_gateway() as [trader]:
+        retry = trader.submit(key="k")
+        ref = trader.ref(retry.json()["id"])
+        wait_for_status(trader, ref, "ACCEPTED")
+        assert len(trader.list()) == 1
+
+    assert (retry.status_code, retry.json()["status"]) == (201, "PENDING_SEND")
+    assert [order.ref for order in fake_venue.placed] == [ref]
+    assert fake_venue.submitted == fake_venue.placed
+
+
+@pytest.mark.parametrize(
+    ("filled", "status"), [("0", "ACCEPTED"), ("0.5", "PARTIALLY_FILLED"), ("1.5", "FILLED")]
+)
+def test_order_sent_by_a_gateway_killed_before_the_acknowledgement_is_not_resent(
+    filled: str,
+    status: str,
+    run_gateway: RunGateway,
+    fake_venue: FakeVenue,
+    database: GatewayDatabaseUrls,
+) -> None:
+    with run_gateway() as [trader]:
+        pass
+    sent = submit_and_kill(database.app, trader, KillPoint.BEFORE_ACKNOWLEDGEMENT, key="k")
+    assert sent is not None
+    fake_venue.place(sent)
+    if filled != "0":
+        fake_venue.fill(sent.ref, filled)
+    # Recovered after the first, so once it is placed the first has been dealt with.
+    submit_and_kill(database.app, trader, KillPoint.BEFORE_SEND, key="later")
+
+    with run_gateway() as [trader]:
+        later = trader.ref(trader.submit(key="later").json()["id"])
+        wait_for_status(trader, later, "ACCEPTED")
+        wait_for_status(trader, sent.ref, status)
+        assert trader.progress(sent.ref) == (status, filled)
+
+    assert [order.ref for order in fake_venue.submitted] == [later]
+    assert [order.ref for order in fake_venue.placed] == [sent.ref, later]
+
+
+def test_without_the_lookup_a_filled_order_would_be_placed_twice(
+    run_gateway: RunGateway,
+    fake_venue: FakeVenue,
+    database: GatewayDatabaseUrls,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    with run_gateway() as [trader]:
+        pass
+    sent = submit_and_kill(database.app, trader, KillPoint.BEFORE_ACKNOWLEDGEMENT, key="k")
+    assert sent is not None
+    fake_venue.place(sent)
+    with pytest.raises(VenueRejectedError, match="Duplicate"):
+        fake_venue.place(sent)
+    fake_venue.fill(sent.ref, "1.5")
+    fake_venue.disconnect()  # Loses the fill, which could tell the gateway the Order was placed.
+
+    async def find_nothing(_: VenueOrder) -> bool:
+        return False
+
+    monkeypatch.setattr(fake_venue, "has_order", find_nothing)
+    with run_gateway() as [trader]:
+        wait_for_status(trader, sent.ref, "ACCEPTED")
+
+    assert fake_venue.placed == [sent, sent]
+
+
+def test_every_resend_is_identical_and_follows_its_own_lookup(
+    run_gateway: RunGateway, fake_venue: FakeVenue
+) -> None:
+    with run_gateway() as [trader]:
+        order = submit_and_lose(trader, fake_venue)
+    fake_venue.next_submit_error = ConnectionError("venue unreachable")
+
+    with run_gateway() as [trader]:
+        wait_for_status(trader, order.ref, "ACCEPTED")
+
+    assert fake_venue.submitted == [order] * 3
+    assert fake_venue.lookups == [order.ref] * 2
+    assert fake_venue.placed == [order]
+
+
+def test_failed_lookup_is_repeated_and_never_taken_for_not_found(
+    run_gateway: RunGateway, fake_venue: FakeVenue
+) -> None:
+    with run_gateway() as [trader]:
+        order = submit_and_lose(trader, fake_venue)
+    fake_venue.place(order)
+    fake_venue.next_lookup_error = ConnectionError("venue unreachable")
+
+    with run_gateway() as [trader]:
+        wait_for_status(trader, order.ref, "ACCEPTED")
+
+    assert fake_venue.lookups == [order.ref] * 2
+    assert fake_venue.submitted == fake_venue.placed == [order]
+
+
+def test_order_that_cannot_be_looked_up_does_not_hold_up_the_others(
+    run_gateway: RunGateway, fake_venue: FakeVenue, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("meridian.gateway._order_router.RETRY_SECONDS", 3600)
+    with run_gateway() as [trader]:
+        stuck = submit_and_lose(trader, fake_venue)
+        order = submit_and_lose(trader, fake_venue)
+    fake_venue.next_lookup_error = ConnectionError("venue unreachable")
+
+    with run_gateway() as [trader]:
+        wait_for_status(trader, order.ref, "ACCEPTED")
+        assert trader.progress(stuck.ref) == ("PENDING_SEND", "0")
+
+
+def test_resend_the_venue_refuses_rejects_the_order(
+    run_gateway: RunGateway, fake_venue: FakeVenue
+) -> None:
+    with run_gateway() as [trader]:
+        order = submit_and_lose(trader, fake_venue)
+    fake_venue.next_submit_error = VenueRejectedError("insufficient balance")
+
+    with run_gateway() as [trader]:
+        wait_for_status(trader, order.ref, "REJECTED")
+        assert trader.order(order.ref)["reason"] == "insufficient balance"
+
+
+def test_order_canceled_before_it_was_placed_is_never_sent(
+    run_gateway: RunGateway, fake_venue: FakeVenue
+) -> None:
+    with run_gateway() as [trader]:
+        order = submit_and_lose(trader, fake_venue)
+        trader.cancel(order.ref)
+
+    with run_gateway() as [trader]:
+        wait_for_status(trader, order.ref, "CANCELED")
+        assert trader.order(order.ref)["reason"] == "canceled before it was placed"
+
+    assert fake_venue.submitted == [order]
+    assert fake_venue.placed == []
+
+
+def test_cancel_of_an_order_the_venue_turns_out_to_hold_is_passed_on(
+    run_gateway: RunGateway, fake_venue: FakeVenue
+) -> None:
+    with run_gateway() as [trader]:
+        order = submit_and_lose(trader, fake_venue)
+        trader.cancel(order.ref)
+        later = submit_and_lose(trader, fake_venue)
+    fake_venue.place(order)
+    fake_venue.cancel_requests.clear()
+
+    with run_gateway() as [trader]:
+        wait_for_status(trader, later.ref, "ACCEPTED")
+        assert fake_venue.cancel_requests == [order.ref]
+        assert trader.progress(order.ref) == ("PENDING_CANCEL", "0")
+        fake_venue.confirm_cancel(order.ref)
+        assert trader.progress(order.ref) == ("CANCELED", "0")
+
+    assert fake_venue.placed == [order, later]
+
+
+def test_restart_recovers_every_account_and_leaves_settled_orders_alone(
+    run_gateway: RunGateway, fake_venue: FakeVenue
+) -> None:
+    with run_gateway("alice", "bob") as [alice, bob]:
+        alice.place()
+        alice.cancel(alice.place())
+        fake_venue.next_submit_error = VenueRejectedError("insufficient balance")
+        bob.place()
+        alices = submit_and_lose(alice, fake_venue)
+        bobs = submit_and_lose(bob, fake_venue)
+
+    with run_gateway("alice", "bob") as [alice, bob]:
+        wait_for_status(alice, alices.ref, "ACCEPTED")
+        wait_for_status(bob, bobs.ref, "ACCEPTED")
+
+    assert sorted(fake_venue.lookups, key=str) == sorted([alices.ref, bobs.ref], key=str)
+
+    with run_gateway("alice"):
+        pass
+    assert len(fake_venue.lookups) == 2
+
+
+def test_only_the_gateway_may_ask_which_accounts_need_recovery(
+    run_gateway: RunGateway, fake_venue: FakeVenue, database: GatewayDatabaseUrls
+) -> None:
+    with run_gateway() as [trader]:
+        submit_and_lose(trader, fake_venue)
+    query = "SELECT account_id::text, venue FROM accounts_with_unacknowledged_orders()"
+
+    with psycopg.connect(database.app) as connection:
+        assert connection.execute(query).fetchall() == [(trader.account_id, "simulator")]
+        assert connection.execute("SELECT * FROM orders").fetchall() == []
+    with (
+        psycopg.connect(database.operator) as connection,
+        pytest.raises(psycopg.errors.InsufficientPrivilege),
+    ):
+        connection.execute(query)
