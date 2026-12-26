@@ -113,8 +113,8 @@
     },
     {
       "id": 3,
-      "title": "Gaps",
-      "description": "Gaps found in the last 5 minutes. A Gap shows only when the next update arrives, so an outage has none until it is over. One found just after a restart can be missing here; the coverage report has them all.",
+      "title": "Gaps since the recorder started",
+      "description": "A Gap shows only when the next update arrives, so an outage has none until it is over. The downtime of a restart is usually the first Gap after it. The coverage report has every Gap on the Tape.",
       "type": "timeseries",
       "datasource": {
         "type": "prometheus",
@@ -133,7 +133,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "increase(meridian_recorder_gaps_total[5m])",
+          "expr": "meridian_recorder_gaps_total",
           "legendFormat": "{{symbol}}"
         }
       ],
