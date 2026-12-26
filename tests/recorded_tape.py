@@ -35,14 +35,17 @@ async def until(condition: Callable[[], bool]) -> None:
 
 
 def assert_book_is_continuous(events: list[MarketRecord]) -> None:
-    """Every update follows the book before it, except across a Gap and the snapshot after it."""
+    """Every update follows the book before it, except across a Gap and the snapshot after it.
+
+    A Gap may start below the book when a snapshot covered updates that never arrived.
+    """
     book: int | None = None
     for event in events:
         match event:
             case BookSnapshot(venue_sequence=sequence):
                 book = sequence
             case Gap(first_venue_sequence=first):
-                assert book is None or first == book + 1
+                assert book is None or first <= book + 1
                 book = None
             case BookUpdate(first_venue_sequence=first, last_venue_sequence=last):
                 assert book is not None

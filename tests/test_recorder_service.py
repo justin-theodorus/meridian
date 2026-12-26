@@ -1,17 +1,20 @@
 """The recorder's sockets, against a fake Binance on localhost."""
 
 import asyncio
+import errno
 import signal
 import sys
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 from fake_binance import SYMBOLS, FakeBinance
-from recorded_tape import assert_book_is_continuous, count, records, until
+from recorded_tape import TIMEOUT_SECONDS, assert_book_is_continuous, count, records, until
 
 from meridian.marketdata import BookSnapshot, BookUpdate, Gap, Trade
 from meridian.recorder import RecorderConfig, record
 from meridian.recorder._backoff import Backoff
+from meridian.tape import TapeWriter
 
 
 def config_for(venue: FakeBinance, tape: Path) -> RecorderConfig:
@@ -69,18 +72,11 @@ def test_forced_disconnect_reconnects_records_the_gap_and_resyncs(tmp_path: Path
 
 
 def test_silent_connection_is_replaced(tmp_path: Path) -> None:
-    venue = FakeBinance(sequence={})
+    venue = FakeBinance(venue_sequence={})
 
     async def scenario() -> None:
         async with venue.running():
-            config = config_for(venue, tmp_path)
-            silent = RecorderConfig(
-                tape_directory=config.tape_directory,
-                stream_url=config.stream_url,
-                rest_url=config.rest_url,
-                initial_backoff_seconds=0.01,
-                silence_timeout_seconds=0.1,
-            )
+            silent = replace(config_for(venue, tmp_path), silence_timeout_seconds=0.1)
             recorder = asyncio.create_task(record(silent))
             await until(lambda: venue.streams_requested.count("btcusdt@trade") > 1)
             recorder.cancel()
@@ -105,6 +101,27 @@ def test_refused_snapshot_is_retried_no_sooner_than_binance_asks(tmp_path: Path)
             return waited
 
     assert asyncio.run(scenario()) > 0.8
+
+
+def test_tape_write_failure_stops_the_recorder_instead_of_reconnecting(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    venue = FakeBinance()
+
+    def fail(*_: object) -> None:
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr(TapeWriter, "append", fail)
+
+    async def scenario() -> None:
+        async with venue.running(), asyncio.timeout(TIMEOUT_SECONDS):
+            await record(config_for(venue, tmp_path / "tape"))
+
+    with pytest.raises(ExceptionGroup) as raised:
+        asyncio.run(scenario())
+
+    assert raised.group_contains(OSError, match="No space left")
+    assert "disconnected" not in caplog.text
 
 
 @pytest.mark.parametrize("stop", [signal.SIGTERM, signal.SIGKILL])

@@ -6,7 +6,8 @@ Everything decided from a message's content lives in the normalizer and in Recor
 import asyncio
 import logging
 import time
-from collections.abc import Mapping
+from collections.abc import AsyncGenerator, Mapping
+from contextlib import aclosing
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Self
@@ -85,11 +86,25 @@ async def record(config: RecorderConfig) -> None:
 async def _stream(
     config: RecorderConfig, recording: Recording, resync_needed: asyncio.Event
 ) -> None:
+    async with aclosing(_messages(config)) as messages:
+        async for raw in messages:
+            recording.on_message(raw, time.time_ns())
+            if recording.symbols_to_resync():
+                resync_needed.set()
+
+
+async def _messages(config: RecorderConfig) -> AsyncGenerator[bytes]:
+    """Yield stream messages forever, reconnecting with backoff whenever the connection fails."""
     backoff = Backoff(config.initial_backoff_seconds, config.max_backoff_seconds)
     while True:
         started = time.monotonic()
         try:
-            await _receive(config, recording, resync_needed)
+            async with connect(config.streams_url) as connection:
+                logger.info("Stream connected to %s", config.streams_url)
+                while True:
+                    async with asyncio.timeout(config.silence_timeout_seconds):
+                        raw = await connection.recv(decode=False)
+                    yield raw
         except InvalidURI:
             raise
         except (OSError, WebSocketException) as error:
@@ -99,20 +114,6 @@ async def _stream(
         delay = backoff.next_delay()
         logger.warning("Stream disconnected (%s); reconnecting in %.1f s", reason, delay)
         await asyncio.sleep(delay)
-
-
-async def _receive(
-    config: RecorderConfig, recording: Recording, resync_needed: asyncio.Event
-) -> None:
-    """Record one connection's messages until it fails."""
-    async with connect(config.streams_url) as connection:
-        logger.info("Stream connected to %s", config.streams_url)
-        while True:
-            async with asyncio.timeout(config.silence_timeout_seconds):
-                raw = await connection.recv(decode=False)
-            recording.on_message(raw, time.time_ns())
-            if recording.symbols_to_resync():
-                resync_needed.set()
 
 
 async def _resync(

@@ -11,7 +11,6 @@ from typing import Self
 from meridian.marketdata import (
     BinanceMessageError,
     BinanceNormalizer,
-    BookSnapshot,
     BookUpdate,
     Gap,
     MarketEvent,
@@ -20,13 +19,11 @@ from meridian.marketdata import (
     RawSnapshot,
     decode_market_record,
     encode_market_record,
-    received_book_sequence,
+    received_venue_sequence,
 )
 from meridian.tape import TapeWriter, read_tape, tape_segments
 
 logger = logging.getLogger(__name__)
-
-_LOCK_NAME = ".recorder.lock"
 
 
 class Recording:
@@ -45,10 +42,9 @@ class Recording:
     @contextmanager
     def open(cls, directory: Path, symbols: Collection[str]) -> Iterator[Self]:
         """Open the Tape for recording, holding it against a second recorder until closed."""
-        directory.mkdir(parents=True, exist_ok=True)
         with _exclusive(directory), TapeWriter(directory) as writer:
             recording = cls(writer, symbols)
-            resume_after = last_received_sequences(directory, symbols)
+            resume_after = last_received_venue_sequences(directory, symbols)
             recording._normalizer = BinanceNormalizer(resume_after)
             logger.info(
                 "Recording at Tape offset %d, resuming after %s", writer.next_offset, resume_after
@@ -90,9 +86,6 @@ class Recording:
         except BinanceMessageError as error:
             logger.warning("Kept a message only as raw: %s", error)
             events, encoded_events = (), []
-        except Exception:
-            self._append(raw.receive_ts_ns, *encoded_raw)
-            raise
         for event in events:
             if isinstance(event, Gap):
                 logger.warning(
@@ -112,8 +105,8 @@ class Recording:
         self._writer.append(timestamp_ns, record_type, payload)
 
 
-def last_received_sequences(directory: Path, symbols: Collection[str]) -> dict[str, int]:
-    """Return the last book Venue sequence on the Tape for each symbol that has one.
+def last_received_venue_sequences(directory: Path, symbols: Collection[str]) -> dict[str, int]:
+    """Return the Venue sequence of the last book update on the Tape for each symbol that has one.
 
     Reads back from the newest segment only as far as it takes to find every symbol.
     """
@@ -124,10 +117,10 @@ def last_received_sequences(directory: Path, symbols: Collection[str]) -> dict[s
         for record in read_tape(directory, from_offset=segment.first_offset):
             if end is not None and record.offset >= end:
                 break
-            received = _book_sequence(decode_market_record(record.record_type, record.payload))
+            received = _last_received(decode_market_record(record.record_type, record.payload))
             if received is not None:
-                symbol, sequence = received
-                in_segment[symbol] = max(sequence, in_segment.get(symbol, 0))
+                symbol, venue_sequence = received
+                in_segment[symbol] = max(venue_sequence, in_segment.get(symbol, 0))
         found = in_segment | found
         if found.keys() >= set(symbols):
             break
@@ -135,22 +128,21 @@ def last_received_sequences(directory: Path, symbols: Collection[str]) -> dict[s
     return {symbol: found[symbol] for symbol in symbols if symbol in found}
 
 
-def _book_sequence(record: MarketRecord) -> tuple[str, int] | None:
+def _last_received(record: MarketRecord) -> tuple[str, int] | None:
+    # A snapshot does not count: updates it covers may never have been received.
     match record:
         case RawMessage(body=body):
-            return received_book_sequence(body)
+            return received_venue_sequence(body)
         case BookUpdate() | Gap():
             return record.symbol, record.last_venue_sequence
-        case BookSnapshot():
-            return record.symbol, record.venue_sequence
         case _:
             return None
 
 
 @contextmanager
 def _exclusive(directory: Path) -> Iterator[None]:
-    """Hold the directory's lock; two writers on one Tape would interleave and corrupt it."""
-    fd = os.open(directory / _LOCK_NAME, os.O_RDWR | os.O_CREAT, 0o644)
+    """Hold a lock file beside the Tape; two writers on one Tape would corrupt it."""
+    fd = os.open(directory.with_name(f"{directory.name}.lock"), os.O_RDWR | os.O_CREAT, 0o644)
     try:
         try:
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)

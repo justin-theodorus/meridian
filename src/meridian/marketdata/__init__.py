@@ -12,7 +12,7 @@ from meridian.marketdata._events import (
 from meridian.marketdata.binance import (
     BinanceMessageError,
     BinanceNormalizer,
-    received_book_sequence,
+    received_venue_sequence,
 )
 from meridian.marketdata.tape_codec import (
     MarketRecord,
@@ -39,5 +39,5 @@ __all__ = [
     "Trade",
     "decode_market_record",
     "encode_market_record",
-    "received_book_sequence",
+    "received_venue_sequence",
 ]

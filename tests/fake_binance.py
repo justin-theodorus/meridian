@@ -63,7 +63,7 @@ def snapshot(last_update_id: int) -> str:
 class FakeBinance:
     """Each symbol's book moves by one update ID per step, whether or not anyone is connected."""
 
-    sequence: dict[str, int] = field(default_factory=lambda: dict.fromkeys(SYMBOLS, 100))
+    venue_sequence: dict[str, int] = field(default_factory=lambda: dict.fromkeys(SYMBOLS, 100))
     streams_requested: list[str] = field(default_factory=list)
     snapshots_served: list[str] = field(default_factory=list)
     refuse_snapshots: list[tuple[int, dict[str, str]]] = field(default_factory=list)
@@ -96,10 +96,10 @@ class FakeBinance:
     async def _tick(self) -> None:
         while True:
             await asyncio.sleep(0.01)
-            for symbol in self.sequence:
-                self.sequence[symbol] += 1
-                sequence = self.sequence[symbol]
-                for message in (depth_update(symbol, sequence, sequence), trade(symbol, sequence)):
+            for symbol in self.venue_sequence:
+                self.venue_sequence[symbol] += 1
+                last = self.venue_sequence[symbol]
+                for message in (depth_update(symbol, last, last), trade(symbol, last)):
                     broadcast(self._connections, message)
 
     def _respond(self, connection: ServerConnection, request: Request) -> Response | None:
@@ -117,4 +117,4 @@ class FakeBinance:
             response.headers.update(headers)
             return response
         self.snapshots_served.append(symbol)
-        return connection.respond(200, snapshot(self.sequence[symbol]))
+        return connection.respond(200, snapshot(self.venue_sequence[symbol]))

@@ -86,7 +86,7 @@ def encode_market_record(record: MarketRecord) -> tuple[MarketRecordType, bytes]
         record_type, symbol, body = _encode_body(record)
         encoded_symbol = symbol.encode()
         prefix = _PREFIX.pack(record.receive_ts_ns, len(encoded_symbol))
-    except struct.error as error:
+    except (struct.error, ArithmeticError) as error:
         raise ValueError(
             f"{type(record).__name__} does not fit its Tape layout: {error}"
         ) from error
