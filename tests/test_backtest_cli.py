@@ -59,6 +59,18 @@ def test_it_passes_params_to_the_named_strategy(tape: Path, tmp_path: Path) -> N
     assert summary["tape_records"] == 58
 
 
+def test_it_runs_under_the_chosen_queue_model(
+    tape: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    arguments = [str(tape), "--symbol", BTC, "--queue-model", "pessimistic"]
+
+    assert main([*arguments, "--out", str(tmp_path / "run")]) == 0
+
+    (summary,) = pl.read_parquet(tmp_path / "run" / "summary.parquet").rows(named=True)
+    assert summary["queue_model"] == "pessimistic"
+    assert "Queue model    pessimistic" in capsys.readouterr().out
+
+
 @pytest.mark.parametrize(
     ("extra", "message"),
     [

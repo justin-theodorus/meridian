@@ -20,7 +20,14 @@ from meridian.backtest.results import (
     BacktestSummary,
 )
 from meridian.backtest.strategy import Strategy
-from meridian.engine import LockstepReplay, OrderAccepted, OrderFilled, Side, SubmitOrder
+from meridian.engine import (
+    LockstepReplay,
+    OrderAccepted,
+    OrderFilled,
+    QueueModel,
+    Side,
+    SubmitOrder,
+)
 
 type TapePosition = int | datetime
 """A Tape offset, or the first record stamped at or after a time."""
@@ -28,8 +35,6 @@ type TapePosition = int | datetime
 DEFAULT_SAMPLE_INTERVAL_NS = 60 * 10**9
 # Binance sends book updates every 100 ms, so a book this old means the recorder lost it.
 MAX_BOOK_AGE_NS = 5 * 10**9
-# The only Queue model the engine has.
-QUEUE_MODEL = "proportional"
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 
 
@@ -44,6 +49,7 @@ def run_backtest(
     *,
     start: TapePosition | None = None,
     until: TapePosition | None = None,
+    queue_model: QueueModel = QueueModel.PROPORTIONAL,
     sample_interval_ns: int = DEFAULT_SAMPLE_INTERVAL_NS,
 ) -> BacktestResult:
     """Replay the symbols' records from `start` up to but excluding `until`.
@@ -56,6 +62,9 @@ def run_backtest(
     fill from them, and new orders are refused: they would match liquidity from before the Gap.
     An outage shows on the Tape only once it is over, so new orders are also refused while the
     book is older than `MAX_BOOK_AGE_NS`.
+
+    `queue_model` says how cancels at a resting order's price move its Queue estimate. The
+    pessimistic one bounds how much of the result rests on that guess.
 
     Pass a fresh strategy to every run, because a strategy keeps its state.
     """
@@ -70,6 +79,7 @@ def run_backtest(
         set(symbols),
         trades=strategy.subscription.trades,
         top_of_book=strategy.subscription.top_of_book,
+        queue_model=queue_model,
         **_tape_range(start, until),
     )
     start_ns = replay.next_timestamp_ns
@@ -77,7 +87,7 @@ def run_backtest(
         raise EmptyTapeRangeError(
             f"No market records of {', '.join(sorted(symbols))} in the Tape range"
         )
-    run = _Run(strategy, replay, sorted(set(symbols)), start_ns)
+    run = _Run(strategy, replay, sorted(set(symbols)), start_ns, queue_model)
     # After the warm-up, whose records are not counted either.
     started = time.perf_counter()
     run.replay_all(sample_interval_ns, timer_interval_ns)
@@ -88,12 +98,18 @@ class _Run:
     """One Backtest in progress. It is also the `Trading` its strategy is given."""
 
     def __init__(
-        self, strategy: Strategy, replay: LockstepReplay, symbols: list[str], start_ns: int
+        self,
+        strategy: Strategy,
+        replay: LockstepReplay,
+        symbols: list[str],
+        start_ns: int,
+        queue_model: QueueModel,
     ) -> None:
         self._strategy = strategy
         self._replay = replay
         self._symbols = symbols
         self._now_ns = start_ns
+        self._queue_model = queue_model
         self._tracker = PnlTracker()
         self._undelivered: deque[OrderFilled] = deque()
         self._refused_orders = 0
@@ -176,7 +192,7 @@ class _Run:
             symbols=self._symbols,
             start_ns=self._samples[0][0],
             end_ns=end_ns,
-            queue_model=QUEUE_MODEL,
+            queue_model=self._queue_model.name.lower(),
             tape_hash=f"{replay.tape_hash:016x}",
             output_hash=f"{replay.output_hash:016x}",
             pnl=_decimal(final_pnl),

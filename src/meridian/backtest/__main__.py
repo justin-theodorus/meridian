@@ -12,6 +12,7 @@ from typing import Any
 from meridian.backtest.results import BacktestResult
 from meridian.backtest.runner import EmptyTapeRangeError, TapePosition, run_backtest
 from meridian.backtest.strategy import Strategy
+from meridian.engine import QueueModel
 from meridian.tape import TapeCorruptError
 
 REFERENCE_STRATEGY = "meridian.backtest:JoinBestPrices"
@@ -35,6 +36,7 @@ def main(arguments: Sequence[str] | None = None) -> int:
             options.symbols,
             start=options.start,
             until=options.until,
+            queue_model=QueueModel[options.queue_model.upper()],
         )
         result.write(options.out)
     except (EmptyTapeRangeError, OSError, TapeCorruptError) as error:
@@ -63,6 +65,12 @@ def _parser() -> argparse.ArgumentParser:
     position = "Tape offset or ISO 8601 time with a UTC offset"
     parser.add_argument("--from", dest="start", type=_tape_position, help=position)
     parser.add_argument("--until", type=_tape_position, help=f"{position}, excluded")
+    parser.add_argument(
+        "--queue-model",
+        choices=[model.name.lower() for model in QueueModel],
+        default="proportional",
+        help="how cancels move a Queue estimate, default: %(default)s",
+    )
     return parser
 
 

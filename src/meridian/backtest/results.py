@@ -67,6 +67,7 @@ class BacktestSummary:
     """Timestamp of the first and `end_ns` of the last market record replayed."""
     end_ns: int
     queue_model: str
+    """"proportional" or "pessimistic"."""
     tape_hash: str
     output_hash: str
     pnl: Decimal
