@@ -14,6 +14,7 @@ from psycopg.rows import DictRow
 
 from meridian.gateway._account_reader import VENUE_ORDER_COLUMNS, venue_order
 from meridian.gateway._exposure import lock_exposure, lock_exposures, save_exposure
+from meridian.gateway._kill_switch_state import hold_kill_switches, is_blocked
 from meridian.gateway._order_status import (
     FINAL_STATUSES,
     OrderStatus,
@@ -50,6 +51,14 @@ class VenueNotConnectedError(Exception):
 
 
 @dataclass(frozen=True, slots=True)
+class OpenOrderRef:
+    """What it takes to cancel an open Order at its Venue."""
+
+    ref: VenueOrderRef
+    symbol: Symbol
+
+
+@dataclass(frozen=True, slots=True)
 class _OrderState:
     id: UUID
     symbol: Symbol
@@ -64,6 +73,8 @@ class OrderRouter:
     def __init__(self, database: GatewayDatabase, adapters: Mapping[Venue, VenueAdapter]) -> None:
         self._database = database
         self._adapters = dict(adapters)
+        self._unanswered: dict[VenueOrderRef, VenueOrder] = {}
+        """The sends that ended without an answer, so that nothing here still submits them."""
 
     @asynccontextmanager
     async def running(self) -> AsyncIterator[None]:
@@ -107,6 +118,7 @@ class OrderRouter:
             return True
         except Exception:
             logger.exception("Order %s: the outcome of its send is unknown", ref)
+            self._unanswered[ref] = order
         await self._finish_send(venue, ref, is_acknowledged)
         return is_acknowledged
 
@@ -117,6 +129,14 @@ class OrderRouter:
                 await self._adapters[venue].cancel(ref, symbol)
         except Exception:
             logger.exception("Order %s: its cancel request failed", ref)
+
+    async def end(self, venue: Venue, ref: VenueOrderRef, symbol: Symbol) -> None:
+        """Pass on a saved cancel request, or end the Order if its Venue never got it."""
+        unanswered = self._unanswered.get(ref)
+        if unanswered is not None and await self._recover_send(venue, unanswered):
+            self._unanswered.pop(ref, None)
+            return
+        await self.cancel(venue, ref, symbol)
 
     async def _unacknowledged_orders(self) -> dict[Venue, list[VenueOrder]]:
         """The Orders whose send was interrupted, oldest first within each Account."""
@@ -154,12 +174,19 @@ class OrderRouter:
         return await self.send(venue, order)
 
     async def _prepare_resend(self, ref: VenueOrderRef) -> bool:
-        """Say whether to resend an Order its Venue lacks. One with a cancel requested ends here."""
+        """Say whether to resend an Order its Venue lacks.
+
+        One with a cancel requested ends here, and so does one that a Kill switch blocks.
+        """
         async with self._database.transaction(account_id=ref.account_id) as connection:
+            await hold_kill_switches(connection, ref.account_id)
+            is_halted = await is_blocked(connection, ref.account_id)
             order = await _lock_order(connection, ref)
             if order is None or order.is_acknowledged:
                 return False
-            if order.status is OrderStatus.PENDING_CANCEL:
+            if order.status is OrderStatus.PENDING_CANCEL or (
+                is_halted and order.status is OrderStatus.PENDING_SEND
+            ):
                 reason = "canceled before it was placed"
                 await _save(connection, ref, order, OrderStatus.CANCELED, reason=reason)
                 return False
@@ -256,6 +283,24 @@ class OrderRouter:
             order = await _lock_order(connection, ref)
         if order is not None and not order.is_acknowledged:
             await self._finish_send(venue, ref, is_acknowledged=True)
+
+
+async def request_cancels(connection: Connection, account_id: UUID) -> list[OpenOrderRef]:
+    """Save a cancel request for each open Order, which `OrderRouter.cancel` then passes on.
+
+    Those whose cancel was requested before are returned as well, because that may have failed.
+    """
+    open_orders = await _lock_open_orders(connection, account_id)
+    for order in open_orders.values():
+        if order.status is OrderStatus.PENDING_CANCEL:
+            continue
+        check_transition(order.id, order.status, OrderStatus.PENDING_CANCEL)
+        await connection.execute(
+            "UPDATE orders SET status = %s, updated_at = now() WHERE id = %s AND account_id = %s",
+            (OrderStatus.PENDING_CANCEL.value, order.id, account_id),
+        )
+        await record_order_change(connection, account_id, order.id)
+    return [OpenOrderRef(ref, order.symbol) for ref, order in open_orders.items()]
 
 
 async def _save_when_possible(subject: object, save: Callable[[], Awaitable[None]]) -> None:

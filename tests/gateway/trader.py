@@ -32,6 +32,10 @@ class Trader:
     def limits_url(self) -> str:
         return f"/v1/accounts/{self.account_id}/limits"
 
+    @property
+    def kill_switch_url(self) -> str:
+        return f"/v1/accounts/{self.account_id}/kill-switch"
+
     def submit(self, body: dict[str, Any] | None = None, *, key: str | None = None) -> Response:
         return self.client.post(
             self.orders_url,
