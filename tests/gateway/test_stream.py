@@ -16,6 +16,7 @@ from websockets.exceptions import InvalidStatus
 from websockets.sync.client import connect
 
 from meridian.gateway import GatewaySettings, _stream, create_app
+from meridian.gateway._account_changes import AccountChanges
 from meridian.gateway.venue import Venue
 
 from .account_stream import events, following, streaming
@@ -226,7 +227,7 @@ def test_long_replay_shows_positions_only_once_it_has_caught_up(
     assert messages[-1]["positions"][0]["quantity"] == "1.5"
 
 
-@pytest.mark.parametrize("cursor", ["0", "999999999", "nonsense", "٣", "9" * 40])
+@pytest.mark.parametrize("cursor", ["999999999", "nonsense", "٣", "9" * 40])
 def test_cursor_that_cannot_be_resumed_from_gets_a_snapshot(trader: Trader, cursor: str) -> None:
     trader.place()
 
@@ -237,7 +238,50 @@ def test_cursor_that_cannot_be_resumed_from_gets_a_snapshot(trader: Trader, curs
     assert len(snapshot["orders"]) == 1
 
 
-# Who may read it.
+def test_account_that_had_no_events_yet_resumes_without_missing_any(
+    trader: Trader, fake_venue: FakeVenue
+) -> None:
+    with following(trader) as stream:
+        cursor = stream.next()["cursor"]
+    fake_venue.confirm_cancel(trader.place(), reason="too late")
+
+    with following(trader, after=cursor) as stream:
+        messages = stream.until("positions")
+
+    assert [status for _, status in events(messages)] == ["PENDING_SEND", "ACCEPTED", "CANCELED"]
+
+
+def test_event_whose_wake_up_was_lost_still_arrives(
+    trader: Trader, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(_stream, "REAUTHENTICATE_SECONDS", 0.1)
+    monkeypatch.setattr(AccountChanges, "announce", lambda *_: None)
+
+    with following(trader) as stream:
+        stream.until("positions")
+        trader.place()
+        stream.until_order("ACCEPTED")
+
+
+# Who may read it, and how much.
+
+
+def test_account_has_a_limited_number_of_streams(
+    new_trader: Callable[[str], Trader], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(_stream, "MAX_STREAMS_PER_ACCOUNT", 1)
+    alice, bob = new_trader("alice"), new_trader("bob")
+
+    with following(alice) as stream:
+        stream.next()
+        with pytest.raises(WebSocketDenialResponse) as refused, following(alice):
+            pass
+        with following(bob) as bobs:
+            bobs.next()
+    with following(alice) as stream:
+        stream.next()
+
+    assert refused.value.status_code == 429
 
 
 def test_stream_carries_only_its_own_accounts_events(

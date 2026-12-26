@@ -15,7 +15,8 @@ that cannot be resumed from, starts with a `snapshot` instead. `positions` alway
 import asyncio
 import logging
 import re
-from collections.abc import Sequence
+from collections.abc import AsyncIterator, Sequence
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import Decimal, localcontext
@@ -31,7 +32,7 @@ from pydantic import BaseModel
 
 from meridian.bus import FillEvent, OrderEvent, decode_event
 from meridian.gateway._account_reader import IS_OPEN
-from meridian.gateway._amounts import Amount
+from meridian.gateway._amounts import ONE_UNIT, Amount
 from meridian.gateway._dependencies import Database, authenticate_websocket
 from meridian.gateway._exposure import EXACT_PRECISION, Exposure, read_exposures, trading_day_of
 from meridian.gateway._orders import ORDER_COLUMNS, Marks, Order
@@ -41,11 +42,11 @@ from meridian.gateway.venue import Side, Symbol
 
 BATCH_SIZE = 500
 SNAPSHOT_FILLS = 100
+MAX_STREAMS_PER_ACCOUNT = 10
 PNL_REFRESH_SECONDS = 1.0
 """How often the P&L is worked out again while there are no events."""
 REAUTHENTICATE_SECONDS = 10.0
 """How long a stream may outlive its session or API key."""
-_ONE_UNIT = Decimal("1e-8")
 
 logger = logging.getLogger(__name__)
 
@@ -139,8 +140,14 @@ async def stream_account(
         account_id = principal.account_id
     async with database.account_transaction(principal, account_id):
         pass  # Refuses an Account that the caller may not address.
-    await websocket.accept()
-    await _AccountStream(websocket, database, marks, principal, account_id).run(after)
+    if database.changes.watcher_count(account_id) >= MAX_STREAMS_PER_ACCOUNT:
+        raise HTTPException(
+            status.HTTP_429_TOO_MANY_REQUESTS, "This Account has too many open streams"
+        )
+    # Watching before the first read, so that no change falls in between.
+    with database.changes.watch(account_id) as changed:
+        await websocket.accept()
+        await _AccountStream(websocket, database, marks, principal, account_id, changed).run(after)
 
 
 def _refuse_foreign_origin(websocket: WebSocket) -> None:
@@ -160,12 +167,14 @@ class _AccountStream:
         marks: MarkSource,
         principal: Principal,
         account_id: UUID,
+        changed: asyncio.Event,
     ) -> None:
         self._websocket = websocket
         self._database = database
         self._marks = marks
         self._principal = principal
         self._account_id = account_id
+        self._changed = changed
 
     async def run(self, after: str | None) -> None:
         """Send messages until the client leaves or the gateway has to end the stream."""
@@ -198,37 +207,35 @@ class _AccountStream:
         authenticate_at = clock() + REAUTHENTICATE_SECONDS
         exposures: Sequence[Exposure] = ()
         last_positions: PositionsMessage | None = None
-        # Watching before the first read, so that no change falls in between.
-        with self._database.changes.watch(self._account_id) as changed:
-            cursor = await self._start(after)
-            has_events = True
-            while True:
-                if clock() >= authenticate_at:
-                    if await authenticate_websocket(self._websocket, self._database) is None:
-                        return
-                    authenticate_at = clock() + REAUTHENTICATE_SECONDS
-                if has_events:
-                    changed.clear()
-                    batch = await self._read(cursor)
-                    for message in batch.messages:
-                        await self._send(message)
-                    cursor = batch.cursor
-                    if batch.exposures is None:
-                        continue
-                    exposures = batch.exposures
-                positions = _positions_message(exposures, self._marks, datetime.now(UTC))
-                if positions != last_positions:
-                    await self._send(positions)
-                    last_positions = positions
-                has_events = await _is_set_within(
-                    changed, min(PNL_REFRESH_SECONDS, REAUTHENTICATE_SECONDS)
-                )
+        cursor = await self._start(after)
+        has_events = True
+        while True:
+            if clock() >= authenticate_at:
+                if not await self._is_still_authenticated():
+                    return
+                authenticate_at = clock() + REAUTHENTICATE_SECONDS
+                # A commit cut off by a lost connection can go through after it was announced.
+                has_events = True
+            if has_events:
+                self._changed.clear()
+                batch = await self._read(cursor)
+                for message in batch.messages:
+                    await self._send(message)
+                cursor = batch.cursor
+                if batch.exposures is None:
+                    continue
+                exposures = batch.exposures
+            positions = _positions_message(exposures, self._marks, datetime.now(UTC))
+            if positions != last_positions:
+                await self._send(positions)
+                last_positions = positions
+            has_events = await _is_set_within(
+                self._changed, min(PNL_REFRESH_SECONDS, REAUTHENTICATE_SECONDS)
+            )
 
     async def _start(self, after: str | None) -> int:
         """Return the position to read on from, after sending a snapshot unless `after` is one."""
-        async with self._database.account_transaction(
-            self._principal, self._account_id, is_snapshot=True
-        ) as connection:
+        async with self._reading() as connection:
             position = await _find_position(connection, self._account_id, after)
             if position is not None:
                 return position
@@ -237,10 +244,22 @@ class _AccountStream:
         return position
 
     async def _read(self, cursor: int) -> _Batch:
-        async with self._database.account_transaction(
-            self._principal, self._account_id, is_snapshot=True
-        ) as connection:
+        async with self._reading() as connection:
             return await _read_batch(connection, self._account_id, cursor)
+
+    @asynccontextmanager
+    async def _reading(self) -> AsyncIterator[Connection]:
+        async with (
+            self._database.stream_reads,
+            self._database.account_transaction(
+                self._principal, self._account_id, is_snapshot=True
+            ) as connection,
+        ):
+            yield connection
+
+    async def _is_still_authenticated(self) -> bool:
+        async with self._database.stream_reads:
+            return await authenticate_websocket(self._websocket, self._database) is not None
 
     async def _send(self, message: Message) -> None:
         await self._websocket.send_text(message.model_dump_json())
@@ -257,9 +276,11 @@ async def _is_set_within(event: asyncio.Event, seconds: float) -> bool:
 async def _find_position(
     connection: Connection, account_id: UUID, cursor: str | None
 ) -> int | None:
-    """The cursor's position, or None if it is not one of this Account's events."""
+    """The cursor's outbox position, or None if this Account's stream cannot resume from it."""
     if cursor is None or not re.fullmatch(r"[0-9]{1,18}", cursor):
         return None
+    if int(cursor) == 0:  # From before the Account's first event.
+        return 0
     found = await connection.execute(
         "SELECT position FROM outbox WHERE account_id = %s AND position = %s",
         (account_id, int(cursor)),
@@ -364,4 +385,4 @@ def _positions_message(
 def _rounded(value: Decimal) -> Decimal:
     """To the smallest amount, because Average cost does not always divide evenly."""
     with localcontext(prec=EXACT_PRECISION):
-        return value.quantize(_ONE_UNIT) + 0  # Adding zero turns -0 into 0.
+        return value.quantize(ONE_UNIT) + 0  # Adding zero turns -0 into 0.

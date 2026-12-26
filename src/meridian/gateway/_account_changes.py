@@ -25,6 +25,9 @@ class AccountChanges:
             if not self._watchers[account_id]:
                 del self._watchers[account_id]
 
+    def watcher_count(self, account_id: UUID) -> int:
+        return len(self._watchers.get(account_id, ()))
+
     def announce(self, account_id: UUID) -> None:
         for changed in self._watchers.get(account_id, ()):
             changed.set()

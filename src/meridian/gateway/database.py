@@ -1,5 +1,6 @@
 """Gateway database access, with row-level security scoped on every transaction (ADR 0010)."""
 
+import asyncio
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
@@ -11,6 +12,10 @@ from psycopg_pool import AsyncConnectionPool
 
 from meridian.gateway._account_changes import AccountChanges
 from meridian.postgres import ROLE_ESCAPES_ISOLATION
+
+# psycopg's own default for the pool, of which streams may use half.
+_CONNECTIONS = 4
+_STREAM_CONNECTIONS = 2
 
 
 class Connection(AsyncConnection[DictRow]):
@@ -45,9 +50,12 @@ class GatewayDatabase:
             url,
             connection_class=Connection,
             kwargs={"row_factory": dict_row},
+            min_size=_CONNECTIONS,
             open=False,
         )
         self.changes = AccountChanges()
+        self.stream_reads = asyncio.Semaphore(_STREAM_CONNECTIONS)
+        """Held while a stream uses a connection, so that streams never keep Orders waiting."""
 
     async def open(self) -> None:
         await self._pool.open(wait=True)

@@ -6,4 +6,4 @@ The gateway's own role can therefore read the outbox, under row-level security l
 
 Positions and P&L are not events. They are sent as they stand, read in the same database snapshot as the last event before them, and again when the Mid moves them. They come from the gateway's Exposure (ADR 0004), so they never lag behind the Orders next to them as the Ledger's can.
 
-A cursor that is not one of the Account's outbox rows is answered with a snapshot instead of a replay. Outbox rows may therefore be deleted once published: a client that was away for longer gets a snapshot and must replace its state with it.
+A cursor that is not one of the Account's outbox rows is answered with a snapshot instead of a replay. Outbox rows may therefore be deleted once published: a client that was away for longer gets a snapshot and must replace its state with it. The one exception is cursor 0, from before an Account's first event, which replays from the start; once rows are deleted it must get a snapshot too.
