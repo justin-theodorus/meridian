@@ -18,9 +18,13 @@ namespace {
 
 using namespace meridian::engine;
 using namespace meridian::engine::testing;
+using ::testing::_;
+using ::testing::Contains;
 using ::testing::ElementsAre;
 using ::testing::IsEmpty;
+using ::testing::Not;
 using ::testing::Pair;
+using ::testing::VariantWith;
 
 constexpr std::int64_t kBtcUnits = 100'000'000;
 
@@ -157,6 +161,39 @@ TEST(MarketLiquidity, IsNotChangedByTheOrdersThatTakeIt) {
     EXPECT_THAT(depth(engine, 3, Side::Sell), ElementsAre(Pair(101, 2), Pair(102, 3)));
 }
 
+TEST(TopOfBook, ChangesWithTheBestPriceOrItsSize) {
+    Engine engine;
+
+    EXPECT_THAT(process(engine, snapshot(1, {bid(99, 1), bid(98, 2), ask(101, 3)})),
+                ElementsAre(top_of_book(bid(99, 1), ask(101, 3))));
+    EXPECT_THAT(process(engine, update(2, {bid(99, 5)})),
+                ElementsAre(top_of_book(bid(99, 5), ask(101, 3))));
+    EXPECT_THAT(process(engine, update(3, {bid(99, 0), ask(100, 4)})),
+                ElementsAre(top_of_book(bid(98, 2), ask(100, 4))));
+    EXPECT_THAT(process(engine, update(4, {bid(98, 0)})),
+                ElementsAre(top_of_book({}, ask(100, 4))));
+}
+
+TEST(TopOfBook, IsSilentWhileTheBestLevelsStayTheSame) {
+    Engine engine;
+    engine.process(snapshot(1, {bid(99, 1), ask(101, 3)}));
+
+    EXPECT_THAT(process(engine, update(2, {bid(98, 7), ask(102, 7)})), IsEmpty());
+    EXPECT_THAT(process(engine, trade(3, Side::Buy, 101, 1)), IsEmpty());
+    EXPECT_THAT(process(engine, snapshot(4, {bid(99, 1), ask(101, 3)})), IsEmpty());
+}
+
+TEST(TopOfBook, LeavesOutParticipantOrders) {
+    Engine engine;
+    engine.process(snapshot(1, {bid(98, 1), ask(101, 3)}));
+
+    EXPECT_THAT(process(engine, submit(2, Side::Buy, 100, 5)),
+                Not(Contains(VariantWith<TopOfBookChanged>(_))));
+    EXPECT_THAT(process(engine, update(3, {bid(97, 2)})), IsEmpty());
+    EXPECT_THAT(process(engine, update(4, {bid(98, 2)})),
+                ElementsAre(top_of_book(bid(98, 2), ask(101, 3))));
+}
+
 TEST(QueueEstimate, StartsAtTheSizeAheadOfANewOrder) {
     Engine engine;
     engine.process(snapshot(1, {bid(100, 10), bid(99, 50)}));
@@ -261,7 +298,7 @@ TEST(QueueEstimate, ReachingZeroByCancelsWaitsForATradeToFill) {
     engine.process(snapshot(1, {bid(100, 10)}));
     engine.process(submit(2, Side::Buy, 100, 5));
 
-    EXPECT_THAT(process(engine, update(3, {bid(100, 0)})), IsEmpty());
+    engine.process(update(3, {bid(100, 0)}));
     EXPECT_THAT(process(engine, trade(4, Side::Sell, 100, 1)),
                 ElementsAre(filled({4, 0}, 2, Side::Buy, {100, 1, 4})));
 }

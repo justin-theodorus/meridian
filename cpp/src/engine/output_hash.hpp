@@ -2,21 +2,22 @@
 
 #include <cstdint>
 
+#include "fnv1a.hpp"
 #include "meridian/engine/messages.hpp"
 
 namespace meridian::engine {
 
 // FNV-1a over a fixed byte encoding of the event stream, so the value depends on neither struct
 // layout nor byte order. Each event is a u8 tag, then its fields in declaration order: integers
-// little-endian at their own width, Side as a u8, strings as a u64 length and their bytes.
+// little-endian at their own width, Side as a u8, strings as a u64 length and their bytes,
+// a PriceLevel as its fields, an optional as a u8 0 or 1 and then its value if it has one.
 class OutputHash {
 public:
     void add(const Event& event) noexcept;
-    [[nodiscard]] std::uint64_t value() const noexcept { return value_; }
+    [[nodiscard]] std::uint64_t value() const noexcept { return hash_.value(); }
 
 private:
-    static constexpr std::uint64_t kFnvOffsetBasis = 0xcbf29ce484222325;
-    std::uint64_t value_ = kFnvOffsetBasis;
+    Fnv1a hash_;
 };
 
 }  // namespace meridian::engine

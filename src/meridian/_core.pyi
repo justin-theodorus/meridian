@@ -1,6 +1,6 @@
 """Meridian native module."""
 
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterator, Sequence, Set
 import enum
 import os
 
@@ -69,6 +69,10 @@ class PriceLevel:
     def size(self) -> int: ...
 
     def __repr__(self) -> str: ...
+
+    def __eq__(self, other: object, /) -> bool: ...
+
+    def __hash__(self) -> int: ...
 
 class BookSnapshot:
     """
@@ -207,6 +211,26 @@ class OrderFilled:
 
     def __hash__(self) -> int: ...
 
+class TopOfBookChanged:
+    """
+    The best bid or ask of a symbol's Market liquidity changed its price or size. A side without Market liquidity is None.
+    """
+
+    @property
+    def symbol(self) -> str: ...
+
+    @property
+    def bid(self) -> PriceLevel | None: ...
+
+    @property
+    def ask(self) -> PriceLevel | None: ...
+
+    def __repr__(self) -> str: ...
+
+    def __eq__(self, other: object, /) -> bool: ...
+
+    def __hash__(self) -> int: ...
+
 class EventBatch:
     """
     The events one command caused, in order. Each becomes a Python object only when it is read.
@@ -214,9 +238,90 @@ class EventBatch:
 
     def __len__(self) -> int: ...
 
-    def __getitem__(self, index: int) -> OrderAccepted | OrderFilled: ...
+    def __getitem__(self, index: int) -> OrderAccepted | OrderFilled | TopOfBookChanged: ...
 
-    def __iter__(self) -> Iterator[OrderAccepted | OrderFilled]: ...
+    def __iter__(self) -> Iterator[OrderAccepted | OrderFilled | TopOfBookChanged]: ...
+
+class LockstepUpdate:
+    """What one Tape record did that the strategy has to react to."""
+
+    @property
+    def timestamp_ns(self) -> int: ...
+
+    @property
+    def fills(self) -> list[OrderFilled]: ...
+
+    @property
+    def tick(self) -> Trade | TopOfBookChanged | None:
+        """
+        None when the record only filled orders and its kind is not subscribed to.
+        """
+
+class LockstepReplay:
+    """
+    Replays a Tape range through an engine one strategy trades on, on one thread, and stops only at records the strategy has to react to.
+
+    Records and orders share one numbering, so an order ID here is not a Tape offset.
+    """
+
+    def __init__(self, directory: str | os.PathLike[str], symbols: Set[str], *, trades: bool = True, top_of_book: bool = True, from_offset: int | None = None, from_timestamp_ns: int | None = None, until_offset: int | None = None, until_timestamp_ns: int | None = None) -> None: ...
+
+    def advance(self, deadline_ns: int) -> LockstepUpdate | None:
+        """
+        Process records up to and including the next one the strategy has to react to.
+
+        Returns None when only records stamped at or after the deadline are left, or none.
+        """
+
+    def submit(self, order: SubmitOrder) -> EventBatch:
+        """
+        Submit an order right after the last processed record and return its events.
+
+        Raises ValueError when the symbol is not replayed, its book is out of sync, or the engine refuses the order.
+        """
+
+    def is_synced(self, symbol: str) -> bool:
+        """
+        False before the symbol's first snapshot and from a Gap to the next one.
+        """
+
+    def book_timestamp_ns(self, symbol: str) -> int:
+        """When the symbol's book was last updated, or 0 before that."""
+
+    def top_of_book(self, symbol: str) -> TopOfBookChanged:
+        """
+        The best bid and ask as last known, also while the book is out of sync.
+        """
+
+    @property
+    def next_timestamp_ns(self) -> int | None:
+        """The timestamp of the next record, or None once the range is through."""
+
+    @property
+    def last_tape_offset(self) -> int:
+        """The Tape offset of the last processed record, warm-up included."""
+
+    @property
+    def last_timestamp_ns(self) -> int:
+        """The timestamp of the last processed record, warm-up included."""
+
+    @property
+    def record_count(self) -> int:
+        """Market records processed inside the range, so without the warm-up."""
+
+    @property
+    def gap_count(self) -> int:
+        """Gaps inside the range."""
+
+    @property
+    def tape_hash(self) -> int:
+        """
+        Hash of the replayed symbols' records, final once the range is through.
+        """
+
+    @property
+    def output_hash(self) -> int:
+        """The engine's output hash, final once the range is through."""
 
 class Engine:
     """

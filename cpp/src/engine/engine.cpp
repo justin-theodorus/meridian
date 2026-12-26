@@ -34,10 +34,12 @@ struct Engine::State {
     }
 
     void apply(std::uint64_t, const BookSnapshot& snapshot) {
-        books[snapshot.symbol].apply(snapshot);
+        books[snapshot.symbol].apply(snapshot, events);
     }
 
-    void apply(std::uint64_t, const BookUpdate& update) { books[update.symbol].apply(update); }
+    void apply(std::uint64_t, const BookUpdate& update) {
+        books[update.symbol].apply(update, events);
+    }
 
     void apply(std::uint64_t offset, const Trade& trade) {
         books[trade.symbol].apply(offset, trade, events);

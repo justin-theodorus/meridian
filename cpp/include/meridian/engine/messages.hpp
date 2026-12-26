@@ -2,6 +2,7 @@
 
 #include <compare>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <variant>
 #include <vector>
@@ -50,6 +51,7 @@ struct PriceLevel {
     Price price;
     // The absolute size resting there; zero removes the level.
     Quantity size;
+    friend bool operator==(const PriceLevel&, const PriceLevel&) = default;
 };
 
 // The whole of a symbol's Market liquidity, replacing whatever was known before.
@@ -104,6 +106,15 @@ struct OrderFilled {
     friend bool operator==(const OrderFilled&, const OrderFilled&) = default;
 };
 
-using Event = std::variant<OrderAccepted, OrderFilled>;
+// The best bid or ask of a symbol's Market liquidity changed its price or size. Participant orders
+// are not part of it. A side without Market liquidity is nullopt.
+struct TopOfBookChanged {
+    std::string symbol;
+    std::optional<PriceLevel> bid;
+    std::optional<PriceLevel> ask;
+    friend bool operator==(const TopOfBookChanged&, const TopOfBookChanged&) = default;
+};
+
+using Event = std::variant<OrderAccepted, OrderFilled, TopOfBookChanged>;
 
 }  // namespace meridian::engine

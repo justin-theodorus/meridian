@@ -7,6 +7,7 @@
 #include <utility>
 
 #include "engine/market_records.hpp"
+#include "fnv1a.hpp"
 #include "tape/segments.hpp"
 
 namespace meridian::engine {
@@ -79,9 +80,19 @@ TapeReplay::TapeReplay(const std::filesystem::path& directory,
                        const std::set<std::string>& symbols, const TapeRange& range)
     : range_(range),
       is_synced_(out_of_sync(symbols)),
-      reader_(open_reader(directory, symbols, range)) {}
+      reader_(open_reader(directory, symbols, range)),
+      tape_hash_(Fnv1a().value()) {}
 
 std::optional<ReplayStep> TapeReplay::next() {
+    while (auto step_or_gap = next_or_gap()) {
+        if (auto* step = std::get_if<ReplayStep>(&*step_or_gap)) {
+            return std::move(*step);
+        }
+    }
+    return std::nullopt;
+}
+
+std::optional<std::variant<ReplayStep, ReplayGap>> TapeReplay::next_or_gap() {
     if (is_done_) {
         return std::nullopt;
     }
@@ -106,7 +117,7 @@ void TapeReplay::run(Engine& engine) {
     }
 }
 
-std::optional<ReplayStep> TapeReplay::read_next() {
+std::optional<std::variant<ReplayStep, ReplayGap>> TapeReplay::read_next() {
     while (const auto record = reader_.next()) {
         if (range_.until && !is_before(record->offset, record->timestamp_ns, *range_.until)) {
             return std::nullopt;
@@ -119,21 +130,25 @@ std::optional<ReplayStep> TapeReplay::read_next() {
         if (book == is_synced_.end()) {
             continue;
         }
+        Fnv1a hash(tape_hash_);
+        hash.add(record->crc32);
+        tape_hash_ = hash.value();
+        const bool is_warm_up =
+            range_.from && is_before(record->offset, record->timestamp_ns, *range_.from);
         auto command = decode_command(*market_record);
         auto& is_synced = book->second;
         if (market_record->type == MarketRecordType::BookSnapshot) {
             is_synced = true;
         } else if (market_record->type == MarketRecordType::Gap) {
             is_synced = false;
+            return ReplayGap{record->offset, book->first, record->timestamp_ns, is_warm_up};
         }
         const bool is_unusable_update =
             market_record->type == MarketRecordType::BookUpdate && !is_synced;
         if (!command || is_unusable_update) {
             continue;
         }
-        const bool is_warm_up =
-            range_.from && is_before(record->offset, record->timestamp_ns, *range_.from);
-        return ReplayStep{std::move(*command), is_warm_up};
+        return ReplayStep{std::move(*command), is_warm_up, record->timestamp_ns};
     }
     return std::nullopt;
 }

@@ -10,15 +10,18 @@ from meridian._core import (
     Engine,
     EventBatch,
     FillId,
+    LockstepReplay,
+    LockstepUpdate,
     OrderAccepted,
     OrderFilled,
     PriceLevel,
     Side,
     SubmitOrder,
+    TopOfBookChanged,
     Trade,
 )
 
-type Event = OrderAccepted | OrderFilled
+type Event = OrderAccepted | OrderFilled | TopOfBookChanged
 
 __all__ = [
     "BookSnapshot",
@@ -28,10 +31,13 @@ __all__ = [
     "Event",
     "EventBatch",
     "FillId",
+    "LockstepReplay",
+    "LockstepUpdate",
     "OrderAccepted",
     "OrderFilled",
     "PriceLevel",
     "Side",
     "SubmitOrder",
+    "TopOfBookChanged",
     "Trade",
 ]

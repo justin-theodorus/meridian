@@ -140,13 +140,16 @@ struct Run {
 };
 
 // Replays the range with an order after every third record from first_order_offset on, priced from
-// the offset alone. The merged stream leaves an odd number free after every record.
+// the offset alone. The merged stream leaves an odd number free after every record. Events caused
+// before first_order_offset are left out, because they depend on how far back the replay began.
 Run run_with_orders(TapeReplay replay, std::uint64_t first_order_offset) {
     Engine engine;
     std::vector<Event> events;
     const auto process = [&](const Command& command) {
         const auto caused = engine.process(command);
-        events.insert(events.end(), caused.begin(), caused.end());
+        if (command.tape_offset >= 2 * first_order_offset) {
+            events.insert(events.end(), caused.begin(), caused.end());
+        }
     };
     while (auto step = replay.next()) {
         const auto offset = step->command.tape_offset;
@@ -251,8 +254,8 @@ TEST(TapeReplay, SeeksToTheBookAReplayOfTheWholeTapeWouldHave) {
         const auto by_timestamp = run_with_orders(
             {tape.path(), {kBtc, kEth}, {TapeTimestamp{timestamp_of(start) - 1}, {}}}, start);
 
-        EXPECT_EQ(by_offset.output_hash, whole.output_hash) << start;
-        EXPECT_EQ(by_timestamp.output_hash, whole.output_hash) << start;
+        EXPECT_EQ(by_offset.events, whole.events) << start;
+        EXPECT_EQ(by_timestamp.events, whole.events) << start;
     }
 }
 
@@ -315,6 +318,52 @@ TEST(TapeReplay, SkipsBookUpdatesButNotTradesWhileTheBookIsOutOfSync) {
                 ElementsAre(SeenStep{1, false}, SeenStep{2, false}, SeenStep{3, false},
                             SeenStep{4, false}, SeenStep{7, false}, SeenStep{8, false},
                             SeenStep{9, false}, SeenStep{10, false}));
+}
+
+TEST(TapeReplay, ReportsTheReplayedSymbolsGaps) {
+    const TapeDirectory tape;
+    write_tape(tape, {snapshot({}), gap(), gap(kEth), trade(Side::Buy, 100, 1), gap()});
+    TapeReplay replay(tape.path(), {kBtc}, {TapeOffset{3}, {}});
+
+    std::vector<std::string> seen;
+    while (const auto next = replay.next_or_gap()) {
+        const auto* found = std::get_if<ReplayGap>(&*next);
+        seen.push_back(found ? found->symbol + " " + std::to_string(found->timestamp_ns) +
+                                   (found->is_warm_up ? " (warm-up)" : "")
+                             : "step");
+    }
+
+    EXPECT_THAT(seen, ElementsAre("step", "BTCUSDT 10 (warm-up)", "step", "BTCUSDT 40"));
+}
+
+TEST(TapeReplay, StampsEachStepWithItsRecordsTimestamp) {
+    const TapeDirectory tape;
+    write_tape(tape, {snapshot({}), trade(Side::Buy, 100, 1)}, 1000, 7);
+    TapeReplay replay(tape.path(), {kBtc});
+
+    EXPECT_EQ(replay.next()->timestamp_ns, timestamp_of(7));
+    EXPECT_EQ(replay.next()->timestamp_ns, timestamp_of(8));
+}
+
+TEST(TapeReplay, HashesTheRecordsItReplays) {
+    const auto hash_of = [](const std::vector<Content>& contents, const TapeRange& range = {},
+                            std::size_t records_per_segment = 1000) {
+        const TapeDirectory tape;
+        write_tape(tape, contents, records_per_segment);
+        TapeReplay replay(tape.path(), {kBtc}, range);
+        while (replay.next()) {
+        }
+        return replay.tape_hash();
+    };
+    const std::vector<Content> contents = {snapshot({bid(100, 5)}), trade(Side::Buy, 100, 1, kEth),
+                                           trade(Side::Buy, 100, 1), gap()};
+    const auto expected = hash_of(contents);
+
+    EXPECT_EQ(hash_of(contents, {}, 1), expected);
+    EXPECT_EQ(hash_of({contents[0], trade(Side::Buy, 100, 2, kEth), contents[2], contents[3]}),
+              expected);
+    EXPECT_NE(hash_of({contents[0], contents[1], trade(Side::Buy, 100, 2), contents[3]}), expected);
+    EXPECT_NE(hash_of(contents, {{}, TapeOffset{3}}), expected);
 }
 
 TEST(TapeReplay, ReplaysOnlyTheNamedSymbols) {

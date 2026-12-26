@@ -20,6 +20,8 @@ struct TapeRecordView {
     std::uint64_t offset;
     std::int64_t timestamp_ns;
     std::uint16_t record_type;
+    // As stored, covering every other byte of the record.
+    std::uint32_t crc32;
     // Borrowed from the reader: valid until its next call to next().
     std::span<const std::byte> payload;
 };

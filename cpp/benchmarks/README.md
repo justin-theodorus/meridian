@@ -41,8 +41,7 @@ arrive evenly spaced; real market data comes in bursts.
 - `engine_*`: the part of that spent inside the engine. The clock on Apple silicon ticks every 42 ns,
   so smaller differences mean nothing.
 
-A run whose output hash differs from that of a single-threaded replay is reported as an error. The
-throughput runs have no such check, because market events alone make the engine emit nothing.
+A run whose output hash differs from that of a single-threaded replay is reported as an error.
 
 Both queues are polled in a spin loop. That isolates the cost of the queue itself and keeps two
 cores busy.

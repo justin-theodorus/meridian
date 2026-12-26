@@ -37,6 +37,16 @@ struct ReplayStep {
     Command command;
     // The record lies before the range and only rebuilds the book the range starts with.
     bool is_warm_up;
+    // The Tape record's own timestamp, which is the replay's event time.
+    std::int64_t timestamp_ns;
+};
+
+// Where a symbol's book goes out of sync until its next snapshot.
+struct ReplayGap {
+    std::uint64_t tape_offset;
+    std::string symbol;
+    std::int64_t timestamp_ns;
+    bool is_warm_up;
 };
 
 // Streams a Tape range's market events as engine commands, in Tape order.
@@ -65,6 +75,14 @@ public:
     // std::runtime_error for a record type it cannot replay. The replay ends there for good.
     [[nodiscard]] std::optional<ReplayStep> next();
 
+    // Like next(), but also yields the Gaps in the replayed symbols' books.
+    [[nodiscard]] std::optional<std::variant<ReplayStep, ReplayGap>> next_or_gap();
+
+    // Identifies the input: a hash of the replayed symbols' market records read so far, warm-up and
+    // Gaps included. The same range of the same Tape gives the same hash however its segments are
+    // split or compressed.
+    [[nodiscard]] std::uint64_t tape_hash() const noexcept { return tape_hash_; }
+
     // Processes every remaining step, warm-up included, so the engine should hold no orders at the
     // start of a replay with a warm-up. When the engine refuses a step, as it does a price that is
     // not positive, its exception ends the replay for good too.
@@ -74,11 +92,12 @@ private:
     // Whether each replayed symbol's book is in sync.
     using BookSync = std::map<std::string, bool, std::less<>>;
 
-    [[nodiscard]] std::optional<ReplayStep> read_next();
+    [[nodiscard]] std::optional<std::variant<ReplayStep, ReplayGap>> read_next();
 
     TapeRange range_;
     BookSync is_synced_;
     tape::TapeReader reader_;
+    std::uint64_t tape_hash_;
     bool is_done_ = false;
 };
 
