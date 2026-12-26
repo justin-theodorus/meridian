@@ -20,8 +20,10 @@ from meridian.gateway.venue import VenueOrder, VenueOrderRef
 class LiveSimulator:
     """Keeps its Tape, its port and its market from one `running` to the next."""
 
-    def __init__(self, tape: Path, portal: BlockingPortal, binance: FakeBinance) -> None:
-        self._config = config_for(binance, tape)
+    def __init__(
+        self, tape: Path, portal: BlockingPortal, binance: FakeBinance, bus: str | None
+    ) -> None:
+        self._config = config_for(binance, tape, bus)
         self._portal = portal
         self._binance = binance
 
@@ -33,6 +35,7 @@ class LiveSimulator:
     def running(self) -> Iterator[Popen[bytes]]:
         """Run it until the end of the `with`, which kills it. It takes orders from the start."""
         self._binance.streams_requested.clear()
+        bus = self._config.kafka_bootstrap_servers
         with running(
             sys.executable,
             "-m",
@@ -41,6 +44,7 @@ class LiveSimulator:
             MERIDIAN_STREAM_URL=self._config.feed.stream_url,
             MERIDIAN_REST_URL=self._config.feed.rest_url,
             MERIDIAN_SIMULATOR_PORT=str(self._config.port),
+            MERIDIAN_KAFKA_BOOTSTRAP_SERVERS=bus or "",
         ) as process:
             self._in_session(_get_ready)
             yield process
@@ -81,11 +85,11 @@ async def _get_ready(session: Session) -> None:
 
 
 @contextmanager
-def live_simulator(tape: Path) -> Iterator[LiveSimulator]:
+def live_simulator(tape: Path, bus: str | None = None) -> Iterator[LiveSimulator]:
     """Give a Simulator to run, whose market is a bid of 1 at 100 and an ask of 2 at 101."""
     binance = FakeBinance(is_ticking=False)
     with (
         start_blocking_portal() as portal,
         portal.wrap_async_context_manager(binance.running()),
     ):
-        yield LiveSimulator(tape, portal, binance)
+        yield LiveSimulator(tape, portal, binance, bus)

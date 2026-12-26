@@ -6,6 +6,7 @@ from collections.abc import Callable
 from typing import Any
 from uuid import UUID
 
+import psycopg
 import pytest
 
 from meridian.gateway._account_reader import AccountReader
@@ -23,6 +24,7 @@ from .binance_trading import (
 )
 from .conftest import GatewayDatabaseUrls
 from .fake_binance import API_KEY, API_SECRET, FakeBinance
+from .fake_marks import FakeMarks
 from .saved_events import outbox, query
 from .trader import LIMIT_BUY, Trader
 
@@ -382,3 +384,29 @@ def test_reset_keeps_what_was_lost_today(
         trader.set_limits(daily_loss_limit="10000")
         refused = trader.submit()
         assert refused.json()["status"] == "REJECTED", refused.text
+
+
+def test_reset_after_part_of_an_overnight_position_was_closed_keeps_the_loss_of_that_part(
+    run_gateway: RunGateway,
+    fake_binance: FakeBinance,
+    fake_marks: FakeMarks,
+    database: GatewayDatabaseUrls,
+) -> None:
+    fake_marks.set_opening("BTCUSDT", "50000")
+    fake_marks.set("BTCUSDT", "50000")
+    with run_gateway() as trader:
+        bought = place(trader, fake_binance, quantity="2")
+        fake_binance.fill(bought.venue_client_order_id, "2", price="60000")
+        wait_for(trader, bought, "FILLED")
+        with psycopg.connect(database.owner) as connection:
+            connection.execute("UPDATE exposures SET trading_day = trading_day - 1")
+        sold = place(trader, fake_binance, side="SELL", quantity="1")
+        fake_binance.fill(sold.venue_client_order_id, "1", price="49000")
+        wait_for(trader, sold, "FILLED")
+        fake_binance.reset()
+        wait_for_reset(database)
+
+        trader.set_limits(daily_loss_limit="1000.01")
+        assert trader.submit().json()["status"] == "PENDING_SEND"
+        trader.set_limits(daily_loss_limit="1000")
+        assert trader.submit().json()["status"] == "REJECTED"

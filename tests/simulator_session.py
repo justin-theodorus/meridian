@@ -94,7 +94,7 @@ class LocalSession(Session):
     service: asyncio.Task[None]
 
 
-def config_for(binance: FakeBinance, tape: Path) -> SimulatorConfig:
+def config_for(binance: FakeBinance, tape: Path, bus: str | None = None) -> SimulatorConfig:
     with socket.socket() as free:
         free.bind(("127.0.0.1", 0))
         port = free.getsockname()[1]
@@ -105,7 +105,7 @@ def config_for(binance: FakeBinance, tape: Path) -> SimulatorConfig:
         initial_backoff_seconds=0.05,
         max_backoff_seconds=0.1,
     )
-    return SimulatorConfig(feed=feed, port=port)
+    return SimulatorConfig(feed=feed, port=port, kafka_bootstrap_servers=bus)
 
 
 async def start_process(config: SimulatorConfig) -> asyncio.subprocess.Process:
@@ -138,10 +138,12 @@ async def until_up(http: httpx.AsyncClient) -> None:
 
 
 @asynccontextmanager
-async def running(tape: Path, *, is_synced: bool = True) -> AsyncIterator[LocalSession]:
+async def running(
+    tape: Path, *, is_synced: bool = True, bus: str | None = None
+) -> AsyncIterator[LocalSession]:
     binance = FakeBinance(is_ticking=False)
     async with binance.running():
-        config = config_for(binance, tape)
+        config = config_for(binance, tape, bus)
         url = f"http://{config.host}:{config.port}"
         stop = asyncio.Event()
         service = asyncio.create_task(serve(config, stop))

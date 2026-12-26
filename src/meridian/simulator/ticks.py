@@ -91,6 +91,8 @@ async def publish_ticks(
             await asyncio.sleep(INTERVAL_SECONDS)
     finally:
         producer.flush(_FLUSH_SECONDS)
+        producer.purge()
+        producer.close()
 
 
 def _publish(producer: Producer, ticker: Ticker, tick: Tick) -> None:

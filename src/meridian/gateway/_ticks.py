@@ -9,7 +9,7 @@ import logging
 import threading
 import time
 from collections import defaultdict
-from collections.abc import AsyncIterator, Collection, Iterator
+from collections.abc import AsyncIterator, Collection, Iterable, Iterator
 from contextlib import asynccontextmanager, contextmanager
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
@@ -102,8 +102,7 @@ class TickFeed:
     def subscribe(self, owner_id: UUID, symbols: Collection[Symbol]) -> Iterator[TickSubscription]:
         """Get the symbols' ticks, starting with their top of the book as it is now."""
         subscription = TickSubscription(symbols)
-        for symbol, tick in self._latest_ticks.items():
-            subscription.offer(symbol, tick.model_copy(update={"trades": ()}))
+        self._offer_books([subscription])
         self._subscriptions[owner_id].add(subscription)
         try:
             yield subscription
@@ -111,6 +110,12 @@ class TickFeed:
             self._subscriptions[owner_id].discard(subscription)
             if not self._subscriptions[owner_id]:
                 del self._subscriptions[owner_id]
+
+    def _offer_books(self, subscriptions: Iterable[TickSubscription]) -> None:
+        for symbol, tick in self._latest_ticks.items():
+            book = tick.model_copy(update={"trades": ()})
+            for subscription in subscriptions:
+                subscription.offer(symbol, book)
 
     # The bus, on a thread of its own because its client blocks
 
@@ -134,6 +139,9 @@ class TickFeed:
         while not stopping.is_set():
             try:
                 self._follow_until_failure(loop, stopping)
+            except KafkaException as error:
+                logger.warning("Cannot follow the ticks on the bus; trying again: %s", error)
+                stopping.wait(RETRY_SECONDS)
             except Exception:
                 logger.exception("Lost the ticks on the bus; reconnecting")
                 stopping.wait(RETRY_SECONDS)
@@ -152,55 +160,42 @@ class TickFeed:
         )
         try:
             partitions = _partitions(consumer)
+            missed: list[Tick] = []
+            caught_up: dict[int, int] = {}
             for partition in partitions:
                 if partition not in self._next_offsets:
-                    self._next_offsets[partition] = self._catch_up(consumer, partition, loop)
+                    ticks, caught_up[partition] = _catch_up(consumer, partition)
+                    missed += ticks
+            if caught_up:
+                self._next_offsets.update(caught_up)
+                loop.call_soon_threadsafe(self._start_from, missed)
             consumer.assign([_at(each, self._next_offsets[each]) for each in partitions])
             logger.info("Following the ticks on %s", self._bootstrap_servers)
             while not stopping.is_set():
                 message = consumer.poll(_POLL_SECONDS)
-                if message is not None:
-                    self._receive(message, loop, is_live=True)
+                if message is None:
+                    continue
+                tick = _tick_in(message)
+                read, offset = message.partition(), message.offset()
+                if read is not None and offset is not None:
+                    self._next_offsets[read] = offset + 1
+                if tick is not None:
+                    loop.call_soon_threadsafe(self._relay, tick)
         finally:
             consumer.close()
 
-    def _catch_up(self, consumer: Consumer, partition: int, loop: asyncio.AbstractEventLoop) -> int:
-        """Read the last ticks before 00:00 and before now. Return the offset to go on from."""
-        midnight = start_of_trading_day(datetime.now(UTC))
-        [found] = consumer.offsets_for_times(
-            [_at(partition, int(midnight.timestamp() * 1000))], _REQUEST_SECONDS
-        )
-        if found.error is not None:
-            raise KafkaException(found.error)
-        low, high = consumer.get_watermark_offsets(_at(partition), _REQUEST_SECONDS)
-        # Negative when every tick is from before 00:00.
-        opening = found.offset if found.offset >= 0 else high
-        for start, end in (
-            (max(low, opening - LOOK_BACK), opening),
-            (max(opening, high - LOOK_BACK), high),
-        ):
-            if start < end:
-                consumer.assign([_at(partition, start)])
-                for message in _read_until(consumer, end):
-                    self._receive(message, loop, is_live=False)
-        return high
+    def _start_from(self, missed: Iterable[Tick]) -> None:
+        for tick in missed:
+            self._record(tick)
+        self._offer_books(self._all_subscriptions())
 
-    def _receive(self, message: Message, loop: asyncio.AbstractEventLoop, *, is_live: bool) -> None:
-        if error := message.error():
-            raise KafkaException(error)
-        partition, offset = message.partition(), message.offset()
-        if is_live and partition is not None and offset is not None:
-            self._next_offsets[partition] = offset + 1
-        try:
-            tick = decode_tick(message.value() or b"")
-        except ValidationError:
-            logger.exception("Skipped a message that is not a tick, at offset %s", offset)
-            return
-        # The Simulator can follow symbols that Accounts do not trade.
-        if tick.symbol in Symbol:
-            loop.call_soon_threadsafe(self._apply, Symbol(tick.symbol), tick, is_live)
+    def _relay(self, tick: Tick) -> None:
+        symbol = self._record(tick)
+        for subscription in self._all_subscriptions():
+            subscription.offer(symbol, tick)
 
-    def _apply(self, symbol: Symbol, tick: Tick, is_live: bool) -> None:
+    def _record(self, tick: Tick) -> Symbol:
+        symbol = Symbol(tick.symbol)
         self._latest_ticks[symbol] = tick
         if tick.mid is not None:
             day = trading_day_of(tick.published_at)
@@ -208,10 +203,46 @@ class TickFeed:
             if previous is not None and previous.trading_day < day:
                 self._opening_marks[symbol] = _Mark(day, previous.mid)
             self._latest_marks[symbol] = _Mark(day, tick.mid)
-        if is_live:
-            for subscriptions in self._subscriptions.values():
-                for subscription in subscriptions:
-                    subscription.offer(symbol, tick)
+        return symbol
+
+    def _all_subscriptions(self) -> list[TickSubscription]:
+        return [each for owned in self._subscriptions.values() for each in owned]
+
+
+def _catch_up(consumer: Consumer, partition: int) -> tuple[list[Tick], int]:
+    """The last ticks before 00:00 and before now, and the offset to go on from."""
+    midnight = start_of_trading_day(datetime.now(UTC))
+    [found] = consumer.offsets_for_times(
+        [_at(partition, int(midnight.timestamp() * 1000))], _REQUEST_SECONDS
+    )
+    if found.error is not None:
+        raise KafkaException(found.error)
+    low, high = consumer.get_watermark_offsets(_at(partition), _REQUEST_SECONDS)
+    # Negative when every tick is from before 00:00.
+    opening = found.offset if found.offset >= 0 else high
+    ticks: list[Tick] = []
+    for start, end in (
+        (max(low, opening - LOOK_BACK), opening),
+        (max(opening, high - LOOK_BACK), high),
+    ):
+        if start < end:
+            consumer.assign([_at(partition, start)])
+            found_ticks = (_tick_in(message) for message in _read_until(consumer, end))
+            ticks += [tick for tick in found_ticks if tick is not None]
+    return ticks, high
+
+
+def _tick_in(message: Message) -> Tick | None:
+    """None for what the gateway has no use for."""
+    if error := message.error():
+        raise KafkaException(error)
+    try:
+        tick = decode_tick(message.value() or b"")
+    except ValidationError:
+        logger.exception("Skipped a message that is not a tick, at offset %s", message.offset())
+        return None
+    # The Simulator can follow symbols that Accounts do not trade.
+    return tick if tick.symbol in Symbol else None
 
 
 def _at(partition: int, offset: int | None = None) -> TopicPartition:
