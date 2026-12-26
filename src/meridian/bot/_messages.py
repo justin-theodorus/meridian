@@ -32,6 +32,11 @@ def to_amount(units: int) -> str:
     return f"{whole}.{part:0{_DECIMAL_PLACES}}"
 
 
+def _to_ns(time: datetime) -> int:
+    # Whole microseconds, because a float of seconds would round the nanoseconds.
+    return (time - _EPOCH) // timedelta(microseconds=1) * 1000
+
+
 type _Units = Annotated[int, BeforeValidator(_to_units)]
 
 
@@ -61,7 +66,7 @@ class TickMessage(_Message):
 
     @property
     def published_ns(self) -> int:
-        return (self.published_at - _EPOCH) // timedelta(microseconds=1) * 1000
+        return _to_ns(self.published_at)
 
     def trade_events(self) -> list[TradeEvent]:
         return [
@@ -91,9 +96,25 @@ def _price_level(side: Side, level: _Level | None) -> PriceLevel | None:
 
 class Order(_Message):
     id: UUID
+    symbol: str
+    side: Literal["BUY", "SELL"]
+    time_in_force: Literal["GTC", "IOC"]
+    price: _Units | None
+    """None for a market Order."""
+    quantity: _Units
+    filled_quantity: _Units
     status: str
     reason: str | None
-    filled_quantity: _Units
+    created_at: datetime
+    updated_at: datetime
+
+    @property
+    def created_ns(self) -> int:
+        return _to_ns(self.created_at)
+
+    @property
+    def updated_ns(self) -> int:
+        return _to_ns(self.updated_at)
 
     @property
     def is_undecided(self) -> bool:
@@ -113,6 +134,11 @@ class Fill(_Message):
     quantity: _Units
     fee: Decimal
     fee_asset: str
+    filled_at: datetime
+
+    @property
+    def filled_ns(self) -> int:
+        return _to_ns(self.filled_at)
 
     @property
     def quote_fee(self) -> int:
