@@ -1,6 +1,6 @@
 """The live Simulator killed at random moments. CI kills it a few times; to run longer:
 
-MERIDIAN_CRASH_KILLS=200 uv run pytest tests/test_simulator_crashes.py
+MERIDIAN_CRASH_KILLS=100 uv run pytest tests/test_simulator_crashes.py
 
 A failed run leaves its Tape in pytest's temporary directory.
 """

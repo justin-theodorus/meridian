@@ -8,6 +8,7 @@ one of its lives. Its book must be the one a restart rebuilds.
 import asyncio
 import os
 import random
+import signal
 import statistics
 import time
 import zlib
@@ -270,8 +271,7 @@ class CrashLoop:
         """Kill a restart while it starts, replays the Tape or resyncs its books."""
         process = await start_process(self._config)
         await asyncio.sleep(random.uniform(0, 2 * self.report.recoveries[-1].seconds))
-        process.kill()
-        await process.wait()
+        await _kill(process)
         self.report.early_kills += 1
         self._witness.check([])
 
@@ -310,8 +310,7 @@ class CrashLoop:
                 tasks.create_task(life.until_killed(self._trade(life.session.venue)))
             await asyncio.sleep(random.uniform(0, MAX_TRADING_SECONDS))
             life.is_killed = True
-            process.kill()
-            await process.wait()
+            await _kill(process)
             market.cancel()
 
     async def _check_repeated_updates(self, life: "_Life") -> None:
@@ -406,6 +405,12 @@ class CrashLoop:
             )
             for _ in range(random.randint(1, 4))
         ]
+
+
+async def _kill(process: asyncio.subprocess.Process) -> None:
+    process.kill()
+    exit_code = await process.wait()
+    assert exit_code == -signal.SIGKILL, f"the Simulator exited by itself with {exit_code}"
 
 
 @dataclass
