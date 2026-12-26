@@ -2,7 +2,7 @@ from pathlib import Path
 
 import polars as pl
 import pytest
-from market_tape import BTC, ask, bid, snapshot, trade, write_market_tape
+from market_tape import BTC, ask, bid, snapshot, trade, update, write_market_tape
 
 from meridian.backtest.__main__ import main
 from meridian.marketdata import Side
@@ -12,7 +12,10 @@ SECOND = 10**9
 
 @pytest.fixture
 def tape(tmp_path: Path) -> Path:
-    records = [(i * SECOND, trade(Side.SELL, "98", "1")) for i in range(1, 60)]
+    records = [
+        (i * SECOND, trade(Side.SELL, "98", "1") if i % 2 else update(bid("90", str(i))))
+        for i in range(1, 60)
+    ]
     return write_market_tape(
         tmp_path / "tape", [(0, snapshot(bid("99", "5"), ask("101", "5"))), *records]
     )

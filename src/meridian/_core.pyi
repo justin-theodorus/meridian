@@ -285,6 +285,9 @@ class LockstepReplay:
         False before the symbol's first snapshot and from a Gap to the next one.
         """
 
+    def book_timestamp_ns(self, symbol: str) -> int:
+        """When the symbol's book was last updated, or 0 before that."""
+
     def top_of_book(self, symbol: str) -> TopOfBookChanged:
         """
         The best bid and ask as last known, also while the book is out of sync.

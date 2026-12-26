@@ -14,7 +14,7 @@ UNITS_PER_ONE = 10**8
 _NS_PER_YEAR = 365 * 24 * 60 * 60 * 10**9
 
 
-class Portfolio:
+class PnlTracker:
     """Cash, positions and order totals over every symbol, which must share one Quote asset."""
 
     def __init__(self) -> None:
@@ -37,6 +37,7 @@ class Portfolio:
         signed = fill.quantity if fill.side is Side.BUY else -fill.quantity
         self._cash -= signed * fill.price
         self._positions[fill.symbol] = self._positions.get(fill.symbol, 0) + signed
+        # Only until the book first has a Mid.
         self._double_marks.setdefault(fill.symbol, 2 * fill.price)
         self._traded += fill.quantity * fill.price
         self._filled_at_limit += fill.quantity * self._limits[fill.order_id]
@@ -67,7 +68,7 @@ class Portfolio:
 
 
 def max_drawdown(pnl: Sequence[int]) -> int:
-    """The deepest fall below an earlier peak, as a positive number."""
+    """The deepest fall below an earlier sample, as a positive number."""
     deepest = 0
     peak = pnl[0]
     for value in pnl:

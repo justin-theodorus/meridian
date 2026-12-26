@@ -54,6 +54,10 @@ bool LockstepReplay::is_synced(const std::string& symbol) const {
     return state(symbol).is_synced;
 }
 
+std::int64_t LockstepReplay::book_timestamp_ns(const std::string& symbol) const {
+    return state(symbol).book_timestamp_ns;
+}
+
 const TopOfBookChanged& LockstepReplay::top_of_book(const std::string& symbol) const {
     return state(symbol).top_of_book;
 }
@@ -102,7 +106,11 @@ LockstepUpdate LockstepReplay::process_pending() {
         }
     }
     if (const auto* snapshot = std::get_if<BookSnapshot>(&step.command.action)) {
-        symbols_.at(snapshot->symbol).is_synced = true;
+        auto& state = symbols_.at(snapshot->symbol);
+        state.is_synced = true;
+        state.book_timestamp_ns = last_timestamp_ns_;
+    } else if (const auto* book_update = std::get_if<BookUpdate>(&step.command.action)) {
+        symbols_.at(book_update->symbol).book_timestamp_ns = last_timestamp_ns_;
     } else if (auto* trade = std::get_if<Trade>(&step.command.action);
                trade != nullptr && subscription_.trades) {
         update.tick = std::move(*trade);

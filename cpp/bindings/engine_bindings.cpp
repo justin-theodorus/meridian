@@ -273,6 +273,8 @@ void bind_lockstep(nb::module_& m) {
             "engine refuses the order.")
         .def("is_synced", &LockstepReplay::is_synced, nb::arg("symbol"),
              "False before the symbol's first snapshot and from a Gap to the next one.")
+        .def("book_timestamp_ns", &LockstepReplay::book_timestamp_ns, nb::arg("symbol"),
+             "When the symbol's book was last updated, or 0 before that.")
         .def("top_of_book", &LockstepReplay::top_of_book, nb::arg("symbol"), nb::rv_policy::copy,
              "The best bid and ask as last known, also while the book is out of sync.")
         .def_prop_ro("next_timestamp_ns", &LockstepReplay::next_timestamp_ns,

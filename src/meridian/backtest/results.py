@@ -17,6 +17,8 @@ DECIMAL = pl.Decimal(38, 8)
 TIMESTAMP = pl.Datetime("ns", "UTC")
 
 PNL_CURVE_SCHEMA = pl.Schema({"timestamp": TIMESTAMP, "pnl": DECIMAL})
+# The IDs count the records and orders of the run in one sequence. tape_offset is the last Tape
+# record before or at the fill.
 TRADES_SCHEMA = pl.Schema(
     {
         "fill_id": pl.String(),
@@ -69,7 +71,7 @@ class BacktestSummary:
     output_hash: str
     pnl: Decimal
     max_drawdown: Decimal
-    """The deepest fall of the P&L curve below an earlier peak, as a positive amount."""
+    """The deepest fall between two samples of the P&L curve, as a positive amount."""
     sharpe: float | None
     """Annualized over the P&L curve's samples; None when they are too few or never vary."""
     turnover: Decimal
@@ -78,7 +80,7 @@ class BacktestSummary:
     """The filled share of the orders' value at their limit prices; None without orders."""
     orders: int
     refused_orders: int
-    """Submits refused because the symbol's book was out of sync."""
+    """Submits refused because the symbol's book was out of sync or too old."""
     fills: int
     tape_records: int
     """Market records of the symbols in the range."""
@@ -112,7 +114,7 @@ class BacktestResult:
 def summary_frame(summary: BacktestSummary) -> pl.DataFrame:
     row = {
         "strategy": summary.strategy,
-        "params": json.dumps(summary.params, sort_keys=True, default=str),
+        "params": json.dumps(summary.params, sort_keys=True),
         "symbols": list(summary.symbols),
         "start": summary.start_ns,
         "end": summary.end_ns,

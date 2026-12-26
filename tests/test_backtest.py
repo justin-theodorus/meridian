@@ -284,6 +284,40 @@ def test_a_resting_order_still_fills_from_trades_during_a_gap(tmp_path: Path) ->
     assert result.trades.select("tape_offset", "price").rows() == [(2, Decimal(100))]
 
 
+def test_new_orders_are_refused_once_an_outage_has_aged_the_book(tmp_path: Path) -> None:
+    class BuysOnTimer(Script):
+        timer_interval_ns = 2 * SECOND
+
+        def on_timer(self, trading: Trading) -> None:
+            self.returned.append((trading.now_ns // SECOND, buy(99)(trading) is not None))
+
+    book = snapshot(bid("99", "5"), ask("101", "5"))
+    tape = write_market_tape(
+        tmp_path / "tape",
+        [
+            (0, book),
+            (1 * SECOND, trade(BUY, "101", "1")),
+            (10 * SECOND, gap()),
+            (11 * SECOND, book),
+            (13 * SECOND, trade(BUY, "101", "1")),
+        ],
+    )
+    strategy = BuysOnTimer()
+
+    result = run_backtest(strategy, tape, [BTC])
+
+    # The Tape says nothing between 1 s and the Gap at 10 s.
+    assert strategy.returned == [
+        (2, True),
+        (4, True),
+        (6, False),
+        (8, False),
+        (10, False),
+        (12, True),
+    ]
+    assert result.summary.refused_orders == 3
+
+
 def test_a_gap_in_one_symbol_leaves_the_others_tradable(tmp_path: Path) -> None:
     tape = write_market_tape(
         tmp_path / "tape",
@@ -444,6 +478,17 @@ def test_a_range_without_market_records_is_refused(tmp_path: Path) -> None:
         run_backtest(Script(), tape, [ETH])
     with pytest.raises(EmptyTapeRangeError):
         run_backtest(Script(), tape, [BTC], start=1)
+
+
+def test_params_the_results_cannot_hold_are_refused(tmp_path: Path) -> None:
+    @dataclass
+    class TakesASet(Strategy):
+        names: frozenset[str] = frozenset({"a"})
+
+    tape = write_market_tape(tmp_path / "tape", [(1, snapshot(bid("99", "5")))])
+
+    with pytest.raises(TypeError, match="not JSON serializable"):
+        run_backtest(TakesASet(), tape, [BTC])
 
 
 def test_mistakes_in_the_arguments_are_refused(tmp_path: Path) -> None:

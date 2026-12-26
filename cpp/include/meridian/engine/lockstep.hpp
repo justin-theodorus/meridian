@@ -58,6 +58,10 @@ public:
     // resting keep filling from the trades the Tape has in the meantime.
     [[nodiscard]] bool is_synced(const std::string& symbol) const;
 
+    // When the symbol's book was last updated, or 0 before that. A recorder outage puts no Gap on
+    // the Tape until it is over, so until then only the book's age gives it away.
+    [[nodiscard]] std::int64_t book_timestamp_ns(const std::string& symbol) const;
+
     // The best bid and ask as last known, also while the book is out of sync.
     [[nodiscard]] const TopOfBookChanged& top_of_book(const std::string& symbol) const;
 
@@ -79,6 +83,7 @@ public:
 private:
     struct SymbolState {
         bool is_synced = false;
+        std::int64_t book_timestamp_ns = 0;
         TopOfBookChanged top_of_book;
     };
 

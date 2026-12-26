@@ -27,8 +27,10 @@ class Trading(Protocol):
         """Submit a limit order that rests until filled and return its order ID.
 
         Price and quantity are in units of 1e-8. Returns None when the order is refused because
-        the symbol's book is out of sync: before its first snapshot, and from a Gap to the next
-        one. Fills arrive through `Strategy.on_fill`, always after the calling callback returns.
+        the symbol's book is not current: before its first snapshot, from a Gap to the next one,
+        and while it has had no update for some seconds.
+
+        Fills arrive through `Strategy.on_fill`, always after the calling callback returns.
         """
 
 
@@ -36,7 +38,8 @@ class Strategy:
     """Base class of every strategy. Override the callbacks you need.
 
     A strategy must be deterministic: take the time from `trading.now_ns` and seed any random
-    numbers. Make it a dataclass to have its init fields recorded as the Backtest's parameters.
+    numbers. Make it a dataclass to have its init fields, which
+    must be JSON values, recorded as the Backtest's parameters.
     """
 
     subscription: Subscription = Subscription()
