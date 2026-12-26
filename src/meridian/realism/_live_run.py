@@ -10,6 +10,8 @@ from meridian.engine import Side, SubmitOrder, TimeInForce
 VENUE_RESET_REASON = "venue reset"
 _TAKEN = frozenset({"ACCEPTED", "PARTIALLY_FILLED", "FILLED", "EXPIRED"})
 _ENDED = frozenset({"CANCELED", "EXPIRED"})
+MAX_ANSWER_NS = 2 * 10**9
+"""An Order whose answer took longer could have arrived at any time in between."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -27,6 +29,7 @@ class LiveOrder:
 
     id: UUID
     submit: SubmitOrder
+    submitted_ns: int
     arrival_ns: int
     """The best estimate of when it reached the Venue; see `_arrival_ns`."""
     answered_ns: int
@@ -38,10 +41,6 @@ class LiveOrder:
     """Ended by a Venue reset, at some time before `ended_ns`."""
     fills: tuple[Fill, ...]
 
-    @property
-    def filled_on_arrival(self) -> bool:
-        return bool(self.fills) and self.fills[0].at_ns <= self.answered_ns
-
 
 @dataclass(frozen=True, slots=True)
 class LiveRun:
@@ -49,6 +48,8 @@ class LiveRun:
     """In order of arrival."""
     not_taken: int
     """Orders that were refused, or that ended before the Venue was known to have them."""
+    unknown_arrival: int
+    """Orders whose answer from the Venue was lost or late."""
     known_until_ns: int
     """Up to when the history is complete."""
 
@@ -78,16 +79,18 @@ def live_run(
         and (until_ns is None or changes[0].created_ns < until_ns)
     ]
     taken = [order for order in in_range if order is not None]
+    timed = [order for order in taken if order.answered_ns - order.submitted_ns <= MAX_ANSWER_NS]
     return LiveRun(
-        orders=tuple(sorted(taken, key=lambda order: order.arrival_ns)),
+        orders=tuple(sorted(timed, key=lambda order: order.arrival_ns)),
         not_taken=len(in_range) - len(taken),
+        unknown_arrival=len(taken) - len(timed),
         known_until_ns=known_until_ns,
     )
 
 
 def _live_order(changes: Sequence[Order], fills: Iterable[Fill]) -> LiveOrder | None:
     """None if the Venue is not known to have taken it."""
-    answer = next((each for each in changes if each.status in _TAKEN), None)
+    answer = next((each for each in changes if each.status in _TAKEN or each.filled_quantity), None)
     if answer is None:
         return None
     first, last = changes[0], changes[-1]
@@ -104,13 +107,14 @@ def _live_order(changes: Sequence[Order], fills: Iterable[Fill]) -> LiveOrder | 
             quantity=first.quantity,
             time_in_force=TimeInForce[first.time_in_force],
         ),
+        submitted_ns=first.created_ns,
         arrival_ns=arrival_ns,
         answered_ns=answered_ns,
         ended_ns=ended_ns,
         is_wiped=last.status in _ENDED and last.reason == VENUE_RESET_REASON,
         # The Venue's clock may differ from the gateway's.
         fills=tuple(
-            replace(fill, at_ns=min(max(fill.at_ns, arrival_ns), ended_ns or fill.at_ns))
+            replace(fill, at_ns=max(arrival_ns, min(fill.at_ns, ended_ns or fill.at_ns)))
             for fill in in_order
         ),
     )

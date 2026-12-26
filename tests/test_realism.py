@@ -17,7 +17,7 @@ from meridian.realism import (
     Comparison,
     LiveRun,
     NothingToCompareError,
-    Position,
+    Pace,
     compare_run,
     live_run,
     render_report,
@@ -25,7 +25,7 @@ from meridian.realism import (
 )
 
 SECOND = 10**9
-ROUND = 10
+ROUND = 600
 """Seconds from one Order's arrival to the next."""
 PROPORTIONAL_FILL, PESSIMISTIC_FILL = 2, 6
 """Seconds from an Order's arrival to its fill under each model."""
@@ -113,6 +113,15 @@ def live_order(
     return messages
 
 
+def lost_answer(number: int, arrives: float) -> History:
+    [submitted, accepted] = live_order(number, arrives)
+    assert isinstance(accepted, OrderMessage)
+    late = accepted.order.model_copy(
+        update={"updated_at": datetime.fromtimestamp(arrives + 9, UTC)}
+    )
+    return [submitted, accepted.model_copy(update={"order": late})]
+
+
 def run_of(*histories: History, known_until: float = 10_000) -> LiveRun:
     history = [message for history in histories for message in history]
     return live_run(history, int(known_until * SECOND))
@@ -145,7 +154,7 @@ def test_the_model_that_fills_when_the_testnet_does_wins(
     assert verdict.closer is closer
     assert verdict.mismatch[closer] == 0
     assert verdict.stretches_won[closer] == 10
-    assert verdict.testnet_position is Position.BETWEEN
+    assert verdict.testnet_pace is Pace.BETWEEN
     assert f"The {closer.name.lower()} Queue model tracks the testnet better" in render_report(
         comparison
     )
@@ -159,12 +168,12 @@ def test_a_run_that_favors_both_models_gives_no_answer(tmp_path: Path) -> None:
     assert "does not tell the two Queue models apart" in render_report(comparison)
 
 
-def test_too_few_orders_give_no_answer(tmp_path: Path) -> None:
+def test_a_short_run_gives_no_answer(tmp_path: Path) -> None:
     comparison = compare_run(rounds_filled_after([SOON] * 9), market(tmp_path, 9))
 
     assert comparison.verdict is not None
     assert comparison.verdict.closer is None
-    assert "fewer than 10 Orders" in render_report(comparison)
+    assert "span less than 100 minutes" in render_report(comparison)
 
 
 def test_a_testnet_outside_both_models_is_said_to_be_another_market(tmp_path: Path) -> None:
@@ -172,7 +181,7 @@ def test_a_testnet_outside_both_models_is_said_to_be_another_market(tmp_path: Pa
 
     assert comparison.verdict is not None
     assert comparison.verdict.closer is QueueModel.PROPORTIONAL
-    assert comparison.verdict.testnet_position is Position.SOONER
+    assert comparison.verdict.testnet_pace is Pace.SOONER
     assert "Neither model describes the testnet" in render_report(comparison)
 
 
@@ -192,9 +201,9 @@ def test_fill_ratio_price_and_timing_are_measured_per_model(tmp_path: Path) -> N
     assert compared.filled_after_ns(proportional) == 1.5 * SECOND
     assert compared.filled_after_ns(pessimistic) == 5.5 * SECOND
     assert compared.price_advantage(QueueModel.PROPORTIONAL) == 0
-    # Compared for 9.5 s: all apart from 2 s to 4 s, and half apart from then on.
-    assert compared.mismatch(QueueModel.PROPORTIONAL) == pytest.approx((2 + 6 / 2) / 9.5)
-    assert compared.mismatch(QueueModel.PESSIMISTIC) == pytest.approx((2 / 2 + 4 / 2) / 9.5)
+    # Out of an hour: all apart from 2 s to 4 s, and half apart until the Tape ends at 600 s.
+    assert compared.mismatch(QueueModel.PROPORTIONAL) == pytest.approx((2 + 596 / 2) / 3600)
+    assert compared.mismatch(QueueModel.PESSIMISTIC) == pytest.approx((2 / 2 + 594 / 2) / 3600)
 
 
 @pytest.mark.parametrize(
@@ -239,7 +248,7 @@ def test_simulated_fills_after_the_testnet_canceled_do_not_count(tmp_path: Path)
 
 
 def test_fills_from_after_the_tape_or_the_history_ends_do_not_count(tmp_path: Path) -> None:
-    late = live_order(1, START + 0.5, (START + 50, "99", "1"))
+    late = live_order(1, START + 0.5, (START + 700, "99", "1"))
     tape = market(tmp_path, 1)
 
     [until_the_tape_ends] = compare_run(run_of(late), tape).orders
@@ -257,15 +266,53 @@ def test_orders_that_did_not_reach_both_markets_are_counted_and_left_out(tmp_pat
             live_order(1, START + 0.5),
             live_order(2, START + 0.5, taken=False, end=(START + 1, "REJECTED", "no funds")),
             live_order(3, before_the_tape_has_a_new_book),
-            live_order(4, START + 500),
+            lost_answer(5, START + 0.5),
+            live_order(4, START + 1000),
         ),
         market(tmp_path, 1),
     )
 
     assert [each.order.id.int for each in comparison.orders] == [1]
     assert comparison.not_taken == 1
+    assert comparison.unknown_arrival == 1
     assert comparison.refused == 1
     assert comparison.after_the_end == 1
+
+
+def test_an_order_that_filled_while_its_cancel_was_pending_was_taken() -> None:
+    [submitted, fill, canceled] = live_order(
+        1, START, (START + 0.2, "99", "0.5"), taken=False, end=(START + 1, "CANCELED", None)
+    )
+    assert isinstance(canceled, OrderMessage)
+    part = {"status": "PENDING_CANCEL", "filled_quantity": 50_000_000}
+    canceling = canceled.model_copy(update={"order": canceled.order.model_copy(update=part)})
+
+    run = live_run([submitted, canceling, fill, canceled], 0)
+
+    assert run.not_taken == 0
+    assert [len(order.fills) for order in run.orders] == [1]
+
+
+def test_a_fill_never_comes_before_the_arrival() -> None:
+    """The testnet's clock can be behind the gateway's."""
+    [order] = run_of(live_order(1, START, (START - 1, "99", "1"))).orders
+
+    assert order.fills[0].at_ns == order.arrival_ns
+
+
+def test_a_simulated_fill_before_the_answer_counts_as_on_arrival_too(tmp_path: Path) -> None:
+    at_once: Record = (int((START + 0.52) * SECOND), trade(Side.SELL, "98", "1"))
+
+    [compared] = compare_one(tmp_path, live_order(1, START + 0.5), at_once).orders
+
+    assert not compared.rested
+
+
+def test_a_timing_error_weighs_the_same_early_and_late_in_the_run(tmp_path: Path) -> None:
+    comparison = compare_run(rounds_filled_after([LATE] * 12), market(tmp_path, 12))
+
+    mismatches = [each.mismatch(QueueModel.PROPORTIONAL) for each in comparison.orders]
+    assert mismatches == [pytest.approx(4 / 3600)] * 12
 
 
 def test_only_orders_from_the_asked_time_are_taken() -> None:
@@ -285,6 +332,9 @@ def test_gaps_and_venue_resets_are_warned_about(tmp_path: Path) -> None:
 
     assert "the Tape has 1 Gap in this time" in report
     assert "a Venue reset ended 1 Order" in report
+
+    before = compare_run(run_of(wiped), tmp_path / "tape", until_ns=(START + 3) * SECOND)
+    assert before.wiped == 0
 
 
 def test_the_report_says_that_the_two_markets_differ(tmp_path: Path) -> None:

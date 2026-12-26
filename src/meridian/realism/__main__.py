@@ -9,7 +9,7 @@ import asyncio
 import sys
 import time
 from collections.abc import Sequence
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from uuid import UUID
 
@@ -30,6 +30,7 @@ from meridian.realism import (
 from meridian.tape import TapeCorruptError
 
 _TESTNET = "binance_testnet"
+_EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 
 
 class WrongVenueError(Exception):
@@ -105,7 +106,7 @@ def _time_ns(text: str) -> int:
     moment = datetime.fromisoformat(text)
     if moment.tzinfo is None:
         raise argparse.ArgumentTypeError(f"{text} needs a UTC offset, such as {text}Z")
-    return round(moment.timestamp() * 10**6) * 1000
+    return (moment - _EPOCH) // timedelta(microseconds=1) * 1000
 
 
 if __name__ == "__main__":

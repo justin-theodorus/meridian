@@ -40,14 +40,14 @@ Linux). Arrivals, the Tape and the testnet's fills are lined up by the clock.
 
    python3 -c '
    import getpass, json, sys
-   print(json.dumps({"username": sys.argv[1], "password": getpass.getpass()}))' <username> >"$work/user"
-   request --data @"$work/user" "$MERIDIAN_GATEWAY_URL/v1/sessions"
+   print(json.dumps({"username": sys.argv[1], "password": getpass.getpass()}))' <username> |
+     request --data @- "$MERIDIAN_GATEWAY_URL/v1/sessions"
 
-   python3 -c '
+   export MERIDIAN_ACCOUNT_ID=$(python3 -c '
    import getpass, json
    keys = {name: getpass.getpass(f"testnet {name}: ") for name in ("api_key", "api_secret")}
-   print(json.dumps({"venue": "binance_testnet", "venue_credentials": keys}))' >"$work/account"
-   export MERIDIAN_ACCOUNT_ID=$(request --data @"$work/account" "$MERIDIAN_GATEWAY_URL/v1/accounts" | field id)
+   print(json.dumps({"venue": "binance_testnet", "venue_credentials": keys}))' |
+     request --data @- "$MERIDIAN_GATEWAY_URL/v1/accounts" | field id)
    export MERIDIAN_API_KEY=$(request -X POST "$MERIDIAN_GATEWAY_URL/v1/accounts/$MERIDIAN_ACCOUNT_ID/api-keys" | field secret)
    rm -r "$work"
    ```
@@ -57,20 +57,23 @@ Linux). Arrivals, the Tape and the testnet's fills are lined up by the clock.
 
    ```sh
    uv run python -m meridian.bot --symbol BTCUSDT \
-     --params '{"order_quantity": 20000, "max_exposure": 1600000}'
+     --params '{"order_quantity": 20000, "max_exposure": 1600000, "timer_interval_ns": 60000000000}'
    ```
 
-   Quantities are in units of 0.00000001, so this sends Orders of 0.0002 BTC and stops at 80 open
-   ones per side. Check both against `LOT_SIZE`, `NOTIONAL` and `MAX_NUM_ORDERS` in
+   Quantities are in units of 0.00000001, so this sends an Order of 0.0002 BTC on each
+   side every minute and stops at 80 open ones per side. Check both against `LOT_SIZE`, `NOTIONAL`
+   and `MAX_NUM_ORDERS` in
    `https://testnet.binance.vision/api/v3/exchangeInfo?symbol=BTCUSDT`, and against what the testnet
    granted. The Bot never cancels, so Orders far from the market stay open and can use up the
    Exposure; it then sends no more until some fill.
 
-   Let it run for several hours at least. The report needs 10 Orders that rested in both markets to
-   give any answer, and hundreds to give one worth quoting.
+   Let it run for a day if possible. The report cuts the run into ten equally long stretches and
+   gives no answer for less than 100 minutes. A stretch in which no Order was sent counts for
+   neither Queue model, so the Bot must not sit at its largest Exposure for long.
 
-5. **Stop the Bot** with Ctrl-C and leave the recorder and the gateway running for another hour, so
-   that the last Orders get time to fill. Do not cancel the open Orders before the report is made.
+5. **Stop the Bot** with Ctrl-C and leave the recorder and the gateway running for another hour,
+   because the report judges each Order by the hour after its arrival. Do not cancel the open Orders
+   before the report is made.
 
 6. **Look for Gaps** in that time:
 
@@ -92,4 +95,5 @@ Linux). Arrivals, the Tape and the testnet's fills are lined up by the clock.
 machine than the Tape, reach it through an SSH tunnel; the API key is sent unencrypted over http.
 
 To publish the result, commit `report.md` as `docs/realism-report.md`, and close issue #53 with its
-answer. Then cancel what is still open, for example with the Account's Kill switch.
+answer. Then cancel what is still open, for example with the Account's Kill switch,
+`unset MERIDIAN_API_KEY`, and revoke that key and the one made on the testnet's site.

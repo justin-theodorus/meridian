@@ -4,7 +4,7 @@ The report compares what the Binance testnet did with a Bot's Orders with what t
 
 The testnet has its own book and trades, while the Tape holds the public feed (ADR 0006). A difference between the two is therefore the difference between the markets and the Simulator's error together, and the report says so. Only the comparison between the Queue models is like for like, because both replays share the Tape and the arrivals. It counts only Orders that rested in both markets, since one that filled on arrival never waited in a queue.
 
-The models are judged by one number per Order, the difference between the filled shares averaged over the time the Order was compared. Fill ratio alone ignores when an Order filled, and the time to fill alone leaves out the Orders that never did. A model is called better only if it is closer in nine of ten equal stretches of the run; otherwise the report says that the run does not tell them apart.
+The models are judged by one number per Order, the difference between the filled shares averaged over the hour after the Order arrived. The hour is the same for all, because dividing by the time each was open would let the last Orders of the run decide. Fill ratio alone ignores when an Order filled, and the time to fill alone leaves out the Orders that never did. A model is called better only if it is closer in nine of ten equally long stretches of the run, each at least ten minutes; otherwise the report says that the run does not tell them apart.
 
 ## Considered Options
 

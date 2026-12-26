@@ -4,7 +4,7 @@ from meridian.realism._comparison import (
     ComparedOrder,
     Comparison,
     NothingToCompareError,
-    Position,
+    Pace,
     Verdict,
     compare_run,
 )
@@ -19,7 +19,7 @@ __all__ = [
     "LiveOrder",
     "LiveRun",
     "NothingToCompareError",
-    "Position",
+    "Pace",
     "Verdict",
     "compare_run",
     "live_run",

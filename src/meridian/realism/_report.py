@@ -9,16 +9,18 @@ from typing import Any
 
 import polars as pl
 
+from meridian.backtest._pnl import UNITS_PER_ONE
 from meridian.backtest.results import DECIMAL, TIMESTAMP
 from meridian.engine import QueueModel
 from meridian.realism._comparison import (
+    MIN_STRETCH_NS,
     QUEUE_MODELS,
     STRETCHES,
     STRETCHES_TO_WIN,
     ComparedOrder,
     Comparison,
     Outcome,
-    Position,
+    Pace,
     Verdict,
 )
 
@@ -49,7 +51,10 @@ What makes the comparison as fair as it can be:
 - **One difference between the Backtests.** Both use the same Tape and the same arrivals, so only
   the Queue model tells their fills apart.
 - **Only Orders that rested in both markets judge the Queue models.** One that filled on arrival in
-  either never waited in its queue. It shows that the two markets had different prices.
+  either never waited in its queue. It shows that the two markets had different prices. On arrival
+  means before the testnet's answer came, in both markets.
+- **The same hour for each Order.** The mismatch looks at the hour after an Order's arrival, so that
+  an Order sent early in the run weighs as much as one sent late.
 
 What stays unfair:
 
@@ -60,6 +65,7 @@ What stays unfair:
   reacts.
 - When an Order reached the testnet is an estimate: halfway between its submit and the answer. The
   Tape's times are those of the recorder's clock, and a testnet fill's is Binance's.
+- An Order that was canceled counts as open until the gateway learned of it.
 - An Order that was canceled at the testnet stays open in the Simulator. Its own later fills are
   left out, but it can still take trades from the Bot's other Orders.
 - Where two of the Bot's own Orders meet, the Simulator matches them, while the testnet may end one
@@ -103,23 +109,24 @@ def _answer(verdict: Verdict | None) -> str:
         )
     if not verdict.stretches_won:
         return (
-            "**This run cannot say which Queue model tracks the testnet better**, because fewer "
-            f"than {STRETCHES} Orders rested in both markets."
+            "**This run cannot say which Queue model tracks the testnet better**, because the "
+            f"Orders that rested in both markets span less than "
+            f"{STRETCHES * MIN_STRETCH_NS / _NS_PER_SECOND / 60:.0f} minutes."
         )
     won = " and ".join(
         f"the {_name(model)} model in {count}" for model, count in verdict.stretches_won.items()
     )
     evidence = (
-        f"Of {STRETCHES} equal stretches of the run, {won} came closer; "
+        f"Of {STRETCHES} equally long stretches of the run, {won} came closer; "
         f"{STRETCHES_TO_WIN} are needed. On average the testnet filled Orders that rested "
-        f"{verdict.testnet_position.value}. It is another market than the one on the Tape, so read "
+        f"{verdict.testnet_pace.value}. It is another market than the one on the Tape, so read "
         "the last section before using this answer."
     )
     closer = verdict.closer
     if closer is None:
         return f"**This run does not tell the two Queue models apart.** {evidence}"
     answer = f"**The {_name(closer)} Queue model tracks the testnet better.** {evidence}"
-    if verdict.testnet_position is Position.BETWEEN:
+    if verdict.testnet_pace is Pace.BETWEEN:
         return answer
     return (
         f"{answer} Neither model describes the testnet here, and the {_name(closer)} one is only "
@@ -159,6 +166,7 @@ def _run_table(comparison: Comparison) -> str:
             str(_on_arrival(comparison, at_testnet=False)),
         ),
         ("Left out: not taken by the testnet", str(comparison.not_taken)),
+        ("Left out: the testnet's answer was lost or late", str(comparison.unknown_arrival)),
         ("Left out: the Tape had no current book", str(comparison.refused)),
         ("Left out: after the end of the comparison", str(comparison.after_the_end)),
         ("Median time from arrival to the testnet's answer", _seconds(median(waits_ns))),
@@ -173,7 +181,7 @@ def _run_table(comparison: Comparison) -> str:
 
 
 def _on_arrival(comparison: Comparison, *, at_testnet: bool) -> int:
-    # The Queue model has no say in what fills on arrival.
+    # The Queue model has no say in what fills at once.
     pairs = [
         (each.testnet.filled_on_arrival, each.simulated[QueueModel.PROPORTIONAL].filled_on_arrival)
         for each in comparison.orders
@@ -182,14 +190,15 @@ def _on_arrival(comparison: Comparison, *, at_testnet: bool) -> int:
 
 
 def _results_table(orders: Sequence[ComparedOrder]) -> str:
+    header = ["", "Testnet", *(_name(model).capitalize() for model in QUEUE_MODELS)]
+    return _table(header, [*_market_rows(orders), *_difference_rows(orders)])
+
+
+def _market_rows(orders: Sequence[ComparedOrder]) -> list[tuple[str, ...]]:
     def each_market(name: str, value: Callable[[Market], str]) -> tuple[str, ...]:
         return name, value(_testnet), *(value(_simulated(model)) for model in QUEUE_MODELS)
 
-    def each_model(name: str, value: Callable[[QueueModel], str]) -> tuple[str, ...]:
-        """For what compares a Queue model with the testnet."""
-        return name, "", *(value(model) for model in QUEUE_MODELS)
-
-    rows = [
+    return [
         each_market(
             "Fill ratio",
             lambda market: _percent(fmean(each.filled_share(market(each)) for each in orders)),
@@ -208,6 +217,15 @@ def _results_table(orders: Sequence[ComparedOrder]) -> str:
             "Median time to fill in full",
             lambda market: _seconds(_median(each.filled_after_ns(market(each)) for each in orders)),
         ),
+    ]
+
+
+def _difference_rows(orders: Sequence[ComparedOrder]) -> list[tuple[str, ...]]:
+    def each_model(name: str, value: Callable[[QueueModel], str]) -> tuple[str, ...]:
+        """The testnet's own column stays empty."""
+        return name, "", *(value(model) for model in QUEUE_MODELS)
+
+    return [
         each_model(
             "Fill ratio minus the testnet's",
             lambda model: _points(
@@ -248,7 +266,6 @@ def _results_table(orders: Sequence[ComparedOrder]) -> str:
             lambda model: f"{fmean(each.mismatch(model) for each in orders):.4f}",
         ),
     ]
-    return _table(["", "Testnet", *(_name(model).capitalize() for model in QUEUE_MODELS)], rows)
 
 
 def _how_to_read() -> str:
@@ -262,9 +279,9 @@ Every Order counts the same, whatever its size.
 - **Times** count from an Order's arrival to its last fill, and only for Orders that filled in full.
   They leave out the Orders one market never filled, which the mismatch includes.
 - **Mismatch** is the difference between the filled shares in the two markets, averaged over the
-  time an Order was compared: 0 for the same fills at the same times, 1 for an Order that one market
-  filled at once and the other never. It covers fill ratio and timing in one number, so the Queue
-  models are judged by it."""
+  hour after an Order's arrival: 0 for the same fills at the same times, 1 for an Order that one
+  market filled at once and the other never. It covers fill ratio and timing in one number, so the
+  Queue models are judged by it."""
 
 
 def orders_frame(comparison: Comparison) -> pl.DataFrame:
@@ -314,7 +331,7 @@ def _outcome_values(outcome: Outcome) -> tuple[object, ...]:
     price = outcome.average_price
     return (
         _decimal(outcome.filled_quantity),
-        None if price is None else price / 10**8,
+        None if price is None else price / UNITS_PER_ONE,
         outcome.filled_on_arrival,
         outcome.fills[-1].at_ns if outcome.fills else None,
     )
@@ -389,4 +406,4 @@ def _time(timestamp_ns: int) -> str:
 
 
 def _decimal(units: int) -> Decimal:
-    return Decimal(units) / 10**8
+    return Decimal(units) / UNITS_PER_ONE

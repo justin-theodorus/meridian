@@ -13,9 +13,14 @@ from meridian.realism._replay import Replay, replay_orders
 
 QUEUE_MODELS = (QueueModel.PROPORTIONAL, QueueModel.PESSIMISTIC)
 STRETCHES = 10
-"""How many equal parts of the run judge the Queue models one by one."""
+"""How many equally long parts of the run judge the Queue models one by one."""
+MIN_STRETCH_NS = 600 * 10**9
+"""In a shorter one, a single move of the market could fill every Order."""
 STRETCHES_TO_WIN = 9
-"""Two equally good models would get this far in about 2 of 100 runs."""
+"""If the stretches were independent, equally good models would get this far in 2 of 100 runs."""
+JUDGED_NS = 3600 * 10**9
+"""The time after its arrival in which an Order's fills are judged. It is the same for every Order,
+so that one sent early in the run weighs as much as one sent late."""
 
 
 class NothingToCompareError(ValueError):
@@ -28,6 +33,8 @@ class Outcome:
 
     fills: tuple[Fill, ...]
     filled_on_arrival: bool
+    """Filled before the testnet's answer came, which is as exactly as an arrival is known. The same
+    time counts in both markets, or quick fills would be left out of only one."""
 
     @property
     def filled_quantity(self) -> int:
@@ -65,11 +72,11 @@ class ComparedOrder:
         return outcome.fills[-1].at_ns - self.order.arrival_ns
 
     def average_share(self, outcome: Outcome) -> float:
-        """The filled share averaged over the time the Order was compared, so sooner is more."""
+        """The filled share averaged over the hour after the Order arrived, so sooner is more."""
         return self._over_time(outcome.fills, ())
 
     def mismatch(self, model: QueueModel) -> float:
-        """How far the filled share was from the testnet's, averaged over the same time.
+        """How far the filled share was from the testnet's, averaged over the same hour.
 
         0 is the same fills at the same times. 1 is an Order that one market filled at once and the
         other never.
@@ -90,17 +97,15 @@ class ComparedOrder:
             [(fill.at_ns, fill.quantity) for fill in some]
             + [(fill.at_ns, -fill.quantity) for fill in others]
         )
-        duration_ns = self.end_ns - self.order.arrival_ns
-        if duration_ns == 0:
-            return abs(sum(quantity for _, quantity in steps)) / self.order.submit.quantity
+        end_ns = min(self.end_ns, self.order.arrival_ns + JUDGED_NS)
         distance = area = 0
-        for (at_ns, quantity), (next_ns, _) in pairwise([*steps, (self.end_ns, 0)]):
+        for (at_ns, quantity), (next_ns, _) in pairwise([*steps, (end_ns, 0)]):
             distance += quantity
-            area += abs(distance) * (next_ns - at_ns)
-        return area / duration_ns / self.order.submit.quantity
+            area += abs(distance) * max(0, min(next_ns, end_ns) - at_ns)
+        return area / JUDGED_NS / self.order.submit.quantity
 
 
-class Position(Enum):
+class Pace(Enum):
     """Where the testnet's fills lie between those of the two Queue models."""
 
     BETWEEN = "between when the two models did"
@@ -114,8 +119,8 @@ class Verdict:
 
     mismatch: Mapping[QueueModel, float]
     stretches_won: Mapping[QueueModel, int]
-    """Empty when there are fewer Orders than stretches."""
-    testnet_position: Position
+    """Empty when the run is too short to be cut into stretches."""
+    testnet_pace: Pace
 
     @property
     def closer(self) -> QueueModel | None:
@@ -132,6 +137,8 @@ class Comparison:
     replays: Mapping[QueueModel, Replay]
     not_taken: int
     """Orders that the testnet did not take."""
+    unknown_arrival: int
+    """Orders whose answer from the testnet was lost or late."""
     refused: int
     """Orders that the Simulator refused, because the Tape had no current book for them."""
     after_the_end: int
@@ -145,7 +152,9 @@ class Comparison:
     @property
     def wiped(self) -> int:
         """Orders that a Venue reset ended."""
-        return sum(each.order.is_wiped for each in self.orders)
+        return sum(
+            each.order.is_wiped and each.end_ns == each.order.ended_ns for each in self.orders
+        )
 
     @property
     def gaps(self) -> int:
@@ -162,12 +171,12 @@ class Comparison:
             fmean(each.average_share(each.simulated[model]) for each in rested)
             for model in QUEUE_MODELS
         ]
-        position = Position.BETWEEN
+        pace = Pace.BETWEEN
         if testnet > max(simulated):
-            position = Position.SOONER
+            pace = Pace.SOONER
         elif testnet < min(simulated):
-            position = Position.LATER
-        return Verdict(_mismatches(rested), _stretches_won(rested), position)
+            pace = Pace.LATER
+        return Verdict(_mismatches(rested), _stretches_won(rested), pace)
 
 
 def compare_run(
@@ -197,6 +206,7 @@ def compare_run(
         orders=compared,
         replays=replays,
         not_taken=run.not_taken,
+        unknown_arrival=run.unknown_arrival,
         refused=len(replay.refused),
         after_the_end=len(run.orders) - len(compared) - len(replay.refused),
         end_ns=end_ns,
@@ -208,17 +218,15 @@ def _compared(
 ) -> ComparedOrder:
     end_ns = run_end_ns if order.ended_ns is None else min(order.ended_ns, run_end_ns)
 
-    def outcome(fills: Sequence[Fill], filled_on_arrival: bool) -> Outcome:
-        return Outcome(tuple(each for each in fills if each.at_ns <= end_ns), filled_on_arrival)
+    def outcome(fills: Sequence[Fill]) -> Outcome:
+        counted = tuple(each for each in fills if each.at_ns <= end_ns)
+        return Outcome(counted, bool(counted) and counted[0].at_ns <= order.answered_ns)
 
     return ComparedOrder(
         order=order,
         end_ns=end_ns,
-        testnet=outcome(order.fills, order.filled_on_arrival),
-        simulated={
-            model: outcome(replay.fills[order.id], order.id in replay.filled_on_arrival)
-            for model, replay in replays.items()
-        },
+        testnet=outcome(order.fills),
+        simulated={model: outcome(replay.fills[order.id]) for model, replay in replays.items()},
     )
 
 
@@ -227,12 +235,18 @@ def _mismatches(orders: Sequence[ComparedOrder]) -> dict[QueueModel, float]:
 
 
 def _stretches_won(orders: Sequence[ComparedOrder]) -> dict[QueueModel, int]:
-    """In how many equal parts of the run each model had the smaller mismatch. A tie is no win."""
-    if len(orders) < STRETCHES:
+    """In how many stretches each model had the smaller mismatch. A tie or no Order is no win."""
+    first_ns, last_ns = orders[0].order.arrival_ns, orders[-1].order.arrival_ns
+    if last_ns - first_ns < STRETCHES * MIN_STRETCH_NS:
         return {}
-    bounds = [index * len(orders) // STRETCHES for index in range(STRETCHES + 1)]
-    stretches = [_mismatches(orders[start:end]) for start, end in pairwise(bounds)]
+    stretches: list[list[ComparedOrder]] = [[] for _ in range(STRETCHES)]
+    for each in orders:
+        index = (each.order.arrival_ns - first_ns) * STRETCHES // (last_ns - first_ns)
+        stretches[min(index, STRETCHES - 1)].append(each)
+    mismatches = [_mismatches(stretch) for stretch in stretches if stretch]
     return {
-        model: sum(all(each[model] < each[m] for m in each if m is not model) for each in stretches)
+        model: sum(
+            all(each[model] < each[m] for m in each if m is not model) for each in mismatches
+        )
         for model in QUEUE_MODELS
     }

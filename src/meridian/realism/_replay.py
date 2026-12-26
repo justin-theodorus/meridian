@@ -18,7 +18,6 @@ class Replay:
     queue_model: QueueModel
     fills: Mapping[UUID, tuple[Fill, ...]]
     """The fills of every Order the Simulator took."""
-    filled_on_arrival: frozenset[UUID]
     refused: frozenset[UUID]
     """Orders that found no current book, which a Backtest refuses too."""
     last_record_ns: int
@@ -57,7 +56,6 @@ def replay_orders(
         raise EmptyTapeRangeError("The Tape has no market records from the time of the Orders")
     fills: dict[UUID, list[Fill]] = {}
     ids: dict[int, UUID] = {}
-    filled_on_arrival: set[UUID] = set()
     refused: set[UUID] = set()
 
     def replay_until(deadline_ns: int) -> None:
@@ -82,15 +80,13 @@ def replay_orders(
         for event in events:
             if isinstance(event, OrderFilled):
                 # An own order resting on the other side is filled by the same match.
-                filled = ids[event.order_id]
-                fills[filled].append(Fill(order.arrival_ns, event.price, event.quantity))
-                if filled == order.id:
-                    filled_on_arrival.add(filled)
+                fills[ids[event.order_id]].append(
+                    Fill(order.arrival_ns, event.price, event.quantity)
+                )
     replay_until(_NEVER_NS)
     return Replay(
         queue_model=queue_model,
         fills={order_id: tuple(each) for order_id, each in fills.items()},
-        filled_on_arrival=frozenset(filled_on_arrival),
         refused=frozenset(refused),
         last_record_ns=replay.last_timestamp_ns,
         gaps=replay.gap_count,
