@@ -14,6 +14,7 @@ from meridian.gateway._credentials import (
 )
 from meridian.gateway._order_router import OrderRouter, VenueNotConnectedError
 from meridian.gateway._order_status import IllegalTransitionError
+from meridian.gateway._rate_limit import SubmitLimiter, SubmitLimitExceededError
 from meridian.gateway._vault import CredentialVault
 from meridian.gateway.binance_testnet import (
     BinanceTestnet,
@@ -52,12 +53,14 @@ def create_app(
     app.state.settings = settings
     app.state.database = database
     app.state.order_router = order_router
+    app.state.submit_limiter = SubmitLimiter(settings.submit_limit, settings.submit_window_seconds)
     app.state.credential_vault = CredentialVault(settings.master_key)
     app.state.binance_testnet = binance_testnet or BinanceTestnet()
     app.state.password_verifier = PasswordVerifier()
     app.state.sign_in_throttle = SignInThrottle()
     app.add_exception_handler(AccountNotFoundError, _account_not_found)
     app.add_exception_handler(TooManySignInsError, _too_many_sign_ins)
+    app.add_exception_handler(SubmitLimitExceededError, _submit_limit_exceeded)
     app.add_exception_handler(VenueNotConnectedError, _venue_not_connected)
     app.add_exception_handler(CredentialsRefusedError, _credentials_refused)
     app.add_exception_handler(VenueUnavailableError, _venue_unavailable)
@@ -80,6 +83,16 @@ async def _too_many_sign_ins(_: Request, __: Exception) -> JSONResponse:
         {"detail": "Too many sign-in attempts; try again later"},
         status.HTTP_429_TOO_MANY_REQUESTS,
         headers={"Retry-After": str(int(FAILED_SIGN_INS_WINDOW_SECONDS))},
+    )
+
+
+async def _submit_limit_exceeded(_: Request, error: Exception) -> JSONResponse:
+    if not isinstance(error, SubmitLimitExceededError):
+        raise error
+    return JSONResponse(
+        {"detail": "Too many submits for this Account; try again later"},
+        status.HTTP_429_TOO_MANY_REQUESTS,
+        headers={"Retry-After": str(error.retry_after_seconds)},
     )
 
 

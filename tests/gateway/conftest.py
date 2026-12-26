@@ -91,8 +91,14 @@ def fake_binance() -> Iterator[FakeBinance]:
 
 
 @pytest.fixture
+def gateway_settings(database: GatewayDatabaseUrls) -> GatewaySettings:
+    """The settings of `start_gateway`'s gateway. Override this fixture to change them."""
+    return GatewaySettings(database_url=database.app, master_key=MASTER_KEY)
+
+
+@pytest.fixture
 def start_gateway(
-    database: GatewayDatabaseUrls, fake_venue: FakeVenue, fake_binance: FakeBinance
+    gateway_settings: GatewaySettings, fake_venue: FakeVenue, fake_binance: FakeBinance
 ) -> Callable[[], AbstractContextManager[Callable[[], TestClient]]]:
     """Run a gateway for the length of a `with`, giving what makes its HTTP clients.
 
@@ -102,7 +108,7 @@ def start_gateway(
     @contextmanager
     def start() -> Iterator[Callable[[], TestClient]]:
         app = create_app(
-            GatewaySettings(database_url=database.app, master_key=MASTER_KEY),
+            gateway_settings,
             {Venue.SIMULATOR: fake_venue},
             binance_testnet=BinanceTestnet(fake_binance.url),
         )
