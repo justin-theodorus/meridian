@@ -8,6 +8,7 @@ import httpx
 from meridian.gateway.venue import (
     CancelReported,
     FillReported,
+    Symbol,
     VenueOrder,
     VenueOrderRef,
     VenueRejectedError,
@@ -75,7 +76,7 @@ class SimulatorVenue:
         response.raise_for_status()
         return True
 
-    async def cancel(self, ref: VenueOrderRef) -> None:
+    async def cancel(self, ref: VenueOrderRef, symbol: Symbol) -> None:
         (await self._http.delete(_path(ref))).raise_for_status()
 
     async def updates(self) -> AsyncIterator[VenueUpdate]:
