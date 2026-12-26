@@ -10,6 +10,7 @@ export COMPOSE_FILE=compose.yaml:deploy/bus-test.compose.yaml
 export GATEWAY_OWNER_PASSWORD=unused GATEWAY_APP_PASSWORD=unused
 export GATEWAY_OPERATOR_PASSWORD=unused GATEWAY_RELAY_PASSWORD=unused
 export GATEWAY_MASTER_KEY=unused
+export LEDGER_OWNER_PASSWORD=unused LEDGER_APP_PASSWORD=unused
 
 clean_up() {
   local status=$?

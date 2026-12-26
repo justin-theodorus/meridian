@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Start the stack in its own Compose project, use it as an Operator, a User and a Bot, relay an
-# event to the bus, and remove it again with its volumes.
+# event to the bus and a fill to the Ledger, and remove it again with its volumes.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -11,6 +11,9 @@ GATEWAY_APP_PASSWORD=$(openssl rand -hex 24)
 GATEWAY_OPERATOR_PASSWORD=$(openssl rand -hex 24)
 GATEWAY_RELAY_PASSWORD=$(openssl rand -hex 24)
 GATEWAY_MASTER_KEY=$(openssl rand -hex 32)
+LEDGER_OWNER_PASSWORD=$(openssl rand -hex 24)
+LEDGER_APP_PASSWORD=$(openssl rand -hex 24)
+export LEDGER_OWNER_PASSWORD LEDGER_APP_PASSWORD
 export GATEWAY_OWNER_PASSWORD GATEWAY_APP_PASSWORD GATEWAY_OPERATOR_PASSWORD GATEWAY_RELAY_PASSWORD
 export GATEWAY_MASTER_KEY
 export GATEWAY_PORT=0 GATEWAY_COOKIE_SECURE=false
@@ -26,7 +29,7 @@ trap clean_up EXIT
 fail() { echo "smoke test: $1" >&2; exit 1; }
 field() { python3 -c 'import json, sys; print(json.load(sys.stdin)[sys.argv[1]])' "$1"; }
 
-docker compose up --build --detach --wait gateway gateway-relay
+docker compose up --build --detach --wait gateway gateway-relay ledger
 url="http://$(docker compose port gateway 8000)"
 password=$(openssl rand -hex 16)
 docker compose run --rm -T gateway-cli create-user smoke --role user <<<"$password"
@@ -44,9 +47,12 @@ as_bot() { curl --silent --output "$work/body" --write-out '%{http_code}' --head
 [ "$(as_bot "$url/v1/accounts")" = 403 ] || fail "the API key could list Accounts"
 
 # No Venue is connected yet, so no Order can be placed: save an event the way the gateway does.
-docker compose exec -T gateway-db psql -U gateway_owner -d gateway -q -v ON_ERROR_STOP=1 -c "
-  INSERT INTO outbox (event_id, account_id, topic, payload)
-  VALUES (gen_random_uuid(), '$account_id', 'orders', 'smoke')"
+save_event() {
+  docker compose exec -T gateway-db psql -U gateway_owner -d gateway -q -v ON_ERROR_STOP=1 -c "
+    INSERT INTO outbox (event_id, account_id, topic, payload)
+    VALUES (gen_random_uuid(), '$account_id', '$1', '$2')"
+}
+save_event orders smoke
 unpublished() {
   docker compose exec -T gateway-db psql -U gateway_owner -d gateway -qtA -v ON_ERROR_STOP=1 \
     -c 'SELECT count(*) FROM outbox WHERE published_at IS NULL'
@@ -59,5 +65,28 @@ done
 relayed=$(docker compose exec -T redpanda \
   rpk topic consume orders --num 1 --offset start --format '%k %v')
 [ "$relayed" = "$account_id smoke" ] || fail "the bus delivered '$relayed'"
+
+save_event fills "$(python3 - "$account_id" <<'EOF'
+import json, sys, uuid
+print(json.dumps({
+    "event_type": "fill_recorded", "event_id": str(uuid.uuid4()), "account_id": sys.argv[1],
+    "order_id": str(uuid.uuid4()), "symbol": "BTCUSDT", "side": "BUY", "venue": "simulator",
+    "venue_fill_id": "smoke", "price": "60000", "quantity": "0.1", "fee": "6",
+    "fee_asset": "USDT", "filled_at": "2026-01-01T00:00:00Z",
+}))
+EOF
+)"
+holdings() {
+  docker compose exec -T ledger-db psql -U ledger_owner -d ledger -qtA -v ON_ERROR_STOP=1 -c "
+    SELECT string_agg(asset || '=' || total, ' ' ORDER BY asset) FROM (
+      SELECT p.asset, trim_scale(sum(p.amount)) AS total
+      FROM postings p JOIN ledger_accounts a ON a.id = p.ledger_account_id
+      WHERE a.kind = 'holding' AND a.owner_account_id = '$account_id' GROUP BY p.asset) held"
+}
+for _ in $(seq 30); do
+  [ -z "$(holdings)" ] || break
+  sleep 1
+done
+[ "$(holdings)" = "BTC=0.1 USDT=-6006" ] || fail "the Ledger booked '$(holdings)'"
 echo
 echo "smoke test passed"

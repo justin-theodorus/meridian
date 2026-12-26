@@ -9,6 +9,8 @@ from psycopg import AsyncConnection
 from psycopg.rows import DictRow, dict_row
 from psycopg_pool import AsyncConnectionPool
 
+from meridian.postgres import ROLE_ESCAPES_ISOLATION
+
 type Connection = AsyncConnection[DictRow]
 
 
@@ -55,17 +57,7 @@ class GatewayDatabase:
 
     async def _refuse_role_that_escapes_isolation(self) -> None:
         async with self.transaction() as connection:
-            cursor = await connection.execute(
-                """
-                SELECT 1 FROM pg_roles r
-                WHERE r.rolname = current_user AND (
-                    r.rolsuper OR r.rolbypassrls OR EXISTS (
-                        SELECT FROM pg_class c
-                        WHERE c.relnamespace = 'public'::regnamespace
-                          AND c.relkind IN ('r', 'p')
-                          AND pg_has_role(r.oid, c.relowner, 'USAGE')))
-                """
-            )
+            cursor = await connection.execute(ROLE_ESCAPES_ISOLATION)
             if await cursor.fetchone() is not None:
                 raise RuntimeError(
                     "the gateway's database role bypasses row-level security; use gateway_app"

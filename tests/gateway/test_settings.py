@@ -1,7 +1,7 @@
 import pytest
 
+from meridian.environment import MissingSettingError
 from meridian.gateway import GatewaySettings
-from meridian.gateway.settings import MissingSettingError
 
 MASTER_KEY = "0f" * 32
 
