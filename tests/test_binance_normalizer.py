@@ -313,6 +313,75 @@ def test_first_update_beyond_a_fresh_snapshot_is_a_gap() -> None:
     assert normalizer.awaiting_snapshot("BTCUSDT")
 
 
+def test_first_update_after_resuming_past_the_last_received_one_is_a_gap() -> None:
+    normalizer = BinanceNormalizer(resume_after={"BTCUSDT": 100})
+
+    missed = normalizer.on_message(depth_update(111, 114), RECEIVED_NS)
+    resynced = normalizer.on_snapshot("BTCUSDT", snapshot(112), RECEIVED_NS)
+
+    assert missed == (Gap("BTCUSDT", RECEIVED_NS, 101, 110),)
+    assert venue_sequences(resynced) == [("snapshot", 112, 112), ("update", 111, 114)]
+
+
+def test_resuming_without_missing_an_update_needs_a_snapshot_but_is_no_gap() -> None:
+    normalizer = BinanceNormalizer(resume_after={"BTCUSDT": 100})
+
+    held = normalizer.on_message(depth_update(101, 105), RECEIVED_NS)
+
+    assert held == ()
+    assert normalizer.awaiting_snapshot("BTCUSDT")
+
+
+def test_ready_for_a_snapshot_only_while_awaiting_one_with_updates_held() -> None:
+    normalizer = BinanceNormalizer(resume_after={"BTCUSDT": 100})
+
+    before_any_update = normalizer.ready_for_snapshot("BTCUSDT")
+    normalizer.on_message(depth_update(101, 105), RECEIVED_NS)
+    held = normalizer.ready_for_snapshot("BTCUSDT")
+    normalizer.on_snapshot("BTCUSDT", snapshot(103), RECEIVED_NS)
+    synced = normalizer.ready_for_snapshot("BTCUSDT")
+    normalizer.on_message(depth_update(110, 112), RECEIVED_NS)
+    after_gap = normalizer.ready_for_snapshot("BTCUSDT")
+
+    assert (before_any_update, held, synced, after_gap) == (False, True, False, True)
+
+
+@pytest.mark.parametrize("next_first", [150, 201, 250])
+def test_updates_a_snapshot_covers_but_that_never_arrived_are_a_gap(next_first: int) -> None:
+    normalizer = BinanceNormalizer()
+    normalizer.on_message(depth_update(101, 110), RECEIVED_NS)
+    normalizer.on_snapshot("BTCUSDT", snapshot(200), RECEIVED_NS)
+
+    events = normalizer.on_message(depth_update(next_first, 260), RECEIVED_NS)
+
+    assert venue_sequences(events) == [("gap", 111, next_first - 1)]
+    assert normalizer.awaiting_snapshot("BTCUSDT")
+
+
+def test_updates_a_snapshot_covers_that_arrive_late_are_no_gap() -> None:
+    normalizer = BinanceNormalizer()
+    normalizer.on_message(depth_update(101, 110), RECEIVED_NS)
+    normalizer.on_snapshot("BTCUSDT", snapshot(200), RECEIVED_NS)
+
+    late = normalizer.on_message(depth_update(111, 190), RECEIVED_NS)
+    following = normalizer.on_message(depth_update(191, 210), RECEIVED_NS)
+
+    assert late == ()
+    assert venue_sequences(following) == [("update", 191, 210)]
+
+
+def test_updates_held_through_a_long_snapshot_outage_are_bounded() -> None:
+    normalizer = BinanceNormalizer()
+    for sequence in range(1, 5001):
+        normalizer.on_message(depth_update(sequence, sequence), RECEIVED_NS)
+
+    too_old = normalizer.on_snapshot("BTCUSDT", snapshot(1000), RECEIVED_NS)
+    fresh = normalizer.on_snapshot("BTCUSDT", snapshot(4990), RECEIVED_NS)
+
+    assert too_old == ()
+    assert len(fresh) == 11
+
+
 def test_trades_pass_through_while_the_book_awaits_a_snapshot() -> None:
     normalizer = BinanceNormalizer()
 
@@ -340,6 +409,7 @@ def test_symbols_sync_independently() -> None:
     [
         pytest.param("{", id="not-json"),
         pytest.param(b"\xff\xfe", id="not-utf8"),
+        pytest.param("[" * 200_000, id="nested-too-deep"),
         pytest.param("[]", id="not-an-object"),
         pytest.param('{"e": "kline", "s": "BTCUSDT"}', id="unknown-event-type"),
         pytest.param('{"result": null, "id": 1}', id="subscription-response"),
@@ -361,6 +431,11 @@ def test_symbols_sync_independently() -> None:
         pytest.param(trade_with(q="Infinity"), id="trade-size-infinite"),
         pytest.param(trade_with(q="0.00000000"), id="trade-size-zero"),
         pytest.param(trade_with(t=-1), id="trade-id-negative"),
+        pytest.param(trade_with(t=2**64), id="trade-id-too-large"),
+        pytest.param(trade_with(T=2**63), id="trade-time-too-large"),
+        pytest.param(trade_with(p="0.000000001"), id="trade-price-too-precise"),
+        pytest.param(trade_with(p="1e999999999"), id="trade-price-too-large"),
+        pytest.param(trade_with(s="\ud800"), id="trade-symbol-not-text"),
     ],
 )
 def test_malformed_message_raises_binance_message_error(raw: str | bytes) -> None:

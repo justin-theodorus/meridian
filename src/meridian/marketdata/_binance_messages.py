@@ -12,6 +12,14 @@ from meridian.marketdata._events import BookSnapshot, BookUpdate, PriceLevel, Si
 
 _NS_PER_MS = 1_000_000
 
+# What the Tape can hold (see tape_codec), checked here so an update that cannot be recorded is
+# rejected whole and shows up as a Gap. Binance's own values have at most 8 decimal places.
+_MAX_INT = 2**63 - 1
+_MAX_TIME_MS = _MAX_INT // _NS_PER_MS
+_MAX_DECIMAL_PLACES = 8
+_MAX_DECIMAL = Decimal(_MAX_INT).scaleb(-_MAX_DECIMAL_PLACES)
+_MAX_SYMBOL_LENGTH = 50
+
 type _Message = dict[str, object]
 
 
@@ -48,7 +56,7 @@ def _book_update(message: _Message, receive_ts_ns: int) -> BookUpdate:
         raise BinanceMessageError(f"first update ID {first} is after final update ID {last}")
     return BookUpdate(
         symbol=_symbol(message),
-        exchange_ts_ns=_non_negative_int(message, "E") * _NS_PER_MS,
+        exchange_ts_ns=_non_negative_int(message, "E", _MAX_TIME_MS) * _NS_PER_MS,
         receive_ts_ns=receive_ts_ns,
         first_venue_sequence=first,
         last_venue_sequence=last,
@@ -62,7 +70,7 @@ def _trade(message: _Message, receive_ts_ns: int) -> Trade:
         raise BinanceMessageError(f"'m' must be a boolean, got {buyer_is_maker!r}")
     return Trade(
         symbol=_symbol(message),
-        exchange_ts_ns=_non_negative_int(message, "T") * _NS_PER_MS,
+        exchange_ts_ns=_non_negative_int(message, "T", _MAX_TIME_MS) * _NS_PER_MS,
         receive_ts_ns=receive_ts_ns,
         venue_sequence=_non_negative_int(message, "t"),
         # A maker buyer means the seller crossed the spread.
@@ -91,7 +99,7 @@ def _level(entry: object, side: Side) -> PriceLevel:
 def _json(raw: str | bytes) -> object:
     try:
         return json.loads(raw)
-    except ValueError as error:
+    except (ValueError, RecursionError) as error:
         raise BinanceMessageError(f"not valid JSON: {error}") from error
 
 
@@ -107,18 +115,18 @@ def _list(value: object, key: str) -> list[object]:
     return value
 
 
-def _non_negative_int(message: _Message, key: str) -> int:
+def _non_negative_int(message: _Message, key: str, maximum: int = _MAX_INT) -> int:
     value = message.get(key)
     # bool is a subclass of int, so compare the exact type.
-    if type(value) is not int or value < 0:
-        raise BinanceMessageError(f"{key!r} must be a non-negative integer, got {value!r}")
+    if type(value) is not int or not 0 <= value <= maximum:
+        raise BinanceMessageError(f"{key!r} must be an integer from 0 to {maximum}, got {value!r}")
     return value
 
 
 def _symbol(message: _Message) -> str:
     value = message.get("s")
-    if not isinstance(value, str) or not value:
-        raise BinanceMessageError(f"'s' must be a non-empty symbol, got {value!r}")
+    if not isinstance(value, str) or not value.isalnum() or len(value) > _MAX_SYMBOL_LENGTH:
+        raise BinanceMessageError(f"'s' must be a symbol, got {value!r}")
     return value
 
 
@@ -133,6 +141,9 @@ def _decimal(value: object, what: str, *, allow_zero: bool) -> Decimal:
         number = Decimal(value)
     except InvalidOperation as error:
         raise BinanceMessageError(f"{what} {value!r} is not a decimal") from error
-    if not number.is_finite() or number < 0 or (number == 0 and not allow_zero):
+    if not number.is_finite() or not 0 <= number <= _MAX_DECIMAL or (not number and not allow_zero):
         raise BinanceMessageError(f"{what} {value!r} is out of range")
+    exponent = number.as_tuple().exponent
+    if isinstance(exponent, int) and exponent < -_MAX_DECIMAL_PLACES:
+        raise BinanceMessageError(f"{what} {value!r} has over {_MAX_DECIMAL_PLACES} decimal places")
     return number

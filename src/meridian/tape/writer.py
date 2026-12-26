@@ -137,6 +137,11 @@ class TapeWriter:
         return self._next_offset
 
     @property
+    def last_timestamp_ns(self) -> int | None:
+        """Timestamp of the newest record, the earliest the next one may have; None if empty."""
+        return self._last_timestamp_ns
+
+    @property
     def durable_offset(self) -> int:
         """Every record with a Tape offset below this one has been fsynced."""
         return self._durable_offset

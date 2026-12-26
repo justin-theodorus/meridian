@@ -24,9 +24,11 @@ gateway = [
   "sqlalchemy>=2.1",
   "uvicorn>=0.58",
 ]
+recorder = ["httpx>=0.29.0", "websockets>=17.4"]
 dev = [
   { include-group = "cpp" },
   { include-group = "gateway" },
+  { include-group = "recorder" },
   "httpx2>=2.18",
   "mypy>=1.15",
   "nanobind>=2.4",
@@ -51,6 +53,7 @@ cache-keys = [
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["tests"]
 addopts = ["--import-mode=importlib", "--strict-markers"]
 
 [tool.ruff]
