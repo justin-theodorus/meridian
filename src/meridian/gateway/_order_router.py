@@ -15,6 +15,7 @@ from meridian.gateway._order_status import (
     OrderStatus,
     check_transition,
 )
+from meridian.gateway._outbox import record_new_fill, record_order_change
 from meridian.gateway.database import Connection, GatewayDatabase
 from meridian.gateway.venue import (
     CancelReported,
@@ -173,8 +174,8 @@ class OrderRouter:
             if is_acknowledged and order.status is OrderStatus.PENDING_SEND:
                 await _save(connection, ref, order, OrderStatus.ACCEPTED)
                 return OrderStatus.ACCEPTED
-            if is_acknowledged:
-                await _mark_acknowledged(connection, ref)
+            if is_acknowledged and not order.is_acknowledged:
+                await _mark_acknowledged(connection, ref, order)
             return order.status
 
     async def _reject(self, ref: VenueOrderRef, reason: str) -> None:
@@ -270,7 +271,7 @@ async def _record_fill(
         INSERT INTO fills (order_id, account_id, venue, venue_fill_id, price, quantity, fee,
                            fee_asset, filled_at)
         VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
-        ON CONFLICT (venue, venue_fill_id) DO NOTHING
+        ON CONFLICT (venue, venue_fill_id) DO NOTHING RETURNING id
         """,
         (
             order.id,
@@ -284,7 +285,8 @@ async def _record_fill(
             fill.filled_at,
         ),
     )
-    if inserted.rowcount == 0:
+    new_fill = await inserted.fetchone()
+    if new_fill is None:
         recorded = await connection.execute(
             "SELECT 1 FROM fills WHERE venue = %s AND venue_fill_id = %s AND order_id = %s",
             (venue.value, fill.venue_fill_id, order.id),
@@ -300,6 +302,7 @@ async def _record_fill(
     else:
         target = OrderStatus.PARTIALLY_FILLED
     await _save(connection, fill.ref, order, target, filled_quantity=filled_quantity)
+    await record_new_fill(connection, fill.ref.account_id, new_fill["id"])
 
 
 async def _record_end(
@@ -314,14 +317,15 @@ async def _record_end(
         await _save(connection, ref, order, status, reason=reason)
 
 
-async def _mark_acknowledged(connection: Connection, ref: VenueOrderRef) -> None:
+async def _mark_acknowledged(
+    connection: Connection, ref: VenueOrderRef, order: _OrderState
+) -> None:
     await connection.execute(
-        """
-        UPDATE orders SET acknowledged_at = coalesce(acknowledged_at, now())
-        WHERE venue_client_order_id = %s AND account_id = %s
-        """,
-        (ref.venue_client_order_id, ref.account_id),
+        "UPDATE orders SET acknowledged_at = now(), updated_at = now() "
+        "WHERE id = %s AND account_id = %s",
+        (order.id, ref.account_id),
     )
+    await record_order_change(connection, ref.account_id, order.id)
 
 
 async def _save(
@@ -349,3 +353,4 @@ async def _save(
             ref.account_id,
         ),
     )
+    await record_order_change(connection, ref.account_id, order.id)

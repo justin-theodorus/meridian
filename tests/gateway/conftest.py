@@ -18,13 +18,15 @@ from uuid import uuid4
 import psycopg
 import psycopg.sql
 import pytest
+from confluent_kafka import Producer
 from fastapi.testclient import TestClient
 
 from meridian.gateway import GatewaySettings, create_app
 from meridian.gateway.cli import main
 from meridian.gateway.venue import Venue
 
-from .fake_venue import FakeVenue
+from .fake_venue import TIMEOUT_SECONDS, FakeVenue
+from .trader import Trader
 
 ROLES_SQL = Path(__file__).parents[2] / "deploy" / "gateway-db" / "10-roles.sql"
 PASSWORD = "correct horse battery staple"
@@ -49,6 +51,7 @@ class GatewayDatabaseUrls:
     owner: str
     app: str
     operator: str
+    relay: str
 
 
 @dataclass(frozen=True)
@@ -63,6 +66,7 @@ class PostgresCluster:
             owner=self.url("postgres", database),
             app=self.url("gateway_app", database),
             operator=self.url("gateway_operator", database),
+            relay=self.url("gateway_relay", database),
         )
 
 
@@ -84,7 +88,11 @@ def postgres() -> Iterator[PostgresCluster]:
         run(binaries / "pg_ctl", "-D", data, "-o", options, "-l", root / "log", "-w", "start")
         try:
             cluster = PostgresCluster(root)
-            environment |= {"GATEWAY_APP_PASSWORD": "app", "GATEWAY_OPERATOR_PASSWORD": "operator"}
+            environment |= {
+                "GATEWAY_APP_PASSWORD": "app",
+                "GATEWAY_OPERATOR_PASSWORD": "operator",
+                "GATEWAY_RELAY_PASSWORD": "relay",
+            }
             run(
                 binaries / "psql",
                 *("-v", "ON_ERROR_STOP=1", "-f", ROLES_SQL),
@@ -192,3 +200,41 @@ def signed_in(
         return client
 
     return sign_in
+
+
+@pytest.fixture
+def new_trader(signed_in: Callable[[str], TestClient]) -> Callable[[str], Trader]:
+    def new(username: str) -> Trader:
+        client = signed_in(username)
+        account_id = client.post("/v1/accounts", json={"venue": "simulator"}).json()["id"]
+        return Trader(client, account_id)
+
+    return new
+
+
+@pytest.fixture
+def trader(new_trader: Callable[[str], Trader]) -> Trader:
+    return new_trader("justin")
+
+
+@pytest.fixture(scope="session")
+def bus() -> Iterator[str]:
+    """The address of a bus: a real one when given, else the Kafka client's built-in mock broker.
+
+    The mock runs in this process but listens on localhost, so other processes can use it too.
+    """
+    if real := os.environ.get("MERIDIAN_TEST_BUS"):
+        yield real
+        return
+    host = Producer({"bootstrap.servers": "ignored", "test.mock.num.brokers": 1})
+    [broker] = host.list_topics(timeout=TIMEOUT_SECONDS).brokers.values()
+    yield f"{broker.host}:{broker.port}"
+    host.close()
+
+
+@pytest.fixture
+def consumer_database(postgres: PostgresCluster) -> str:
+    """An empty database for a bus consumer, separate from the gateway's (ADR 0002)."""
+    name = f"consumer_{uuid4().hex}"
+    _create_database(postgres, name, template="template1")
+    return postgres.url("postgres", name)

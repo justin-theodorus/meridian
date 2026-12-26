@@ -14,6 +14,7 @@ LIMIT_BUY = {
     "price": "60000",
     "quantity": "1.5",
 }
+MARKET_SELL = {"symbol": "ETHUSDT", "side": "SELL", "type": "MARKET", "quantity": "2"}
 
 
 @dataclass(frozen=True)

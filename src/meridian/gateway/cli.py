@@ -1,8 +1,10 @@
-"""The Operator's command line: migrate the gateway database and create Users."""
+"""The gateway's command line: migrate its database, create Users and relay the outbox."""
 
 import argparse
 import getpass
+import logging
 import re
+import signal
 import sys
 from collections.abc import Sequence
 
@@ -14,6 +16,7 @@ from meridian.gateway._credentials import (
     USERNAME_PATTERN,
     hash_password,
 )
+from meridian.gateway._relay import relay_outbox
 from meridian.gateway._sessions import Role
 from meridian.gateway.migrations import upgrade_to_head
 from meridian.gateway.settings import MissingSettingError, required_env
@@ -36,12 +39,19 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     create.add_argument("username")
     create.add_argument("--role", required=True, choices=[role.value for role in Role])
+    commands.add_parser(
+        "relay",
+        help="publish the outbox to the bus until stopped "
+        "(MERIDIAN_GATEWAY_RELAY_DATABASE_URL, MERIDIAN_KAFKA_BOOTSTRAP_SERVERS)",
+    )
     arguments = parser.parse_args(argv)
 
     try:
         if arguments.command == "migrate":
             upgrade_to_head(required_env("MERIDIAN_GATEWAY_OWNER_DATABASE_URL"))
             print("The gateway database is up to date")
+        elif arguments.command == "relay":
+            relay()
         else:
             create_user(arguments.username, Role(arguments.role))
             print(f"Created {arguments.role} {arguments.username}")
@@ -72,6 +82,15 @@ def create_user(username: str, role: Role) -> None:
             )
     except psycopg.errors.UniqueViolation:
         raise CommandError(f"a User named {username} already exists") from None
+
+
+def relay() -> None:
+    database_url = required_env("MERIDIAN_GATEWAY_RELAY_DATABASE_URL")
+    bootstrap_servers = required_env("MERIDIAN_KAFKA_BOOTSTRAP_SERVERS")
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+    # Without a handler, the first process of a container ignores SIGTERM.
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+    relay_outbox(database_url, bootstrap_servers)
 
 
 def read_password() -> str:

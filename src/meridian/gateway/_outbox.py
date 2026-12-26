@@ -1,0 +1,55 @@
+"""The transactional outbox: bus events saved in the transaction that makes the change.
+
+Call these last in a transaction, after every row lock it takes. They hold a lock on the Account's
+events until it ends, so that one Account's outbox rows are numbered in the order they commit.
+"""
+
+from uuid import UUID, uuid4
+
+from meridian.bus import BusEvent, FillEvent, OrderEvent, Topic, encode_event
+from meridian.gateway.database import Connection
+
+_ACCOUNT_EVENTS_LOCK = 1
+
+
+async def record_order_change(connection: Connection, account_id: UUID, order_id: UUID) -> None:
+    """Announce the Order as it now stands."""
+    cursor = await connection.execute(
+        """
+        SELECT id AS order_id, account_id, symbol, side, type, time_in_force, price, quantity,
+               filled_quantity, status, reason, acknowledged_at, created_at, updated_at
+        FROM orders WHERE id = %s AND account_id = %s
+        """,
+        (order_id, account_id),
+    )
+    row = await cursor.fetchone()
+    if row is None:
+        raise RuntimeError(f"the changed Order {order_id} was not found")
+    await _append(connection, Topic.ORDERS, OrderEvent(event_id=uuid4(), **row))
+
+
+async def record_new_fill(connection: Connection, account_id: UUID, fill_id: UUID) -> None:
+    cursor = await connection.execute(
+        """
+        SELECT f.order_id, f.account_id, o.symbol, o.side, f.venue, f.venue_fill_id, f.price,
+               f.quantity, f.fee, f.fee_asset, f.filled_at
+        FROM fills f JOIN orders o ON o.id = f.order_id
+        WHERE f.id = %s AND f.account_id = %s
+        """,
+        (fill_id, account_id),
+    )
+    row = await cursor.fetchone()
+    if row is None:
+        raise RuntimeError(f"the new fill {fill_id} was not found")
+    await _append(connection, Topic.FILLS, FillEvent(event_id=uuid4(), **row))
+
+
+async def _append(connection: Connection, topic: Topic, event: BusEvent) -> None:
+    await connection.execute(
+        "SELECT pg_advisory_xact_lock(%s, hashtext(%s))",
+        (_ACCOUNT_EVENTS_LOCK, str(event.account_id)),
+    )
+    await connection.execute(
+        "INSERT INTO outbox (event_id, account_id, topic, payload) VALUES (%s, %s, %s, %s)",
+        (event.event_id, event.account_id, topic.value, encode_event(event)),
+    )

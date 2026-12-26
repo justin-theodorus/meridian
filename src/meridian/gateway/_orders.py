@@ -30,6 +30,7 @@ from pydantic import (
 from meridian.gateway._dependencies import Caller, Database
 from meridian.gateway._order_router import OrderRouter
 from meridian.gateway._order_status import OrderStatus, check_transition
+from meridian.gateway._outbox import record_order_change
 from meridian.gateway.database import AccountNotFoundError, Connection
 from meridian.gateway.venue import (
     OrderType,
@@ -155,6 +156,7 @@ async def submit_order(
             return await _original_answer(connection, account_id, idempotency_key, body)
         # Raising rolls the insert back, so the Idempotency key stays unused.
         order_router.require_connected(venue)
+        await record_order_change(connection, account_id, order.id)
     background.add_task(
         order_router.send,
         venue,
@@ -240,6 +242,7 @@ async def cancel_order(
             (OrderStatus.PENDING_CANCEL.value, order_id, account_id),
         )
         canceling = await cursor.fetchone()
+        await record_order_change(connection, account_id, order_id)
     if canceling is None:
         raise RuntimeError("the updated Order was not returned")
     background.add_task(order_router.cancel, venue, _venue_ref(account_id, order_id))

@@ -23,24 +23,7 @@ from meridian.gateway.venue import (
 
 from .conftest import PASSWORD, GatewayDatabaseUrls
 from .fake_venue import TIMEOUT_SECONDS, FakeVenue
-from .trader import LIMIT_BUY, Trader
-
-MARKET_SELL = {"symbol": "ETHUSDT", "side": "SELL", "type": "MARKET", "quantity": "2"}
-
-
-@pytest.fixture
-def new_trader(signed_in: Callable[[str], TestClient]) -> Callable[[str], Trader]:
-    def new(username: str) -> Trader:
-        client = signed_in(username)
-        account_id = client.post("/v1/accounts", json={"venue": "simulator"}).json()["id"]
-        return Trader(client, account_id)
-
-    return new
-
-
-@pytest.fixture
-def trader(new_trader: Callable[[str], Trader]) -> Trader:
-    return new_trader("justin")
+from .trader import LIMIT_BUY, MARKET_SELL, Trader
 
 
 def test_submit_saves_the_order_and_places_it_at_the_venue(
