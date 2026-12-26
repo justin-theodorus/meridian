@@ -395,6 +395,34 @@ def test_cancel_the_venue_did_not_get_is_asked_for_again(
         assert trader.progress(ref) == ("CANCELED", "0")
 
 
+def test_order_that_never_reached_the_venue_ends_without_a_restart(
+    set_switch: Callable[[str], dict[str, Any]], trader: Trader, fake_venue: FakeVenue
+) -> None:
+    fake_venue.next_submit_error = ConnectionError("venue unreachable")
+    lost = trader.place()
+    assert trader.progress(lost) == ("PENDING_SEND", "0")
+
+    set_switch("engage")
+
+    assert trader.progress(lost) == ("CANCELED", "0")
+    assert fake_venue.placed == []
+    assert len(fake_venue.submitted) == 1
+
+
+def test_order_that_reached_the_venue_without_an_answer_is_canceled_there(
+    set_switch: Callable[[str], dict[str, Any]], trader: Trader, fake_venue: FakeVenue
+) -> None:
+    fake_venue.next_submit_error = ConnectionError("connection lost")
+    lost = trader.place()
+    fake_venue.place(fake_venue.submitted[0])
+
+    set_switch("engage")
+
+    assert trader.progress(lost) == ("PENDING_CANCEL", "0")
+    assert fake_venue.cancel_requests == [lost]
+    assert len(fake_venue.submitted) == 1
+
+
 def test_gateway_killed_after_engaging_cancels_the_rest_at_its_restart(
     run_gateway: RunGateway,
     fake_venue: FakeVenue,

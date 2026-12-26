@@ -23,7 +23,8 @@ from meridian.gateway._credentials import (
     SignInThrottle,
     TooManySignInsError,
 )
-from meridian.gateway._kill_switch import KillSwitchEngagedError, OpenOrderCanceler
+from meridian.gateway._kill_switch import OpenOrderCanceler
+from meridian.gateway._kill_switch_state import KillSwitchEngagedError
 from meridian.gateway._ledger_client import LedgerClient, LedgerUnavailableError
 from meridian.gateway._order_router import OrderRouter, VenueNotConnectedError
 from meridian.gateway._order_status import IllegalTransitionError

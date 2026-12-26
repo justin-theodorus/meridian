@@ -26,7 +26,7 @@ from pydantic import (
 from meridian.gateway._amounts import Amount, PositiveAmount
 from meridian.gateway._dependencies import Caller, Database
 from meridian.gateway._exposure import lock_exposure, save_exposure
-from meridian.gateway._kill_switch import hold_kill_switches, require_released
+from meridian.gateway._kill_switch_state import hold_kill_switches, require_released
 from meridian.gateway._order_router import OrderRouter
 from meridian.gateway._order_status import OrderStatus, check_transition
 from meridian.gateway._outbox import record_order_change
