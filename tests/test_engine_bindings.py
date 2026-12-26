@@ -1,0 +1,216 @@
+"""The engine called from Python, checked against a trace the C++ tests wrote."""
+
+import sys
+from collections.abc import Callable
+from pathlib import Path
+
+import pytest
+
+from meridian.engine import (
+    BookSnapshot,
+    BookUpdate,
+    Command,
+    Engine,
+    Event,
+    FillId,
+    OrderAccepted,
+    OrderFilled,
+    PriceLevel,
+    Side,
+    SubmitOrder,
+    Trade,
+)
+
+# Written by cpp/tests/engine_trace_test.cpp, which documents the format and how to update it.
+TRACE = Path(__file__).parent / "engine_trace.txt"
+
+
+def _submit(offset: int, side: Side, price: int, quantity: int, symbol: str = "BTCUSDT") -> Command:
+    return Command(offset, SubmitOrder(symbol=symbol, side=side, price=price, quantity=quantity))
+
+
+def _parse_submit(offset: str, symbol: str, side: str, price: str, quantity: str) -> Command:
+    return _submit(int(offset), Side[side], int(price), int(quantity), symbol)
+
+
+def _parse_levels(levels: tuple[str, ...]) -> list[PriceLevel]:
+    fields = [level.split(":") for level in levels]
+    return [
+        PriceLevel(side=Side[side], price=int(price), size=int(size))
+        for side, price, size in fields
+    ]
+
+
+def _parse_snapshot(offset: str, symbol: str, *levels: str) -> Command:
+    return Command(int(offset), BookSnapshot(symbol=symbol, levels=_parse_levels(levels)))
+
+
+def _parse_update(offset: str, symbol: str, *levels: str) -> Command:
+    return Command(int(offset), BookUpdate(symbol=symbol, levels=_parse_levels(levels)))
+
+
+def _parse_trade(offset: str, symbol: str, aggressor: str, price: str, size: str) -> Command:
+    trade = Trade(symbol=symbol, aggressor=Side[aggressor], price=int(price), size=int(size))
+    return Command(int(offset), trade)
+
+
+COMMAND_PARSERS: dict[str, Callable[..., Command]] = {
+    "submit": _parse_submit,
+    "snapshot": _parse_snapshot,
+    "update": _parse_update,
+    "trade": _parse_trade,
+}
+
+
+def _format_event(event: Event) -> str:
+    match event:
+        case OrderAccepted():
+            return (
+                f"accepted {event.order_id} {event.symbol} {event.side.name} "
+                f"{event.price} {event.quantity}"
+            )
+        case OrderFilled():
+            return (
+                f"filled {event.fill_id.tape_offset} {event.fill_id.index} {event.order_id} "
+                f"{event.symbol} {event.side.name} {event.price} {event.quantity} "
+                f"{event.remaining}"
+            )
+
+
+def test_python_gets_the_events_and_output_hash_cpp_gets_for_the_same_commands() -> None:
+    expected = TRACE.read_text().splitlines()
+    engine = Engine()
+
+    actual = []
+    for line in expected:
+        kind, *fields = line.split()
+        if kind in COMMAND_PARSERS:
+            actual.append(line)
+            actual.extend(map(_format_event, engine.process(COMMAND_PARSERS[kind](*fields))))
+    actual.append(f"hash {engine.output_hash:016x}")
+
+    assert actual == expected
+
+
+def test_a_batch_stays_readable_after_later_commands_and_the_engine_are_gone() -> None:
+    engine = Engine()
+    engine.process(_submit(1, Side.SELL, 100, 5))
+    batch = engine.process(_submit(2, Side.BUY, 100, 5))
+    engine.process(_submit(3, Side.BUY, 90, 1))
+    del engine
+
+    accepted, buy_fill, sell_fill = batch
+    del batch
+
+    assert isinstance(accepted, OrderAccepted)
+    assert accepted.order_id == 2
+    assert isinstance(buy_fill, OrderFilled)
+    assert buy_fill.fill_id == FillId(2, 0)
+    assert isinstance(sell_fill, OrderFilled)
+    assert sell_fill.fill_id == FillId(2, 1)
+    assert sell_fill.order_id == 1
+
+
+def test_a_batch_is_indexed_like_a_sequence() -> None:
+    engine = Engine()
+    engine.process(_submit(1, Side.SELL, 100, 5))
+    batch = engine.process(_submit(2, Side.BUY, 100, 5))
+
+    assert len(batch) == 3
+    assert [batch[0], batch[1], batch[2]] == list(batch)
+    assert batch[-1] == batch[2]
+    for index in (3, -4):
+        with pytest.raises(IndexError):
+            batch[index]
+
+
+def test_unread_events_leave_no_python_objects() -> None:
+    resting_orders = 1_000
+    engine = Engine()
+    for offset in range(resting_orders):
+        engine.process(_submit(offset, Side.SELL, 100, 1))
+    sweep = _submit(resting_orders, Side.BUY, 100, resting_orders)
+
+    before = sys.getallocatedblocks()
+    batch = engine.process(sweep)
+    created = sys.getallocatedblocks() - before
+
+    assert len(batch) == 1 + 2 * resting_orders
+    # The batch itself, not one object per event.
+    assert created < 20
+
+
+def test_equal_events_compare_equal_and_fill_ids_can_be_deduplicated() -> None:
+    def fills() -> list[Event]:
+        engine = Engine()
+        engine.process(_submit(1, Side.SELL, 100, 5))
+        return list(engine.process(_submit(2, Side.BUY, 100, 5)))
+
+    first, second = fills(), fills()
+
+    assert first == second
+    assert len(set(first + second)) == 3
+    ids = {event.fill_id for event in first + second if isinstance(event, OrderFilled)}
+    assert ids == {FillId(2, 0), FillId(2, 1)}
+    assert FillId(2, 0) != (2, 0)
+
+
+def test_commands_and_events_are_readable_but_not_writable() -> None:
+    command = _submit(7, Side.SELL, 100, 5)
+    (accepted,) = Engine().process(command)
+
+    assert command.tape_offset == 7
+    assert isinstance(command.action, SubmitOrder)
+    assert command.action.symbol == "BTCUSDT"
+    assert command.action.side is Side.SELL
+    assert command.action.price == 100
+    assert command.action.quantity == 5
+    assert repr(accepted) == (
+        "OrderAccepted(order_id=7, symbol='BTCUSDT', side=Side.SELL, price=100, quantity=5)"
+    )
+    with pytest.raises(AttributeError):
+        accepted.price = 1  # type: ignore[misc]
+
+
+def test_market_commands_are_readable() -> None:
+    levels = [
+        PriceLevel(side=Side.BUY, price=100, size=5),
+        PriceLevel(side=Side.SELL, price=101, size=0),
+    ]
+    trade = Command(1, Trade(symbol="BTCUSDT", aggressor=Side.SELL, price=100, size=2)).action
+
+    assert isinstance(trade, Trade)
+    assert (trade.symbol, trade.aggressor, trade.price, trade.size) == (
+        "BTCUSDT",
+        Side.SELL,
+        100,
+        2,
+    )
+    for message_type in (BookSnapshot, BookUpdate):
+        action = Command(1, message_type(symbol="BTCUSDT", levels=levels)).action
+        assert isinstance(action, message_type)
+        assert action.symbol == "BTCUSDT"
+        assert [(level.side, level.price, level.size) for level in action.levels] == [
+            (Side.BUY, 100, 5),
+            (Side.SELL, 101, 0),
+        ]
+
+
+def test_a_refused_command_raises_and_leaves_the_engine_unchanged() -> None:
+    engine = Engine()
+    engine.process(_submit(5, Side.SELL, 100, 5))
+    output_hash = engine.output_hash
+
+    with pytest.raises(ValueError, match="Tape offset 5 does not follow 5"):
+        engine.process(_submit(5, Side.BUY, 100, 5))
+    with pytest.raises(ValueError, match="price must be positive"):
+        engine.process(_submit(6, Side.BUY, 0, 5))
+
+    assert engine.output_hash == output_hash
+    assert len(engine.process(_submit(6, Side.BUY, 100, 5))) == 3
+
+
+@pytest.mark.parametrize("price", [2**63, 1.5, "100"])
+def test_prices_that_are_not_64_bit_integers_are_refused(price: object) -> None:
+    with pytest.raises(TypeError):
+        SubmitOrder(symbol="BTCUSDT", side=Side.BUY, price=price, quantity=1)  # type: ignore[arg-type]

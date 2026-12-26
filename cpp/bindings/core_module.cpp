@@ -12,6 +12,7 @@
 #include <stdexcept>
 #include <tuple>
 
+#include "engine_bindings.hpp"
 #include "meridian/core.hpp"
 #include "meridian/tape/reader.hpp"
 
@@ -90,4 +91,6 @@ NB_MODULE(_core, m) {
             "__iter__", [](TapeReader& self) -> TapeReader& { return self; },
             nb::rv_policy::reference)
         .def("__next__", &next_record);
+
+    meridian::bindings::bind_engine(m);
 }

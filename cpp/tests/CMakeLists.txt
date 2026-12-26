@@ -13,7 +13,10 @@ add_executable(meridian_tests
   core_test.cpp
   engine_market_test.cpp
   engine_test.cpp
+  engine_trace_test.cpp
   tape_files.cpp
   tape_reader_test.cpp)
 target_link_libraries(meridian_tests PRIVATE meridian_core meridian_warnings ZLIB::ZLIB GTest::gmock GTest::gtest_main)
+target_compile_definitions(meridian_tests PRIVATE
+  MERIDIAN_ENGINE_TRACE="${PROJECT_SOURCE_DIR}/tests/engine_trace.txt")
 gtest_discover_tests(meridian_tests)
