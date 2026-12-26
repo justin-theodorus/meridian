@@ -232,6 +232,8 @@ def test_requests_never_go_through_a_proxy_from_the_environment(
         async with running(tmp_path / "tape") as session:
             for name in ("HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"):
                 monkeypatch.setenv(name, "http://127.0.0.1:9")  # Nothing listens there.
+            for name in ("NO_PROXY", "no_proxy"):
+                monkeypatch.delenv(name, raising=False)
             async with SimulatorVenue(str(session.http.base_url)) as venue:
                 await venue.submit(limit(ALICE, "buy", Side.BUY, "50"))
 

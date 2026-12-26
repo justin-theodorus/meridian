@@ -196,8 +196,8 @@ services:
       gateway-migrate: { condition: service_completed_successfully }
 
 volumes:
-  # Remove and restore these two together. A new Tape gives out fill IDs again that the gateway
-  # already has, and it would drop the new fills as repeats.
+  # Remove and restore gateway-db and simulator together. A new Tape gives out fill IDs again that
+  # the gateway already has, and it would drop the new fills as repeats.
   gateway-db:
   simulator:
 

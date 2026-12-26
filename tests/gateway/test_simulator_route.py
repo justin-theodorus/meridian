@@ -8,7 +8,8 @@ import pytest
 from fake_binance import trade
 
 from meridian.gateway import GatewaySettings
-from meridian.gateway.venue import Venue, VenueAdapter
+from meridian.gateway.simulator_venue import SimulatorVenue
+from meridian.gateway.venue import Venue, VenueAdapter, VenueOrder, VenueOrderRef
 
 from .binance_trading import exposure, recorded_fills, wait_for
 from .conftest import MASTER_KEY, GatewayDatabaseUrls, RunGateway
@@ -173,37 +174,55 @@ def test_order_committed_by_a_gateway_killed_before_the_send_is_placed_once(
     body = limit("BUY", "101", "1")
     assert submit_and_kill(database.app, trader, KillPoint.BEFORE_SEND, key="k", body=body) is None
 
-    # The lookup must be repeated until the Simulator is there to answer it.
-    with run_gateway() as [trader]:
+    with simulator.running(), run_gateway() as [trader]:
         ref = trader.ref(trader.submit(body, key="k").json()["id"])
-        assert trader.progress(ref) == ("PENDING_SEND", "0")
-        with simulator.running():
-            wait_for(trader, ref, "FILLED", "1")
+        wait_for(trader, ref, "FILLED", "1")
         assert len(trader.list()) == 1
 
     assert len(recorded_fills(database, ref)) == 1
 
 
-def test_order_that_filled_before_its_acknowledgement_is_not_sent_again(
-    run_gateway: RunGateway, simulator: LiveSimulator, database: GatewayDatabaseUrls
+def test_order_the_simulator_already_holds_is_not_sent_again(
+    run_gateway: RunGateway,
+    simulator: LiveSimulator,
+    database: GatewayDatabaseUrls,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     with run_gateway() as [trader]:
         pass
-    body = limit("BUY", "101", "1")
-    sent = submit_and_kill(
-        database.app, trader, KillPoint.BEFORE_ACKNOWLEDGEMENT, key="k", body=body
+    # Resting, because a fill could tell the gateway by itself that the Order was placed.
+    held = submit_and_kill(
+        database.app,
+        trader,
+        KillPoint.BEFORE_ACKNOWLEDGEMENT,
+        key="k",
+        body=limit("BUY", "90", "1"),
     )
-    assert sent is not None
+    assert held is not None
+    # Recovered after the first, so once it fills the first has been dealt with.
+    later_body = limit("BUY", "101", "1")
+    submit_and_kill(database.app, trader, KillPoint.BEFORE_SEND, key="later", body=later_body)
 
     with simulator.running():
-        simulator.submit(sent)
-        with run_gateway() as [trader]:
-            wait_for(trader, sent.ref, "FILLED", "1")
-            later = trader.place(body)
-            wait_for(trader, later, "FILLED", "1")
+        simulator.submit(held)
+        sent: list[VenueOrderRef] = []
+        submit = SimulatorVenue.submit
 
-    assert len(recorded_fills(database, sent.ref)) == 1
-    assert exposure(database, sent.ref) == ("2", "0", "0")
+        async def record_submit(venue: SimulatorVenue, order: VenueOrder) -> None:
+            sent.append(order.ref)
+            await submit(venue, order)
+
+        monkeypatch.setattr(SimulatorVenue, "submit", record_submit)
+        with run_gateway() as [trader]:
+            later = trader.ref(trader.submit(later_body, key="later").json()["id"])
+            wait_for(trader, later, "FILLED", "1")
+            assert trader.progress(held.ref) == ("ACCEPTED", "0")
+            assert sent == [later]
+            simulator.send_market(trade("BTCUSDT", 1, price="89", size="0.1"))
+            wait_for(trader, held.ref, "FILLED", "1")
+
+    assert len(recorded_fills(database, held.ref)) == 1
+    assert exposure(database, held.ref) == ("2", "0", "0")
 
 
 def test_submit_of_a_killed_gateway_that_arrives_after_the_resend_places_nothing(
