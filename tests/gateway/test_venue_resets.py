@@ -3,6 +3,8 @@
 import asyncio
 import time
 from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from typing import Any
 from uuid import UUID
 
@@ -10,9 +12,10 @@ import psycopg
 import pytest
 
 from meridian.gateway._account_reader import AccountReader
+from meridian.gateway._exposure import Exposure, trading_day_of
 from meridian.gateway._reset_detection import find_reset
 from meridian.gateway.binance_testnet import BinanceTestnet
-from meridian.gateway.venue import ResetReported, VenueCredentials, VenueOrderRef
+from meridian.gateway.venue import ResetReported, Side, Symbol, VenueCredentials, VenueOrderRef
 
 from .binance_trading import (
     RunGateway,
@@ -410,3 +413,25 @@ def test_reset_after_part_of_an_overnight_position_was_closed_keeps_the_loss_of_
         assert trader.submit().json()["status"] == "PENDING_SEND"
         trader.set_limits(daily_loss_limit="1000")
         assert trader.submit().json()["status"] == "REJECTED"
+
+
+def test_reset_does_not_change_the_daily_loss_of_an_overnight_position_traded_today() -> None:
+    marks = FakeMarks()
+    marks.set_opening("BTCUSDT", "190")
+    marks.set("BTCUSDT", "180")
+    now = datetime.now(UTC)
+    today = trading_day_of(now)
+    one, zero = Decimal(1), Decimal(0)
+    unused = Exposure(Symbol.BTCUSDT, zero, zero, zero, zero, zero, None, None, zero, zero)
+    overnight = unused.with_fill(Side.BUY, Decimal(100), one, now - timedelta(days=1))
+    traded = overnight.with_fill(Side.BUY, Decimal(200), one, now).with_fill(
+        Side.SELL, Decimal(180), one, now
+    )
+
+    for held, daily_pnl in ((overnight, -10), (traded, -30)):
+        assert held.daily_pnl(today, marks) == daily_pnl
+        wiped = held.after_venue_reset(today, marks)
+        assert wiped.position_qty == 0
+        marks.set("BTCUSDT", "500")
+        assert wiped.daily_pnl(today, marks) == daily_pnl
+        marks.set("BTCUSDT", "180")

@@ -66,11 +66,12 @@ def create_app(
     adapters: dict[Venue, VenueAdapter] = {Venue.BINANCE_TESTNET: binance_route}
     if simulator is not None:
         adapters[Venue.SIMULATOR] = simulator
-    order_router = OrderRouter(database, {**adapters, **(venues or {})})
-    open_order_canceler = OpenOrderCanceler(database, order_router)
     ledger = LedgerClient(settings.ledger_url)
     bus = settings.kafka_bootstrap_servers
     tick_feed = None if bus is None else TickFeed(bus)
+    marks = mark_source or tick_feed or NoMarks()
+    order_router = OrderRouter(database, {**adapters, **(venues or {})}, marks)
+    open_order_canceler = OpenOrderCanceler(database, order_router)
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
@@ -96,7 +97,7 @@ def create_app(
     app.state.ledger = ledger
     app.state.credential_vault = vault
     app.state.binance_testnet = binance_testnet
-    app.state.mark_source = mark_source or tick_feed or NoMarks()
+    app.state.mark_source = marks
     app.state.tick_feed = tick_feed
     app.state.password_verifier = PasswordVerifier()
     app.state.sign_in_throttle = SignInThrottle()

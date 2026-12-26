@@ -2,10 +2,13 @@
 
 import asyncio
 from collections.abc import Callable, Coroutine, Iterator
+from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
+from confluent_kafka import KafkaError, Producer
 from fake_binance import depth_update, trade
 from message_bus import mock_bus
 from simulator_session import ALICE, fills, limit, running
@@ -13,7 +16,9 @@ from tick_bus import reading_ticks
 
 from meridian.bus import TickTrade
 from meridian.gateway.venue import Side
+from meridian.simulator.core import Simulator
 from meridian.simulator.service import SimulatorConfig
+from meridian.simulator.ticks import Ticker, _publish
 
 
 @pytest.fixture
@@ -133,3 +138,19 @@ def test_bus_address_comes_from_the_environment(tmp_path: Path) -> None:
     assert SimulatorConfig.from_env(env).kafka_bootstrap_servers is None
     with_bus = SimulatorConfig.from_env({**env, "MERIDIAN_KAFKA_BOOTSTRAP_SERVERS": "bus:9092"})
     assert with_bus.kafka_bootstrap_servers == "bus:9092"
+
+
+def test_top_of_a_lost_tick_is_stated_again() -> None:
+    simulator = Mock(spec=Simulator)
+    simulator.top_of_book.return_value = None
+    simulator.take_trades.return_value = []
+    producer = Mock(spec=Producer)
+    ticker = Ticker(simulator, ["BTCUSDT"])
+
+    [lost] = ticker.take(datetime.now(UTC))
+    _publish(producer, ticker, lost)
+    assert ticker.take(datetime.now(UTC)) == []
+    producer.produce.call_args.kwargs["on_delivery"](KafkaError(KafkaError.UNKNOWN), Mock())
+
+    [again] = ticker.take(datetime.now(UTC))
+    assert (again.bid, again.ask) == (lost.bid, lost.ask)

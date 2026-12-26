@@ -5,12 +5,15 @@ top of the book, and has the trades since the symbol's last message. The first o
 top of the book as it is, without trades. Messages come only when something changes.
 
 The market is the one the live Simulator matches against. `bid`, `ask` and `mid` are null while the
-Simulator has no current book. Ticks missed while disconnected are not sent again.
+Simulator has no current book. While it is stopped nothing comes, so judge the age of a price by
+`published_at`. A tick can be lost, with its trades, while the bus is away. Ticks
+missed while disconnected are not sent again.
 """
 
 import asyncio
 import logging
 from datetime import datetime
+from functools import lru_cache
 from typing import Annotated, Literal, cast
 from uuid import UUID
 
@@ -135,5 +138,7 @@ async def _send_ticks(
         await websocket.send_text(_message(tick))
 
 
+# Every stream of a symbol gets the same text.
+@lru_cache(maxsize=32)
 def _message(tick: Tick) -> str:
     return TickMessage.model_validate(tick).model_dump_json()

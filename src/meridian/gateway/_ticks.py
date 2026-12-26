@@ -16,7 +16,7 @@ from datetime import UTC, date, datetime
 from decimal import Decimal
 from uuid import UUID
 
-from confluent_kafka import Consumer, KafkaError, KafkaException, Message, TopicPartition
+from confluent_kafka import Consumer, KafkaException, Message, TopicPartition
 from pydantic import ValidationError
 
 from meridian.bus import Tick, Topic, decode_tick
@@ -28,11 +28,17 @@ LOOK_BACK = 2000
 MAX_WAITING_TICKS = 1000
 """How far a subscriber may fall behind, a minute or so, before it is cut off."""
 RETRY_SECONDS = 1.0
+START_SECONDS = 5.0
+"""How long a gateway waits for the first Mids before it takes Orders without them."""
 _POLL_SECONDS = 0.2
 # Inside the 10 seconds Docker gives a stopping gateway.
 _REQUEST_SECONDS = 5.0
 
 logger = logging.getLogger(__name__)
+
+
+class _CatchUpError(Exception):
+    """The bus stopped answering, or the gateway is stopping."""
 
 
 class FellBehindError(Exception):
@@ -78,6 +84,7 @@ class TickFeed:
         self._subscriptions: defaultdict[UUID, set[TickSubscription]] = defaultdict(set)
         self._next_offsets: dict[int, int] = {}
         """Per partition, once it has been caught up with."""
+        self._has_caught_up = asyncio.Event()
 
     # MarkSource
 
@@ -130,6 +137,12 @@ class TickFeed:
         )
         thread.start()
         try:
+            # An Order checked before would be marked at the last fill price, hiding a loss.
+            try:
+                async with asyncio.timeout(START_SECONDS):
+                    await self._has_caught_up.wait()
+            except TimeoutError:
+                logger.warning("Starting without ticks, because the bus does not answer")
             yield
         finally:
             stopping.set()
@@ -139,7 +152,7 @@ class TickFeed:
         while not stopping.is_set():
             try:
                 self._follow_until_failure(loop, stopping)
-            except KafkaException as error:
+            except (KafkaException, _CatchUpError) as error:
                 logger.warning("Cannot follow the ticks on the bus; trying again: %s", error)
                 stopping.wait(RETRY_SECONDS)
             except Exception:
@@ -164,7 +177,7 @@ class TickFeed:
             caught_up: dict[int, int] = {}
             for partition in partitions:
                 if partition not in self._next_offsets:
-                    ticks, caught_up[partition] = _catch_up(consumer, partition)
+                    ticks, caught_up[partition] = _catch_up(consumer, partition, stopping)
                     missed += ticks
             if caught_up:
                 self._next_offsets.update(caught_up)
@@ -176,9 +189,9 @@ class TickFeed:
                 if message is None:
                     continue
                 tick = _tick_in(message)
-                read, offset = message.partition(), message.offset()
-                if read is not None and offset is not None:
-                    self._next_offsets[read] = offset + 1
+                source, offset = message.partition(), message.offset()
+                if source is not None and offset is not None:
+                    self._next_offsets[source] = offset + 1
                 if tick is not None:
                     loop.call_soon_threadsafe(self._relay, tick)
         finally:
@@ -188,6 +201,7 @@ class TickFeed:
         for tick in missed:
             self._record(tick)
         self._offer_books(self._all_subscriptions())
+        self._has_caught_up.set()
 
     def _relay(self, tick: Tick) -> None:
         symbol = self._record(tick)
@@ -209,7 +223,9 @@ class TickFeed:
         return [each for owned in self._subscriptions.values() for each in owned]
 
 
-def _catch_up(consumer: Consumer, partition: int) -> tuple[list[Tick], int]:
+def _catch_up(
+    consumer: Consumer, partition: int, stopping: threading.Event
+) -> tuple[list[Tick], int]:
     """The last ticks before 00:00 and before now, and the offset to go on from."""
     midnight = start_of_trading_day(datetime.now(UTC))
     [found] = consumer.offsets_for_times(
@@ -227,7 +243,7 @@ def _catch_up(consumer: Consumer, partition: int) -> tuple[list[Tick], int]:
     ):
         if start < end:
             consumer.assign([_at(partition, start)])
-            found_ticks = (_tick_in(message) for message in _read_until(consumer, end))
+            found_ticks = (_tick_in(message) for message in _read_until(consumer, end, stopping))
             ticks += [tick for tick in found_ticks if tick is not None]
     return ticks, high
 
@@ -258,14 +274,14 @@ def _partitions(consumer: Consumer) -> list[int]:
     return sorted(topic.partitions)
 
 
-def _read_until(consumer: Consumer, end: int) -> Iterator[Message]:
+def _read_until(consumer: Consumer, end: int, stopping: threading.Event) -> Iterator[Message]:
     """The messages of the one assigned partition up to but excluding the offset `end`."""
     deadline = time.monotonic() + _REQUEST_SECONDS
-    while True:
+    while not stopping.is_set():
         message = consumer.poll(_POLL_SECONDS)
         if message is None:
             if time.monotonic() >= deadline:
-                raise KafkaException(KafkaError(KafkaError._TIMED_OUT))
+                raise _CatchUpError("no tick came in time")
             continue
         offset = message.offset()
         if offset is not None and offset >= end:
@@ -274,3 +290,4 @@ def _read_until(consumer: Consumer, end: int) -> Iterator[Message]:
         deadline = time.monotonic() + _REQUEST_SECONDS
         if offset == end - 1:
             return
+    raise _CatchUpError("stopping")

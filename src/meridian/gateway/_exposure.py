@@ -110,21 +110,29 @@ class Exposure:
             opening_average_cost=opening.average_cost,
         )
 
-    def after_venue_reset(self) -> "Exposure":
+    def after_venue_reset(self, today: date, marks: MarkSource) -> "Exposure":
         """Without a position, as when the Account was opened with a Venue grant.
 
-        Open Orders end one by one. What was realized today stays, because a Venue reset neither
-        starts a new Trading day nor lifts the Daily loss limit. So does the part of the opening
-        position that was closed to realize it, which it is measured from.
+        Open Orders end one by one. The wiped position counts as closed at the Mid, so that a Venue
+        reset does not change the Daily loss, and neither lifts nor triggers its limit.
         """
-        held, opening = self.position_qty, self.opening_position_qty
-        wiped = min(abs(held), abs(opening)) if held * opening > 0 else _ZERO
+        has_traded = self._has_traded_since(today)
+        opening = self._opening if has_traded else self._position
+        with localcontext(prec=EXACT_PRECISION):
+            realized = self.realized_pnl(today) + self.unrealized_pnl(marks.mid(self.symbol))
         return replace(
             self,
             position_qty=_ZERO,
             average_cost=_ZERO,
-            opening_position_qty=opening - wiped.copy_sign(opening),
+            realized_pnl_today=realized,
+            trading_day=self.trading_day if has_traded else today,
+            opening_position_qty=opening.quantity,
+            opening_average_cost=opening.average_cost,
         )
+
+    def _has_traded_since(self, today: date) -> bool:
+        # A Venue's clock may be slightly ahead, so its fills can already carry the next day.
+        return self.trading_day is not None and self.trading_day >= today
 
     @property
     def _position(self) -> _Holding:
@@ -142,8 +150,7 @@ class Exposure:
         open or was closed today. While that Mid is not known, it counts from Average cost.
         """
         # Without a fill today, the day began with the position as it is.
-        has_traded = self.trading_day is not None and self.trading_day >= today
-        opening = self._opening if has_traded else self._position
+        opening = self._opening if self._has_traded_since(today) else self._position
         with localcontext(prec=EXACT_PRECISION):
             return (
                 self.realized_pnl(today)
@@ -152,10 +159,7 @@ class Exposure:
             )
 
     def realized_pnl(self, today: date) -> Decimal:
-        # A Venue's clock may be slightly ahead, so its fills can already carry the next day.
-        if self.trading_day is not None and self.trading_day >= today:
-            return self.realized_pnl_today
-        return _ZERO
+        return self.realized_pnl_today if self._has_traded_since(today) else _ZERO
 
     def unrealized_pnl(self, mid: Decimal | None) -> Decimal:
         """Against Average cost, whenever the position was opened."""

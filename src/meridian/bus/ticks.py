@@ -13,16 +13,16 @@ from pydantic import BaseModel, ConfigDict
 from meridian.bus.events import Amount, Side
 
 
-class _Part(BaseModel):
+class _Frozen(BaseModel):
     model_config = ConfigDict(frozen=True)
 
 
-class TickLevel(_Part):
+class TickLevel(_Frozen):
     price: Amount
     quantity: Amount
 
 
-class TickTrade(_Part):
+class TickTrade(_Frozen):
     """A public trade at the Venue the market data comes from, not a fill of Meridian's."""
 
     side: Side
@@ -32,7 +32,7 @@ class TickTrade(_Part):
     traded_at: datetime
 
 
-class Tick(_Part):
+class Tick(_Frozen):
     symbol: str
     published_at: datetime
     """By the Simulator's clock. The message has the same timestamp on the bus, in milliseconds."""

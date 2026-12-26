@@ -42,6 +42,7 @@ def _reconnect_quickly(monkeypatch: pytest.MonkeyPatch) -> None:
 def tick_bus() -> Iterator[str]:
     """Each test needs a topic of its own, so none may share a bus."""
     with mock_bus() as address:
+        send(address, b"creates the topic, so that a gateway need not wait for it")
         yield address
 
 
@@ -213,6 +214,18 @@ def test_restarted_gateway_finds_the_mid_at_midnight_on_the_bus(
     assert_restarted_gateway_loses("50", run_gateway, fake_venue)
 
 
+def test_first_order_after_a_restart_is_checked_at_the_mid(
+    tick_bus: str, run_gateway: RunGateway, fake_venue: FakeVenue
+) -> None:
+    with run_gateway() as [trader]:
+        trade(trader, fake_venue, "BUY", "10", "100", filled_at=now())
+        trader.set_limits(daily_loss_limit="50")
+    send(tick_bus, tick("BTCUSDT", "49", "51", published_at=now()))
+
+    with run_gateway() as [trader]:
+        assert is_rejected(trader, limit_order("BUY", "1"))
+
+
 @pytest.mark.skipif(REAL_BUS is None, reason="the mock broker cannot look offsets up by time")
 @pytest.mark.parametrize("tick_bus", [REAL_BUS])
 def test_restarted_gateway_need_not_read_the_whole_day(
@@ -362,6 +375,7 @@ class TestWhileTheBusIsAway:
     @pytest.fixture
     def tick_bus(self, monkeypatch: pytest.MonkeyPatch) -> str:
         monkeypatch.setattr(_ticks, "_REQUEST_SECONDS", 0.2)
+        monkeypatch.setattr(_ticks, "START_SECONDS", 0.2)
         return "127.0.0.1:1"
 
     def test_orders_are_checked_at_the_last_fill_price(

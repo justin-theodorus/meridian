@@ -5,6 +5,7 @@ import logging
 from collections.abc import AsyncIterator, Awaitable, Callable, Collection, Mapping
 from contextlib import aclosing, asynccontextmanager
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from decimal import Decimal
 from functools import partial
 from uuid import UUID
@@ -13,7 +14,7 @@ import psycopg
 from psycopg.rows import DictRow
 
 from meridian.gateway._account_reader import VENUE_ORDER_COLUMNS, venue_order
-from meridian.gateway._exposure import lock_exposure, lock_exposures, save_exposure
+from meridian.gateway._exposure import lock_exposure, lock_exposures, save_exposure, trading_day_of
 from meridian.gateway._kill_switch_state import hold_kill_switches, is_blocked
 from meridian.gateway._order_status import (
     FINAL_STATUSES,
@@ -23,6 +24,7 @@ from meridian.gateway._order_status import (
 from meridian.gateway._outbox import record_new_fill, record_order_change, record_venue_reset
 from meridian.gateway._venue_grants import save_grant
 from meridian.gateway.database import Connection, GatewayDatabase
+from meridian.gateway.marks import MarkSource
 from meridian.gateway.venue import (
     AcceptanceReported,
     CancelReported,
@@ -70,9 +72,15 @@ class _OrderState:
 
 
 class OrderRouter:
-    def __init__(self, database: GatewayDatabase, adapters: Mapping[Venue, VenueAdapter]) -> None:
+    def __init__(
+        self,
+        database: GatewayDatabase,
+        adapters: Mapping[Venue, VenueAdapter],
+        marks: MarkSource,
+    ) -> None:
         self._database = database
         self._adapters = dict(adapters)
+        self._marks = marks
         self._unanswered: dict[VenueOrderRef, VenueOrder] = {}
         """The sends that ended without an answer, so that nothing here still submits them."""
 
@@ -264,8 +272,10 @@ class OrderRouter:
                     account_id,
                 )
                 return
+            today = trading_day_of(datetime.now(UTC))
             for exposure in await lock_exposures(connection, account_id):
-                await save_exposure(connection, account_id, exposure.after_venue_reset())
+                wiped = exposure.after_venue_reset(today, self._marks)
+                await save_exposure(connection, account_id, wiped)
             grant_id = await save_grant(connection, account_id, reset.balances)
             lost = [(ref, order) for ref, order in open_orders.items() if ref in reset.lost]
             for ref, order in lost:

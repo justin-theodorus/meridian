@@ -108,7 +108,8 @@ class PositionsMessage(BaseModel):
     type: Literal["positions"] = "positions"
     positions: list[LivePosition]
     realized_pnl_today: Amount
-    """Over all symbols, like the other two. None includes fees."""
+    """Over all symbols, like the other two. None includes fees. A position that a Venue reset wiped
+    counts as closed at the Mid."""
     unrealized_pnl: Amount
     """Against Average cost, since each position was opened."""
     daily_pnl: Amount

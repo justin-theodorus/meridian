@@ -92,13 +92,13 @@ async def serve(config: SimulatorConfig, stop: asyncio.Event) -> None:
             server.should_exit = True
 
         feed = SimulatorFeed(simulator, config.feed.symbols)
-        works = [follow_feed(config.feed, feed), simulator.failed(), stop_server()]
+        background_work = [follow_feed(config.feed, feed), simulator.failed(), stop_server()]
         if config.kafka_bootstrap_servers is not None:
-            works.append(
+            background_work.append(
                 publish_ticks(simulator, config.feed.symbols, config.kafka_bootstrap_servers)
             )
         async with asyncio.TaskGroup() as tasks:
-            background = [tasks.create_task(work) for work in works]
+            background = [tasks.create_task(work) for work in background_work]
             await server.serve()
             for task in background:
                 task.cancel()

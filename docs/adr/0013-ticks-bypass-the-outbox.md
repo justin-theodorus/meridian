@@ -4,7 +4,7 @@ The live Simulator already follows the market, so it publishes the top of the bo
 
 A symbol gets at most one tick per 100 ms, and none while nothing changes. Each tick is complete in itself, so the latest one is all a new reader needs. While the Simulator has no current book, the tick says so by having no prices.
 
-The gateway follows the topic without a consumer group and keeps the latest Mids in memory. When it starts, it reads the end of the topic, and looks up by time the last tick before 00:00 Singapore time for the Mid that Daily loss is measured from (ADR 0004). The topic therefore keeps two days of ticks. An outage of the bus or the Simulator leaves the last Mid in use: it is old, but newer than the alternatives in most cases, and rejecting every Order would stop Binance-routed Accounts over a fault of the Simulator.
+The gateway follows the topic without a consumer group and keeps the latest Mids in memory. When it starts, it reads the end of the topic, and looks up by time the last tick before 00:00 Singapore time for the Mid that Daily loss is measured from (ADR 0004). It takes no Orders until it has them, or for five seconds if the bus does not answer. The topic therefore keeps two days of ticks. An outage of the bus or the Simulator leaves the last Mid in use: it is old, but newer than the alternatives in most cases, and rejecting every Order would stop Binance-routed Accounts over a fault of the Simulator.
 
 `WS /v1/market` relays the ticks as they come. It has no cursor, because old ticks are of no use to a client that reconnects. A client that falls too far behind is disconnected instead of silently missing trades.
 
