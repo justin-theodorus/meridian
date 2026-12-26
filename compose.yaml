@@ -138,6 +138,10 @@ services:
         rpk topic create -Xbrokers=redpanda:9092 --if-not-exists --partitions=12 \
           --topic-config=retention.ms=-1 --topic-config=retention.bytes=-1 \
           --topic-config=write.caching=false orders fills
+        # What a consumer could never apply. Kept forever, because it is missing from the books.
+        rpk topic create -Xbrokers=redpanda:9092 --if-not-exists --partitions=1 \
+          --topic-config=retention.ms=-1 --topic-config=retention.bytes=-1 \
+          --topic-config=write.caching=false dead-letters
         # Two days, because a gateway looks for the last tick before 00:00 Singapore time.
         rpk topic create -Xbrokers=redpanda:9092 --if-not-exists --partitions=1 \
           --topic-config=retention.ms=172800000 --topic-config=retention.bytes=-1 ticks
@@ -172,7 +176,8 @@ services:
   # Books every fill on the bus.
   ledger:
     <<: *ledger-image
-    # Also how it recovers: it stops on any failure and resumes where it was.
+    # Also how it recovers: it stops on any failure and resumes where it was. Only an event that can
+    # never be booked goes to the dead-letter topic instead.
     restart: unless-stopped
     environment:
       MERIDIAN_LEDGER_DATABASE_URL: postgresql://ledger_app:${LEDGER_APP_PASSWORD}@ledger-db/ledger
