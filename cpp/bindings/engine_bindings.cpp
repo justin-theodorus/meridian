@@ -4,10 +4,12 @@
 #include <nanobind/operators.h>
 #include <nanobind/stl/string.h>
 #include <nanobind/stl/variant.h>
+#include <nanobind/stl/vector.h>
 
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
+#include <iterator>
 #include <string>
 #include <type_traits>
 #include <utility>
@@ -20,9 +22,9 @@ namespace nb = nanobind;
 namespace nanobind::detail {
 
 // The engine's single-integer types are plain ints in Python, so reading a field makes no wrapper.
-template <typename Strong, auto Field>
+template <typename Strong, auto Member>
 struct IntegerCaster {
-    using Integer = std::remove_cvref_t<decltype(std::declval<Strong>().*Field)>;
+    using Integer = std::remove_cvref_t<decltype(std::declval<Strong>().*Member)>;
     using Inner = make_caster<Integer>;
     NB_TYPE_CASTER(Strong, Inner::Name)
 
@@ -31,12 +33,12 @@ struct IntegerCaster {
         if (!inner.from_python(source, flags, cleanup)) {
             return false;
         }
-        value.*Field = inner.value;
+        value.*Member = inner.value;
         return true;
     }
 
     static handle from_cpp(const Strong& source, rv_policy policy, cleanup_list* cleanup) noexcept {
-        return Inner::from_cpp(source.*Field, policy, cleanup);
+        return Inner::from_cpp(source.*Member, policy, cleanup);
     }
 };
 
@@ -110,23 +112,41 @@ void bind_commands(nb::module_& m) {
                 "1e-8.",
                 Field{"symbol", &SubmitOrder::symbol}, Field{"side", &SubmitOrder::side},
                 Field{"price", &SubmitOrder::price}, Field{"quantity", &SubmitOrder::quantity})
-        .def(
-            "__init__",
-            [](SubmitOrder* self, std::string symbol, Side side, Price price, Quantity quantity) {
-                new (self) SubmitOrder{std::move(symbol), side, price, quantity};
-            },
-            nb::kw_only(), nb::arg("symbol"), nb::arg("side"), nb::arg("price"),
-            nb::arg("quantity"));
+        .def(nb::init<std::string, Side, Price, Quantity>(), nb::kw_only(), nb::arg("symbol"),
+             nb::arg("side"), nb::arg("price"), nb::arg("quantity"));
+
+    bind_struct(m, "PriceLevel",
+                "Market liquidity at one price. size is the absolute size resting there; zero "
+                "removes the level. Price and size are in units of 1e-8.",
+                Field{"side", &PriceLevel::side}, Field{"price", &PriceLevel::price},
+                Field{"size", &PriceLevel::size})
+        .def(nb::init<Side, Price, Quantity>(), nb::kw_only(), nb::arg("side"), nb::arg("price"),
+             nb::arg("size"));
+
+    bind_struct(m, "BookSnapshot",
+                "The whole of a symbol's Market liquidity, replacing whatever was known before.",
+                Field{"symbol", &BookSnapshot::symbol}, Field{"levels", &BookSnapshot::levels})
+        .def(nb::init<std::string, std::vector<PriceLevel>>(), nb::kw_only(), nb::arg("symbol"),
+             nb::arg("levels"));
+
+    bind_struct(m, "BookUpdate", "The levels of a symbol's Market liquidity that changed.",
+                Field{"symbol", &BookUpdate::symbol}, Field{"levels", &BookUpdate::levels})
+        .def(nb::init<std::string, std::vector<PriceLevel>>(), nb::kw_only(), nb::arg("symbol"),
+             nb::arg("levels"));
+
+    bind_struct(m, "Trade",
+                "A trade the Venue reported. Submit it before the update that shows it. Price and "
+                "size are in units of 1e-8.",
+                Field{"symbol", &Trade::symbol}, Field{"aggressor", &Trade::aggressor},
+                Field{"price", &Trade::price}, Field{"size", &Trade::size})
+        .def(nb::init<std::string, Side, Price, Quantity>(), nb::kw_only(), nb::arg("symbol"),
+             nb::arg("aggressor"), nb::arg("price"), nb::arg("size"));
 
     bind_struct(m, "Command",
                 "One engine input. Every command needs its own, increasing Tape offset.",
                 Field{"tape_offset", &Command::tape_offset}, Field{"action", &Command::action})
-        .def(
-            "__init__",
-            [](Command* self, std::uint64_t tape_offset, decltype(Command::action) action) {
-                new (self) Command{tape_offset, std::move(action)};
-            },
-            nb::arg("tape_offset"), nb::arg("action"));
+        .def(nb::init<std::uint64_t, decltype(Command::action)>(), nb::arg("tape_offset"),
+             nb::arg("action"));
 }
 
 void bind_events(nb::module_& m) {
@@ -134,12 +154,7 @@ void bind_events(nb::module_& m) {
                 "Identifies a fill by the Tape offset of the command that caused it and its "
                 "position among that command's fills. Stable across replays.",
                 Field{"tape_offset", &FillId::tape_offset}, Field{"index", &FillId::index})
-        .def(
-            "__init__",
-            [](FillId* self, std::uint64_t tape_offset, std::uint32_t index) {
-                new (self) FillId{tape_offset, index};
-            },
-            nb::arg("tape_offset"), nb::arg("index"));
+        .def(nb::init<std::uint64_t, std::uint32_t>(), nb::arg("tape_offset"), nb::arg("index"));
 
     bind_struct(m, "OrderAccepted",
                 "An order entered the book. Its ID is its submit's Tape offset.",

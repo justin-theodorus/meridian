@@ -7,14 +7,18 @@ from pathlib import Path
 import pytest
 
 from meridian.engine import (
+    BookSnapshot,
+    BookUpdate,
     Command,
     Engine,
     Event,
     FillId,
     OrderAccepted,
     OrderFilled,
+    PriceLevel,
     Side,
     SubmitOrder,
+    Trade,
 )
 
 # Written by cpp/tests/engine_trace_test.cpp, which documents the format and how to update it.
@@ -29,7 +33,33 @@ def _parse_submit(offset: str, symbol: str, side: str, price: str, quantity: str
     return _submit(int(offset), Side[side], int(price), int(quantity), symbol)
 
 
-COMMAND_PARSERS: dict[str, Callable[..., Command]] = {"submit": _parse_submit}
+def _parse_levels(levels: tuple[str, ...]) -> list[PriceLevel]:
+    fields = [level.split(":") for level in levels]
+    return [
+        PriceLevel(side=Side[side], price=int(price), size=int(size))
+        for side, price, size in fields
+    ]
+
+
+def _parse_snapshot(offset: str, symbol: str, *levels: str) -> Command:
+    return Command(int(offset), BookSnapshot(symbol=symbol, levels=_parse_levels(levels)))
+
+
+def _parse_update(offset: str, symbol: str, *levels: str) -> Command:
+    return Command(int(offset), BookUpdate(symbol=symbol, levels=_parse_levels(levels)))
+
+
+def _parse_trade(offset: str, symbol: str, aggressor: str, price: str, size: str) -> Command:
+    trade = Trade(symbol=symbol, aggressor=Side[aggressor], price=int(price), size=int(size))
+    return Command(int(offset), trade)
+
+
+COMMAND_PARSERS: dict[str, Callable[..., Command]] = {
+    "submit": _parse_submit,
+    "snapshot": _parse_snapshot,
+    "update": _parse_update,
+    "trade": _parse_trade,
+}
 
 
 def _format_event(event: Event) -> str:
@@ -94,7 +124,7 @@ def test_a_batch_is_indexed_like_a_sequence() -> None:
             batch[index]
 
 
-def test_unread_events_create_no_python_objects() -> None:
+def test_unread_events_leave_no_python_objects() -> None:
     resting_orders = 1_000
     engine = Engine()
     for offset in range(resting_orders):
@@ -106,6 +136,7 @@ def test_unread_events_create_no_python_objects() -> None:
     created = sys.getallocatedblocks() - before
 
     assert len(batch) == 1 + 2 * resting_orders
+    # The batch itself, not one object per event.
     assert created < 20
 
 
@@ -129,6 +160,7 @@ def test_commands_and_events_are_readable_but_not_writable() -> None:
     (accepted,) = Engine().process(command)
 
     assert command.tape_offset == 7
+    assert isinstance(command.action, SubmitOrder)
     assert command.action.symbol == "BTCUSDT"
     assert command.action.side is Side.SELL
     assert command.action.price == 100
@@ -138,6 +170,30 @@ def test_commands_and_events_are_readable_but_not_writable() -> None:
     )
     with pytest.raises(AttributeError):
         accepted.price = 1  # type: ignore[misc]
+
+
+def test_market_commands_are_readable() -> None:
+    levels = [
+        PriceLevel(side=Side.BUY, price=100, size=5),
+        PriceLevel(side=Side.SELL, price=101, size=0),
+    ]
+    trade = Command(1, Trade(symbol="BTCUSDT", aggressor=Side.SELL, price=100, size=2)).action
+
+    assert isinstance(trade, Trade)
+    assert (trade.symbol, trade.aggressor, trade.price, trade.size) == (
+        "BTCUSDT",
+        Side.SELL,
+        100,
+        2,
+    )
+    for message_type in (BookSnapshot, BookUpdate):
+        action = Command(1, message_type(symbol="BTCUSDT", levels=levels)).action
+        assert isinstance(action, message_type)
+        assert action.symbol == "BTCUSDT"
+        assert [(level.side, level.price, level.size) for level in action.levels] == [
+            (Side.BUY, 100, 5),
+            (Side.SELL, 101, 0),
+        ]
 
 
 def test_a_refused_command_raises_and_leaves_the_engine_unchanged() -> None:

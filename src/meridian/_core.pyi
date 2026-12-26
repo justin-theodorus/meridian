@@ -1,6 +1,6 @@
 """Meridian native module."""
 
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 import enum
 import os
 
@@ -52,16 +52,83 @@ class SubmitOrder:
 
     def __repr__(self) -> str: ...
 
+class PriceLevel:
+    """
+    Market liquidity at one price. size is the absolute size resting there; zero removes the level. Price and size are in units of 1e-8.
+    """
+
+    def __init__(self, *, side: Side, price: int, size: int) -> None: ...
+
+    @property
+    def side(self) -> Side: ...
+
+    @property
+    def price(self) -> int: ...
+
+    @property
+    def size(self) -> int: ...
+
+    def __repr__(self) -> str: ...
+
+class BookSnapshot:
+    """
+    The whole of a symbol's Market liquidity, replacing whatever was known before.
+    """
+
+    def __init__(self, *, symbol: str, levels: Sequence[PriceLevel]) -> None: ...
+
+    @property
+    def symbol(self) -> str: ...
+
+    @property
+    def levels(self) -> list[PriceLevel]: ...
+
+    def __repr__(self) -> str: ...
+
+class BookUpdate:
+    """The levels of a symbol's Market liquidity that changed."""
+
+    def __init__(self, *, symbol: str, levels: Sequence[PriceLevel]) -> None: ...
+
+    @property
+    def symbol(self) -> str: ...
+
+    @property
+    def levels(self) -> list[PriceLevel]: ...
+
+    def __repr__(self) -> str: ...
+
+class Trade:
+    """
+    A trade the Venue reported. Submit it before the update that shows it. Price and size are in units of 1e-8.
+    """
+
+    def __init__(self, *, symbol: str, aggressor: Side, price: int, size: int) -> None: ...
+
+    @property
+    def symbol(self) -> str: ...
+
+    @property
+    def aggressor(self) -> Side: ...
+
+    @property
+    def price(self) -> int: ...
+
+    @property
+    def size(self) -> int: ...
+
+    def __repr__(self) -> str: ...
+
 class Command:
     """One engine input. Every command needs its own, increasing Tape offset."""
 
-    def __init__(self, tape_offset: int, action: SubmitOrder) -> None: ...
+    def __init__(self, tape_offset: int, action: SubmitOrder | BookSnapshot | BookUpdate | Trade) -> None: ...
 
     @property
     def tape_offset(self) -> int: ...
 
     @property
-    def action(self) -> SubmitOrder: ...
+    def action(self) -> SubmitOrder | BookSnapshot | BookUpdate | Trade: ...
 
     def __repr__(self) -> str: ...
 
