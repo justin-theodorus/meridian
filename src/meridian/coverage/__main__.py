@@ -36,23 +36,25 @@ def main(arguments: Sequence[str] | None = None) -> int:
 
 
 def _print_day(day: SymbolDay) -> None:
-    def time(timestamp_ns: int) -> str:
+    def clamped(timestamp_ns: int) -> str:
         # A Gap can last over midnight, so its times are cut to this day like the ranges.
         recorded = day.recorded
         return _time(min(max(timestamp_ns, recorded.start_ns), recorded.end_ns), day.start_ns)
 
-    recorded = f"{time(day.recorded.start_ns)} to {time(day.recorded.end_ns)}"
-    print(f"{day.symbol} {day.day} UTC, recorded {recorded}")
+    print(
+        f"{day.symbol} {day.day} UTC, "
+        f"recorded {clamped(day.recorded.start_ns)} to {clamped(day.recorded.end_ns)}"
+    )
     lines = [
-        (each.start_ns, f"  complete  {time(each.start_ns)} to {time(each.end_ns)}")
+        (each.start_ns, f"  complete  {clamped(each.start_ns)} to {clamped(each.end_ns)}")
         for each in day.complete
     ]
     for gap in day.gaps:
-        until = "not resynced" if gap.resynced_ns is None else time(gap.resynced_ns)
+        until = "not resynced" if gap.resynced_ns is None else clamped(gap.resynced_ns)
         lines.append(
             (
                 gap.last_book_ns,
-                f"  Gap       {time(gap.last_book_ns)} to {until}  "
+                f"  Gap       {clamped(gap.last_book_ns)} to {until}  "
                 f"Venue sequences {gap.first_venue_sequence} to {gap.last_venue_sequence}",
             )
         )

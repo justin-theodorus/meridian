@@ -18,10 +18,10 @@ from meridian.tape import read_tape
 _HOUR_NS = 3600 * 10**9
 _DAY_NS = 24 * _HOUR_NS
 _EPOCH = date(1970, 1, 1)
-# As old as a Backtest lets a book get. Binance updates a book every 100 ms.
+# As old as a Backtest lets a book get (MAX_BOOK_AGE_NS). Binance updates a book every 100 ms.
 _MAX_QUIET_NS = 5 * 10**9
 
-_NAMES_ITS_SYMBOL = frozenset(MarketRecordType) - {MarketRecordType.BINANCE_RAW_MESSAGE}
+_TYPES_WITH_SYMBOL = frozenset(MarketRecordType) - {MarketRecordType.BINANCE_RAW_MESSAGE}
 
 
 @dataclass(frozen=True, slots=True)
@@ -69,16 +69,12 @@ class SymbolDay:
     def complete_ns(self) -> int:
         return sum(each.duration_ns for each in self.complete)
 
-    @property
-    def complete_share(self) -> float:
-        return self.complete_ns / self.recorded.duration_ns
-
 
 def measure_coverage(directory: str | os.PathLike[str]) -> list[SymbolDay]:
     """Read a whole Tape and return each symbol's days in order. The recorder may be writing it."""
     books: dict[str, _Book] = {}
     for record in read_tape(directory):
-        if record.record_type not in _NAMES_ITS_SYMBOL:
+        if record.record_type not in _TYPES_WITH_SYMBOL:
             continue
         symbol = market_record_symbol(record.payload)
         if symbol not in books:

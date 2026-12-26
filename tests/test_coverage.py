@@ -26,7 +26,7 @@ def updates(start: int, end: int, symbol: str = BTC) -> list[tuple[int, MarketRe
 
 
 def report(tape: Path, records: list[tuple[int, MarketRecord]]) -> list[SymbolDay]:
-    return list(measure_coverage(write_market_tape(tape, sorted(records, key=lambda r: r[0]))))
+    return measure_coverage(write_market_tape(tape, sorted(records, key=lambda r: r[0])))
 
 
 def test_day_without_gaps_is_one_complete_range(tmp_path: Path) -> None:
@@ -39,7 +39,6 @@ def test_day_without_gaps_is_one_complete_range(tmp_path: Path) -> None:
     assert day.complete == (day.recorded,)
     assert day.gaps == ()
     assert (day.covered_hours, day.recorded_hours) == (3, 3)
-    assert day.complete_share == 1
 
 
 def test_gap_breaks_the_range_from_the_last_update_to_the_next_snapshot(tmp_path: Path) -> None:
@@ -61,7 +60,7 @@ def test_gap_breaks_the_range_from_the_last_update_to_the_next_snapshot(tmp_path
         TimeRange(resynced, at("10:59:00") + 1),
     )
     assert day.gaps == (RecordedGap(3, 9, lost, resynced),)
-    assert day.complete_share == pytest.approx(39 / 59)
+    assert day.complete_ns == 39 * 60 * 10**9 + 1
 
 
 def test_hour_is_covered_when_its_gap_was_recovered_before_it_ended(tmp_path: Path) -> None:
