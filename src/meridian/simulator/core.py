@@ -37,7 +37,7 @@ from meridian.tape import TapeWriter
 
 QUOTE_ASSET = "USDT"
 
-# Closing a segment compresses it while orders wait, about 0.2 s at this size.
+# Closing a segment compresses it while orders wait, about 0.3 s at this size.
 _SEGMENT_BYTES = 8 * 1024 * 1024
 _MAX_BATCH = 1000
 _DECIMAL_PLACES = 8
