@@ -1,6 +1,7 @@
 """The gateway as one Bot sees it: two streams that outlive their connections, and safe submits."""
 
 import asyncio
+import json
 import logging
 import re
 from collections.abc import AsyncGenerator, Callable, Collection
@@ -18,7 +19,9 @@ from websockets.exceptions import InvalidStatus, InvalidURI, WebSocketException
 from meridian.bot._messages import (
     REJECTED,
     AccountMessage,
+    FillMessage,
     Order,
+    OrderMessage,
     TickMessage,
     decode_account_message,
     to_amount,
@@ -34,6 +37,8 @@ _INITIAL_BACKOFF_SECONDS = 0.1
 _MAX_BACKOFF_SECONDS = 5
 # A snapshot lists every open Order, and a tick every trade since the last one.
 _MAX_MESSAGE_BYTES = 16 * 1024 * 1024
+# The gateway's cursor from before an Account's first event.
+_FIRST_CURSOR = "0"
 _REFUSED_FOR_GOOD = frozenset({400, 401, 403, 404, 422})
 
 logger = logging.getLogger(__name__)
@@ -144,9 +149,43 @@ class GatewayClient:
             async for text in messages:
                 yield TickMessage.model_validate_json(text)
 
+    async def venue(self) -> str:
+        """The name of the Account's Venue."""
+        response = await self._http.get(f"/v1/accounts/{self._account_id}")
+        if not response.is_success:
+            raise GatewayRefusedError(
+                f"the gateway did not show the Account: HTTP {response.status_code}"
+            )
+        venue: str = response.json()["venue"]
+        return venue
+
+    async def history(self) -> list[OrderMessage | FillMessage]:
+        """Every Order change and fill the Account has ever had, oldest first."""
+        history: list[OrderMessage | FillMessage] = []
+        async with aclosing(self._account_messages(_FIRST_CURSOR)) as messages:
+            async for text in messages:
+                match decode_account_message(text):
+                    case OrderMessage() | FillMessage() as message:
+                        history.append(message)
+                    case None if json.loads(text)["type"] == "positions":
+                        # Sent only once everything before it has been.
+                        return history
+                    case None:
+                        pass
+                    case _:
+                        break
+        raise GatewayRefusedError("the gateway no longer has the Account's whole history")
+
     async def account_changes(self) -> AsyncGenerator[AccountMessage]:
         """Every Order change and fill, starting with a snapshot. Reconnecting misses nothing."""
-        cursor: str | None = None
+        async with aclosing(self._account_messages(None)) as messages:
+            async for text in messages:
+                message = decode_account_message(text)
+                if message is not None:
+                    yield message
+
+    async def _account_messages(self, cursor: str | None) -> AsyncGenerator[str]:
+        """The Account's stream from after the cursor, or from a snapshot without one."""
 
         def path() -> str:
             # Named so that an API key of another Account is refused at once.
@@ -155,10 +194,8 @@ class GatewayClient:
 
         async with aclosing(self._messages(path)) as messages:
             async for text in messages:
-                message = decode_account_message(text)
-                if message is not None:
-                    yield message
-                    cursor = message.cursor
+                yield text
+                cursor = json.loads(text).get("cursor", cursor)
 
     async def _messages(self, path: Callable[[], str]) -> AsyncGenerator[str]:
         """Yield a stream's messages forever, reconnecting whenever the connection fails."""
