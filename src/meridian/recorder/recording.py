@@ -3,10 +3,10 @@
 import fcntl
 import logging
 import os
-from collections.abc import Callable, Collection, Iterator
+from collections.abc import Callable, Collection, Iterator, Sequence
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Self
+from typing import Protocol, Self
 
 from meridian.marketdata import (
     BinanceMessageError,
@@ -26,6 +26,19 @@ from meridian.tape import TapeWriter, read_tape, tape_segments
 logger = logging.getLogger(__name__)
 
 
+class RecordingObserver(Protocol):
+    """Told what a `Recording` has dealt with, to measure it."""
+
+    def on_message(self) -> None:
+        """A stream message is on the Tape, usable or not."""
+
+    def on_events(self, events: Sequence[MarketEvent]) -> None:
+        """What a message or snapshot was normalized to is on the Tape."""
+
+    def on_disconnect(self) -> None:
+        """The stream was lost or could not be opened, and will be tried again."""
+
+
 class Recording:
     """Writes each raw message and its normalized events to the Tape.
 
@@ -33,17 +46,28 @@ class Recording:
     last one on the Tape, so whatever was missed while the recorder was down becomes a Gap.
     """
 
-    def __init__(self, writer: TapeWriter, symbols: Collection[str]) -> None:
+    def __init__(
+        self,
+        writer: TapeWriter,
+        symbols: Collection[str],
+        observer: RecordingObserver | None = None,
+    ) -> None:
         self._writer = writer
         self._symbols = tuple(symbols)
+        self._observer = observer
         self._normalizer = BinanceNormalizer()
 
     @classmethod
     @contextmanager
-    def open(cls, directory: Path, symbols: Collection[str]) -> Iterator[Self]:
+    def open(
+        cls,
+        directory: Path,
+        symbols: Collection[str],
+        observer: RecordingObserver | None = None,
+    ) -> Iterator[Self]:
         """Open the Tape for recording, holding it against a second recorder until closed."""
         with exclusive_tape(directory), TapeWriter(directory) as writer:
-            recording = cls(writer, symbols)
+            recording = cls(writer, symbols, observer)
             resume_after = last_received_venue_sequences(directory, symbols)
             recording._normalizer = BinanceNormalizer(resume_after)
             logger.info(
@@ -56,6 +80,8 @@ class Recording:
             RawMessage(receive_ts_ns, raw),
             lambda: self._normalizer.on_message(raw, receive_ts_ns),
         )
+        if self._observer is not None:
+            self._observer.on_message()
 
     def on_snapshot(self, symbol: str, raw: bytes, receive_ts_ns: int) -> bool:
         """Record a REST depth snapshot and return whether it resynced the book."""
@@ -70,6 +96,8 @@ class Recording:
 
     def on_disconnect(self) -> None:
         """Nothing to record: what was missed shows as a Gap in the next update."""
+        if self._observer is not None:
+            self._observer.on_disconnect()
 
     def sync_if_due(self) -> None:
         self._writer.sync_if_due()
@@ -99,6 +127,8 @@ class Recording:
                 )
         for record_type, payload in (*encoded_events, encoded_raw):
             self._append(raw.receive_ts_ns, record_type, payload)
+        if self._observer is not None:
+            self._observer.on_events(events)
         return bool(events)
 
     def _append(self, receive_ts_ns: int, record_type: int, payload: bytes) -> None:

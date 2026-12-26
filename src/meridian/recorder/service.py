@@ -18,7 +18,7 @@ from websockets.asyncio.client import connect
 from websockets.exceptions import InvalidURI, WebSocketException
 
 from meridian.recorder._backoff import Backoff
-from meridian.recorder.recording import Recording
+from meridian.recorder.recording import Recording, RecordingObserver
 
 logger = logging.getLogger(__name__)
 
@@ -99,9 +99,9 @@ def _url(env: Mapping[str, str], name: str, default: str, schemes: tuple[str, ..
     return value
 
 
-async def record(config: RecorderConfig) -> None:
+async def record(config: RecorderConfig, observer: RecordingObserver | None = None) -> None:
     """Record until cancelled, or until the Tape cannot be written."""
-    with Recording.open(config.tape_directory, config.symbols) as recording:
+    with Recording.open(config.tape_directory, config.symbols, observer) as recording:
         async with asyncio.TaskGroup() as tasks:
             tasks.create_task(follow_feed(config, recording))
             tasks.create_task(_sync_tape(recording))

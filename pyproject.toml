@@ -55,7 +55,13 @@ ledger = [
   "psycopg[binary,pool]>=3.3",
   "uvicorn>=0.58",
 ]
-recorder = ["httpx>=0.29.0", "websockets>=17.4"]
+recorder = [
+  { include-group = "telemetry" },
+  # Only because meridian.telemetry also measures HTTP services.
+  "fastapi>=0.168",
+  "httpx>=0.29.0",
+  "websockets>=17.4",
+]
 simulator = [
   { include-group = "bus" },
   { include-group = "recorder" },
