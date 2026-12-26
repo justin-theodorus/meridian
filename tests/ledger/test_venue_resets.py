@@ -1,5 +1,6 @@
 """A Venue reset closes the old balances, opens the new grant and starts a period (ADR 0007)."""
 
+from datetime import datetime
 from decimal import Decimal
 from uuid import UUID, uuid4
 
@@ -184,7 +185,7 @@ def upgrade_to(database_url: str, revision: str) -> None:
     engine.dispose()
 
 
-def book_grant_as_of_0002(database_url: str, account_id: UUID, usdt: str) -> object:
+def book_grant_as_of_0002(database_url: str, account_id: UUID, usdt: str) -> datetime:
     with psycopg.connect(database_url) as connection:
         row = connection.execute(
             """
@@ -209,7 +210,8 @@ def book_grant_as_of_0002(database_url: str, account_id: UUID, usdt: str) -> obj
             {"account": account_id, "usdt": usdt},
         ).fetchone()
         assert row is not None
-        return row[0]
+        opened_at: datetime = row[0]
+        return opened_at
 
 
 def hold(database_url: str, events: list[BusEvent]) -> None:

@@ -45,6 +45,11 @@ class Period:
     opening: VenueGrantEvent | VenueResetEvent | None
     fills: list[FillEvent]
 
+    def events(self, fills: list[FillEvent] | None = None) -> list[BusEvent]:
+        """The opening and then the fills, in another order if given."""
+        opening = [] if self.opening is None else [self.opening]
+        return [*opening, *(self.fills if fills is None else fills)]
+
 
 @st.composite
 def periods_of_one_account(draw: st.DrawFn) -> list[Period]:
@@ -76,25 +81,26 @@ def deliveries(draw: st.DrawFn) -> tuple[list[list[Period]], list[BusEvent]]:
     """
     accounts = draw(st.lists(periods_of_one_account(), min_size=1, max_size=3))
     streams = [
-        iter([each for period in periods for each in in_any_order(draw, period)])
+        iter(
+            [
+                each
+                for period in periods
+                for each in period.events(draw(st.permutations(period.fills)))
+            ]
+        )
         for periods in accounts
     ]
     turns = [
         number
         for number, periods in enumerate(accounts)
         for period in periods
-        for _ in in_any_order(None, period)
+        for _ in period.events()
     ]
     delivered = [next(streams[number]) for number in draw(st.permutations(turns))]
     for repeated in draw(st.lists(st.sampled_from(delivered), max_size=15)) if delivered else []:
         first = delivered.index(repeated)
         delivered.insert(draw(st.integers(first + 1, len(delivered))), repeated)
     return accounts, delivered
-
-
-def in_any_order(draw: st.DrawFn | None, period: Period) -> list[BusEvent]:
-    opening: list[BusEvent] = [] if period.opening is None else [period.opening]
-    return opening + (period.fills if draw is None else draw(st.permutations(period.fills)))
 
 
 def venue_balances(period: Period) -> dict[str, Decimal]:
@@ -122,7 +128,7 @@ def test_books_match_the_venue_after_resets_and_repeated_and_reordered_deliverie
     ledger.book(delivered)
 
     for periods in accounts:
-        events = [each for period in periods for each in in_any_order(None, period)]
+        events = [each for period in periods for each in period.events()]
         if events:
             account_id = events[0].account_id
             assert_books_match(ledger, account_id, periods)
@@ -148,10 +154,31 @@ def assert_books_match(ledger: LedgerService, account_id: UUID, periods: list[Pe
             for each in current.fills
             if each.symbol == symbol
         )
+    assert_clearing_matches_positions(ledger, account_id)
     if current.opening is not None:
         assert [sorted(fills) for _, _, fills in booked_periods(ledger, account_id)] == [
             sorted(each.venue_fill_id for each in period.fills) for period in periods
         ]
+
+
+def assert_clearing_matches_positions(ledger: LedgerService, account_id: UUID) -> None:
+    """Trading clearing holds minus each open position, and what the positions cost."""
+    clearing = dict(
+        ledger.query(
+            """
+            SELECT a.asset, sum(p.amount)
+            FROM ledger_accounts a JOIN postings p ON p.ledger_account_id = a.id
+            WHERE a.owner_account_id = %s AND a.kind = 'trading_clearing' GROUP BY a.asset
+            """,
+            account_id,
+        )
+    )
+    positions = ledger.query(
+        "SELECT symbol, quantity, cost FROM positions WHERE owner_account_id = %s", account_id
+    )
+    cost = sum(Fraction(each) for _, _, each in positions)
+    assert abs(Fraction(clearing.pop("USDT", 0)) - cost) < ROUNDING
+    assert clearing == {symbol.removesuffix("USDT"): -quantity for symbol, quantity, _ in positions}
 
 
 def without_zeros(balances: dict[str, Decimal]) -> dict[str, Decimal]:

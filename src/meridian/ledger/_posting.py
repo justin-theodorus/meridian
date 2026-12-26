@@ -93,7 +93,7 @@ def _grant_postings(grant: VenueGrantEvent | VenueResetEvent) -> list[_Posting]:
         posting
         for asset, amount in grant.balances.items()
         if amount
-        for posting in _from_funding("holding", asset, amount)
+        for posting in _against_funding("holding", asset, amount)
     ]
 
 
@@ -111,11 +111,11 @@ def _closing_postings(connection: Connection, account_id: UUID) -> list[_Posting
     return [
         posting
         for row in rows
-        for posting in _from_funding(row["kind"], row["asset"], row["balance"].copy_negate())
+        for posting in _against_funding(row["kind"], row["asset"], row["balance"].copy_negate())
     ]
 
 
-def _from_funding(kind: str, asset: str, amount: Decimal) -> tuple[_Posting, _Posting]:
+def _against_funding(kind: str, asset: str, amount: Decimal) -> tuple[_Posting, _Posting]:
     # Not -amount, which rounds to 28 digits.
     return _Posting(kind, asset, amount), _Posting("funding", asset, amount.copy_negate())
 

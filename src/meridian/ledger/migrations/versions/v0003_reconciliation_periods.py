@@ -15,6 +15,9 @@ down_revision = "0002"
 def upgrade() -> None:
     op.execute(
         """
+        -- First, as in a consumer that still runs: the other order could deadlock with it.
+        LOCK TABLE held_events IN ACCESS EXCLUSIVE MODE;
+
         -- Only Accounts on an external Venue have periods: a Venue grant starts the first.
         CREATE TABLE reconciliation_periods (
             id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -38,8 +41,6 @@ def upgrade() -> None:
         INSERT INTO reconciliation_periods (owner_account_id, started_at, follows_entry_id)
         SELECT owner_account_id, occurred_at, id FROM journal_entries WHERE kind = 'venue_grant'
         ORDER BY id;
-
-        LOCK TABLE held_events IN ACCESS EXCLUSIVE MODE;
         """
     )
     _book_held_events()
