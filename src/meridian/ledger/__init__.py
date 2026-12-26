@@ -1,7 +1,15 @@
-"""The Ledger: the double-entry books of every Account, fed only by the bus (ADR 0002, ADR 0005)."""
+"""The Ledger: the double-entry books of every Account (ADR 0002, ADR 0005)."""
 
 from meridian.ledger._posting import CONSUMER_NAME
 from meridian.ledger.books import Amount, AssetBalance, Position, read_balances, read_positions
+from meridian.ledger.funding import (
+    CashMovement,
+    CashMovementKind,
+    FundingAsset,
+    FxConversion,
+    NewCashMovement,
+    NewFxConversion,
+)
 from meridian.ledger.reconciliation import (
     NewReconciliation,
     Reconciliation,
@@ -15,6 +23,12 @@ __all__ = [
     "CONSUMER_NAME",
     "Amount",
     "AssetBalance",
+    "CashMovement",
+    "CashMovementKind",
+    "FundingAsset",
+    "FxConversion",
+    "NewCashMovement",
+    "NewFxConversion",
     "NewReconciliation",
     "Position",
     "Reconciliation",

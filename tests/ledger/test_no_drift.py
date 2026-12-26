@@ -1,10 +1,12 @@
-"""Whatever the Venue and the bus do to an Account, the books match the Venue's (LG-10)."""
+"""Whatever the Venue, the bus and the User do to an Account, the books do not drift (LG-10)."""
 
-from dataclasses import dataclass
-from decimal import Decimal
+from dataclasses import dataclass, field
+from decimal import Decimal, localcontext
 from fractions import Fraction
+from itertools import groupby
 from uuid import UUID, uuid4
 
+import httpx
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
@@ -16,6 +18,10 @@ from .service import periods as booked_periods
 SATOSHI = Decimal("0.00000001")
 ROUNDING = Fraction(1, 10**11)
 amounts = st.integers(1, 10**12).map(lambda units: units * SATOSHI)
+rates = st.builds(
+    lambda units, scale: Decimal(units).scaleb(-scale), st.integers(1, 10**9), st.integers(0, 18)
+)
+funding_assets = st.sampled_from(["SGD", "IDR", "USDT", "BTC"])
 fees = st.integers(-(10**8), 10**9).map(lambda units: units * SATOSHI)
 
 
@@ -39,16 +45,64 @@ def fills_of_one_order(draw: st.DrawFn, account_id: UUID) -> list[FillEvent]:
 
 
 @dataclass(frozen=True)
+class Record:
+    """A Cash movement or FX conversion that a User tries to record."""
+
+    account_id: UUID
+    path: str
+    fields: dict[str, str]
+    out: tuple[str, Decimal] | None
+    into: tuple[str, Decimal] | None
+    event_id: UUID = field(default_factory=uuid4)
+
+    def send(self, ledger_api: str) -> int:
+        body = {"event_id": str(self.event_id), "created_by": "test", **self.fields}
+        return httpx.post(
+            f"{ledger_api}/accounts/{self.account_id}/{self.path}", json=body
+        ).status_code
+
+
+@st.composite
+def records(draw: st.DrawFn, account_id: UUID) -> Record:
+    asset, amount = draw(funding_assets), draw(amounts)
+    kind = draw(st.sampled_from(["deposit", "withdrawal", "conversion"]))
+    if kind != "conversion":
+        moved = (asset, amount)
+        out, into = (None, moved) if kind == "deposit" else (moved, None)
+        fields = {"kind": kind, "asset": asset, "amount": f"{amount:f}"}
+        return Record(account_id, "cash-movements", fields, out, into)
+    to_asset, rate = draw(funding_assets.filter(lambda other: other != asset)), draw(rates)
+    fields = {
+        "from_asset": asset,
+        "from_amount": f"{amount:f}",
+        "to_asset": to_asset,
+        "rate": f"{rate:f}",
+    }
+    with localcontext(prec=200):
+        into = (to_asset, amount * rate)
+    return Record(account_id, "fx-conversions", fields, (asset, amount), into)
+
+
+type Step = BusEvent | Record
+
+
+@dataclass(frozen=True)
 class Period:
-    """What a Venue did to an Account between two Venue resets."""
+    """What happened to an Account between two Venue resets."""
 
     opening: VenueGrantEvent | VenueResetEvent | None
     fills: list[FillEvent]
+    records: list[Record] = field(default_factory=list)
+    """Only for an Account without a Venue grant."""
 
-    def events(self, fills: list[FillEvent] | None = None) -> list[BusEvent]:
-        """The opening and then the fills, in another order if given."""
+    def steps(self) -> list[Step]:
         opening = [] if self.opening is None else [self.opening]
-        return [*opening, *(self.fills if fills is None else fills)]
+        return [*opening, *self.fills, *self.records]
+
+    def shuffled(self, draw: st.DrawFn) -> list[Step]:
+        """The opening and then the others, in any order."""
+        opening = [] if self.opening is None else [self.opening]
+        return [*opening, *draw(st.permutations([*self.fills, *self.records]))]
 
 
 @st.composite
@@ -59,7 +113,7 @@ def periods_of_one_account(draw: st.DrawFn) -> list[Period]:
         lambda orders: [each for order in orders for each in order]
     )
     if draw(st.booleans()):
-        return [Period(None, draw(fills))]
+        return [Period(None, draw(fills), draw(st.lists(records(account_id), max_size=6)))]
     balances = st.dictionaries(
         st.sampled_from(["USDT", "BTC", "ETH", "BNB"]),
         amounts.map(lambda amount: f"{amount:f}"),
@@ -72,29 +126,22 @@ def periods_of_one_account(draw: st.DrawFn) -> list[Period]:
 
 
 @st.composite
-def deliveries(draw: st.DrawFn) -> tuple[list[list[Period]], list[BusEvent]]:
-    """Each Account's periods at the Venue, and what the bus delivers.
+def deliveries(draw: st.DrawFn) -> tuple[list[list[Period]], list[Step]]:
+    """Each Account's periods, and what the bus delivers and Users record.
 
-    Accounts interleave, fills come in any order within their period, and any event is repeated at
-    any later point. A Venue grant or reset keeps its place, because the first deliveries of one
+    Accounts interleave, fills and records come in any order within their period, and any step is
+    repeated at any later point. A Venue grant or reset keeps its place, because the first deliveries of one
     Account's events are in order and what a reset wipes depends on that.
     """
     accounts = draw(st.lists(periods_of_one_account(), min_size=1, max_size=3))
     streams = [
-        iter(
-            [
-                each
-                for period in periods
-                for each in period.events(draw(st.permutations(period.fills)))
-            ]
-        )
-        for periods in accounts
+        iter([each for period in periods for each in period.shuffled(draw)]) for periods in accounts
     ]
     turns = [
         number
         for number, periods in enumerate(accounts)
         for period in periods
-        for _ in period.events()
+        for _ in period.steps()
     ]
     delivered = [next(streams[number]) for number in draw(st.permutations(turns))]
     for repeated in draw(st.lists(st.sampled_from(delivered), max_size=15)) if delivered else []:
@@ -103,43 +150,80 @@ def deliveries(draw: st.DrawFn) -> tuple[list[list[Period]], list[BusEvent]]:
     return accounts, delivered
 
 
-def venue_balances(period: Period) -> dict[str, Decimal]:
-    balances = dict(period.opening.balances) if period.opening else {}
+def expected_balances(steps: list[Step]) -> dict[str, Decimal]:
+    balances: dict[str, Decimal] = {}
 
     def move(asset: str, amount: Decimal) -> None:
         balances[asset] = balances.get(asset, Decimal(0)) + amount
 
-    for each in period.fills:
-        sign = 1 if each.side == "BUY" else -1
-        move(each.symbol.removesuffix("USDT"), sign * each.quantity)
-        move("USDT", -sign * each.quantity * each.price)
-        if each.fee:
-            move(each.fee_asset, -each.fee)
+    with localcontext(prec=200):
+        for each in steps:
+            match each:
+                case VenueGrantEvent() | VenueResetEvent():
+                    balances = dict(each.balances)
+                case FillEvent():
+                    sign = 1 if each.side == "BUY" else -1
+                    move(each.symbol.removesuffix("USDT"), sign * each.quantity)
+                    move("USDT", -sign * each.quantity * each.price)
+                    if each.fee:
+                        move(each.fee_asset, -each.fee)
+                case Record():
+                    if each.out:
+                        move(each.out[0], -each.out[1])
+                    if each.into:
+                        move(*each.into)
     return balances
+
+
+def carry_out(ledger: LedgerService, ledger_api: str, steps: list[Step]) -> list[Step]:
+    """Take the steps in this order, and return those that must be booked, without repeats.
+
+    Checks that exactly the records are refused that would take out more than there is.
+    """
+    booked: dict[UUID, Step] = {}
+    for is_record, run in groupby(steps, key=lambda each: isinstance(each, Record)):
+        if not is_record:
+            events = [each for each in run if not isinstance(each, Record)]
+            ledger.book(events)
+            booked = {**{each.event_id: each for each in events}, **booked}
+            continue
+        for each in run:
+            assert isinstance(each, Record)
+            own = [step for step in booked.values() if step.account_id == each.account_id]
+            is_covered = (
+                each.out is None or expected_balances(own).get(each.out[0], 0) >= each.out[1]
+            )
+            is_accepted = each.event_id in booked or is_covered
+            assert each.send(ledger_api) == (200 if is_accepted else 409)
+            if is_accepted:
+                booked.setdefault(each.event_id, each)
+    return list(booked.values())
 
 
 @settings(max_examples=50, deadline=None)
 @given(deliveries())
-def test_books_match_the_venue_after_resets_and_repeated_and_reordered_deliveries(
-    ledger: LedgerService, stream: tuple[list[list[Period]], list[BusEvent]]
+def test_books_do_not_drift_after_funding_resets_and_repeated_and_reordered_deliveries(
+    ledger: LedgerService, ledger_api: str, stream: tuple[list[list[Period]], list[Step]]
 ) -> None:
     accounts, delivered = stream
 
-    ledger.book(delivered)
+    booked = carry_out(ledger, ledger_api, delivered)
 
     for periods in accounts:
-        events = [each for period in periods for each in period.events()]
-        if events:
-            account_id = events[0].account_id
+        steps = [each for period in periods for each in period.steps()]
+        if steps:
+            account_id = steps[0].account_id
+            own = [each for each in booked if each.account_id == account_id]
+            assert without_zeros(ledger.holdings(account_id)) == without_zeros(
+                expected_balances(own)
+            )
+            assert ledger.entry_count(account_id) == len(own)
             assert_books_match(ledger, account_id, periods)
-            assert ledger.entry_count(account_id) == len(events)
-            booked = {each.event_id: each for each in delivered if each in events}
-            assert_average_cost(ledger, account_id, list(booked.values()))
+            assert_average_cost(ledger, account_id, own)
 
 
 def assert_books_match(ledger: LedgerService, account_id: UUID, periods: list[Period]) -> None:
     current = periods[-1]
-    assert without_zeros(ledger.holdings(account_id)) == without_zeros(venue_balances(current))
     unbalanced = ledger.query(
         """
         SELECT entry_id, asset, sum(amount) FROM postings WHERE owner_account_id = %s
@@ -185,7 +269,7 @@ def without_zeros(balances: dict[str, Decimal]) -> dict[str, Decimal]:
     return {asset: amount for asset, amount in balances.items() if amount}
 
 
-def assert_average_cost(ledger: LedgerService, account_id: UUID, booked: list[BusEvent]) -> None:
+def assert_average_cost(ledger: LedgerService, account_id: UUID, booked: list[Step]) -> None:
     """Work out Average cost and realized P&L again, in exact fractions and the order booked."""
     held: dict[str, Fraction] = {}
     average: dict[str, Fraction] = {}
