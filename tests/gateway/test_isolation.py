@@ -48,6 +48,8 @@ def test_user_cannot_reach_another_users_account_through_the_api(
         bob.delete(f"{account}/api-keys/{key_id}"),
         bob.get(f"{account}/limits"),
         bob.put(f"{account}/limits", json=NO_LIMITS),
+        bob.get(f"{account}/kill-switch"),
+        bob.post(f"{account}/kill-switch", json={"action": "engage"}),
     ]
 
     assert [response.status_code for response in responses] == [404] * len(responses)
@@ -166,6 +168,7 @@ def test_every_account_scoped_table_has_row_level_security(
         "venue_grants",
         "exposures",
         "risk_limits",
+        "kill_switches",
     }
     assert expected <= tables.keys()
     assert all(tables.values()), tables

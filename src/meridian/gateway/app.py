@@ -5,7 +5,16 @@ from fastapi import FastAPI, Request, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
-from meridian.gateway import _accounts, _api_keys, _ledger_reads, _orders, _risk, _sessions, _stream
+from meridian.gateway import (
+    _accounts,
+    _api_keys,
+    _kill_switch,
+    _ledger_reads,
+    _orders,
+    _risk,
+    _sessions,
+    _stream,
+)
 from meridian.gateway._account_reader import AccountReader
 from meridian.gateway._binance_route import BinanceRoute
 from meridian.gateway._credentials import (
@@ -14,6 +23,7 @@ from meridian.gateway._credentials import (
     SignInThrottle,
     TooManySignInsError,
 )
+from meridian.gateway._kill_switch import KillSwitchEngagedError, OpenOrderCanceler
 from meridian.gateway._ledger_client import LedgerClient, LedgerUnavailableError
 from meridian.gateway._order_router import OrderRouter, VenueNotConnectedError
 from meridian.gateway._order_status import IllegalTransitionError
@@ -54,13 +64,19 @@ def create_app(
     if simulator is not None:
         adapters[Venue.SIMULATOR] = simulator
     order_router = OrderRouter(database, {**adapters, **(venues or {})})
+    open_order_canceler = OpenOrderCanceler(database, order_router)
     ledger = LedgerClient(settings.ledger_url)
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         await database.open()
         try:
-            async with ledger, simulator or nullcontext(), order_router.running():
+            async with (
+                ledger,
+                simulator or nullcontext(),
+                open_order_canceler.running(),
+                order_router.running(),
+            ):
                 yield
         finally:
             await database.close()
@@ -69,6 +85,7 @@ def create_app(
     app.state.settings = settings
     app.state.database = database
     app.state.order_router = order_router
+    app.state.open_order_canceler = open_order_canceler
     app.state.submit_limiter = SubmitLimiter(settings.submit_limit, settings.submit_window_seconds)
     app.state.ledger = ledger
     app.state.credential_vault = vault
@@ -79,6 +96,7 @@ def create_app(
     app.add_exception_handler(AccountNotFoundError, _account_not_found)
     app.add_exception_handler(TooManySignInsError, _too_many_sign_ins)
     app.add_exception_handler(SubmitLimitExceededError, _submit_limit_exceeded)
+    app.add_exception_handler(KillSwitchEngagedError, _kill_switch_engaged)
     app.add_exception_handler(VenueNotConnectedError, _venue_not_connected)
     app.add_exception_handler(CredentialsRefusedError, _credentials_refused)
     app.add_exception_handler(VenueUnavailableError, _venue_unavailable)
@@ -92,6 +110,7 @@ def create_app(
     app.include_router(_ledger_reads.router)
     app.include_router(_risk.router)
     app.include_router(_stream.router)
+    app.include_router(_kill_switch.router)
     app.add_api_route("/healthz", _health, include_in_schema=False)
     return app
 
@@ -115,6 +134,12 @@ async def _submit_limit_exceeded(_: Request, error: Exception) -> JSONResponse:
         {"detail": "Too many submits for this Account; try again later"},
         status.HTTP_429_TOO_MANY_REQUESTS,
         headers={"Retry-After": str(error.retry_after_seconds)},
+    )
+
+
+async def _kill_switch_engaged(_: Request, __: Exception) -> JSONResponse:
+    return JSONResponse(
+        {"detail": "A Kill switch is engaged, so no new Orders are taken"}, status.HTTP_423_LOCKED
     )
 
 

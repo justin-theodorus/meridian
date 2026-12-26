@@ -26,6 +26,7 @@ from pydantic import (
 from meridian.gateway._amounts import Amount, PositiveAmount
 from meridian.gateway._dependencies import Caller, Database
 from meridian.gateway._exposure import lock_exposure, save_exposure
+from meridian.gateway._kill_switch import hold_kill_switches, require_released
 from meridian.gateway._order_router import OrderRouter
 from meridian.gateway._order_status import OrderStatus, check_transition
 from meridian.gateway._outbox import record_order_change
@@ -143,10 +144,12 @@ async def submit_order(
     The answer is stored with the Order, so a retry gets it back unchanged even when the Order has
     moved on since. List the Orders to see the current status.
 
+    An engaged Kill switch, the Account's or the global one, answers 423, and nothing is saved.
     An Account that submits too fast gets 429 with a Retry-After header, and nothing is saved.
     Retries of a saved Order are not limited.
     """
     async with database.account_transaction(caller, account_id) as connection:
+        await hold_kill_switches(connection, account_id)
         venue, now = await _venue_and_time(connection, account_id)
         # Held until commit, so that concurrent Orders are checked one after another.
         exposure = await lock_exposure(connection, account_id, body.symbol)
@@ -163,6 +166,7 @@ async def submit_order(
         if not await _insert(connection, account_id, idempotency_key, body, order, answer):
             return await _original_answer(connection, account_id, idempotency_key, body)
         # Raising rolls the insert back, so the Idempotency key stays unused.
+        await require_released(connection, account_id)
         order_router.require_connected(venue)
         submit_limiter.count(account_id)
         if breach is None:

@@ -50,6 +50,14 @@ class VenueNotConnectedError(Exception):
 
 
 @dataclass(frozen=True, slots=True)
+class OpenOrderRef:
+    """What it takes to cancel an open Order at its Venue."""
+
+    ref: VenueOrderRef
+    symbol: Symbol
+
+
+@dataclass(frozen=True, slots=True)
 class _OrderState:
     id: UUID
     symbol: Symbol
@@ -256,6 +264,24 @@ class OrderRouter:
             order = await _lock_order(connection, ref)
         if order is not None and not order.is_acknowledged:
             await self._finish_send(venue, ref, is_acknowledged=True)
+
+
+async def request_cancels(connection: Connection, account_id: UUID) -> list[OpenOrderRef]:
+    """Save a cancel request for each open Order, which `OrderRouter.cancel` then passes on.
+
+    Those whose cancel was requested before are returned as well, because that may have failed.
+    """
+    open_orders = await _lock_open_orders(connection, account_id)
+    for order in open_orders.values():
+        if order.status is OrderStatus.PENDING_CANCEL:
+            continue
+        check_transition(order.id, order.status, OrderStatus.PENDING_CANCEL)
+        await connection.execute(
+            "UPDATE orders SET status = %s, updated_at = now() WHERE id = %s AND account_id = %s",
+            (OrderStatus.PENDING_CANCEL.value, order.id, account_id),
+        )
+        await record_order_change(connection, account_id, order.id)
+    return [OpenOrderRef(ref, order.symbol) for ref, order in open_orders.items()]
 
 
 async def _save_when_possible(subject: object, save: Callable[[], Awaitable[None]]) -> None:
