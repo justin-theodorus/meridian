@@ -1,6 +1,7 @@
 #include "engine_bindings.hpp"
 
 #include <nanobind/stl/filesystem.h>
+#include <nanobind/stl/string.h>
 #include <nanobind/stl/variant.h>
 
 #include <unistd.h>

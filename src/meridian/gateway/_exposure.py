@@ -5,13 +5,14 @@ after another. Take it after the Order's own lock and before recording any outbo
 """
 
 from dataclasses import dataclass, replace
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal, localcontext
 from uuid import UUID
 
 from psycopg.rows import class_row
 
 from meridian.gateway.database import Connection
+from meridian.gateway.marks import MarkSource
 from meridian.gateway.venue import Side, Symbol
 
 # Singapore has no daylight saving time.
@@ -26,6 +27,40 @@ def trading_day_of(moment: datetime) -> date:
     return moment.astimezone(_SINGAPORE).date()
 
 
+def start_of_trading_day(moment: datetime) -> datetime:
+    return datetime.combine(trading_day_of(moment), time(), _SINGAPORE)
+
+
+@dataclass(frozen=True, slots=True)
+class _Holding:
+    quantity: Decimal
+    average_cost: Decimal
+
+    def traded(self, signed: Decimal, price: Decimal) -> "tuple[_Holding, Decimal]":
+        """The holding after buying `signed`, or selling if negative, and what that realized."""
+        with localcontext(prec=EXACT_PRECISION):
+            quantity = self.quantity + signed
+            is_closing = self.quantity * signed < 0
+            closed = min(abs(signed), abs(self.quantity)) if is_closing else _ZERO
+            gain = (price - self.average_cost) * closed * (1 if self.quantity > 0 else -1)
+            if quantity == 0:
+                average_cost = _ZERO
+            elif not is_closing:
+                cost = abs(self.quantity) * self.average_cost + abs(signed) * price
+                average_cost = cost / abs(quantity)
+            elif abs(signed) > abs(self.quantity):
+                average_cost = price
+            else:
+                average_cost = self.average_cost
+        return _Holding(quantity, average_cost), gain
+
+    def unrealized_pnl(self, price: Decimal | None) -> Decimal:
+        if self.quantity == 0 or price is None:
+            return _ZERO
+        with localcontext(prec=EXACT_PRECISION):
+            return (price - self.average_cost) * self.quantity
+
+
 @dataclass(frozen=True, slots=True)
 class Exposure:
     symbol: Symbol
@@ -35,7 +70,11 @@ class Exposure:
     average_cost: Decimal
     realized_pnl_today: Decimal
     trading_day: date | None
+    """The day of the latest fill, which `realized_pnl_today` and the opening position are of."""
     last_fill_price: Decimal | None
+    opening_position_qty: Decimal
+    """The position when `trading_day` began."""
+    opening_average_cost: Decimal
 
     def with_opened(self, side: Side, quantity: Decimal) -> "Exposure":
         """Count `quantity` of an Order as open; a negative one is no longer open."""
@@ -51,49 +90,66 @@ class Exposure:
         Fees are left out, because a Venue may charge them in any Asset.
         """
         signed = quantity if side is Side.BUY else -quantity
-        held = self.position_qty
-        is_closing = held * signed < 0
-        with localcontext(prec=EXACT_PRECISION):
-            position = held + signed
-            closed = min(quantity, abs(held)) if is_closing else _ZERO
-            gain = (price - self.average_cost) * closed * (1 if held > 0 else -1)
-            if position == 0:
-                average_cost = _ZERO
-            elif not is_closing:
-                average_cost = (abs(held) * self.average_cost + quantity * price) / abs(position)
-            elif quantity > abs(held):
-                average_cost = price
-            else:
-                average_cost = self.average_cost
-        day, realized = self._realized_with(gain, trading_day_of(filled_at))
+        position, gain = self._position.traded(signed, price)
+        day = trading_day_of(filled_at)
+        opening, realized = self._opening, self.realized_pnl_today
+        if self.trading_day is None or day > self.trading_day:
+            opening, realized = self._position, _ZERO
+        elif day < self.trading_day:  # Reported late, so today began after it.
+            day = self.trading_day
+            opening, gain_before_today = opening.traded(signed, price)
+            gain -= gain_before_today
         return replace(
             self.with_opened(side, -quantity),
-            position_qty=position,
-            average_cost=average_cost,
-            realized_pnl_today=realized,
+            position_qty=position.quantity,
+            average_cost=position.average_cost,
+            realized_pnl_today=realized + gain,
             trading_day=day,
             last_fill_price=price,
+            opening_position_qty=opening.quantity,
+            opening_average_cost=opening.average_cost,
         )
 
     def after_venue_reset(self) -> "Exposure":
         """Without a position, as when the Account was opened with a Venue grant.
 
         Open Orders end one by one. What was realized today stays, because a Venue reset neither
-        starts a new Trading day nor lifts the Daily loss limit.
+        starts a new Trading day nor lifts the Daily loss limit. So does the part of the opening
+        position that was closed to realize it, which it is measured from.
         """
-        return replace(self, position_qty=_ZERO, average_cost=_ZERO)
+        held, opening = self.position_qty, self.opening_position_qty
+        wiped = min(abs(held), abs(opening)) if held * opening > 0 else _ZERO
+        return replace(
+            self,
+            position_qty=_ZERO,
+            average_cost=_ZERO,
+            opening_position_qty=opening - wiped.copy_sign(opening),
+        )
 
-    def _realized_with(self, gain: Decimal, day: date) -> tuple[date, Decimal]:
-        if self.trading_day is None or day > self.trading_day:
-            return day, gain
-        if day < self.trading_day:  # Reported late: it belongs to a day that is over.
-            return self.trading_day, self.realized_pnl_today
-        return day, self.realized_pnl_today + gain
+    @property
+    def _position(self) -> _Holding:
+        return _Holding(self.position_qty, self.average_cost)
 
-    def pnl(self, today: date, mid: Decimal | None) -> Decimal:
-        """P&L realized on the Trading day `today`, plus unrealized P&L at `mid`."""
+    @property
+    def _opening(self) -> _Holding:
+        return _Holding(self.opening_position_qty, self.opening_average_cost)
+
+    def daily_pnl(self, today: date, marks: MarkSource) -> Decimal:
+        """What the symbol gained since the Trading day `today` began, without fees.
+
+        That is realized plus unrealized P&L, both against Average cost, less the unrealized P&L at
+        00:00. A position held overnight therefore counts from the Mid at 00:00, whether it is still
+        open or was closed today. While that Mid is not known, it counts from Average cost.
+        """
+        # Without a fill today, the day began with the position as it is.
+        has_traded = self.trading_day is not None and self.trading_day >= today
+        opening = self._opening if has_traded else self._position
         with localcontext(prec=EXACT_PRECISION):
-            return self.realized_pnl(today) + self.unrealized_pnl(mid)
+            return (
+                self.realized_pnl(today)
+                + self.unrealized_pnl(marks.mid(self.symbol))
+                - opening.unrealized_pnl(marks.opening_mid(self.symbol, today))
+            )
 
     def realized_pnl(self, today: date) -> Decimal:
         # A Venue's clock may be slightly ahead, so its fills can already carry the next day.
@@ -102,11 +158,8 @@ class Exposure:
         return _ZERO
 
     def unrealized_pnl(self, mid: Decimal | None) -> Decimal:
-        price = self.valuation_price(mid)
-        if self.position_qty == 0 or price is None:
-            return _ZERO
-        with localcontext(prec=EXACT_PRECISION):
-            return (price - self.average_cost) * self.position_qty
+        """Against Average cost, whenever the position was opened."""
+        return self._position.unrealized_pnl(self.valuation_price(mid))
 
     def valuation_price(self, mid: Decimal | None) -> Decimal | None:
         """The Mid, or the Account's last fill price while there is none."""
@@ -119,7 +172,7 @@ class Exposure:
 
 
 _COLUMNS = """symbol, position_qty, open_buy_qty, open_sell_qty, average_cost, realized_pnl_today,
-    trading_day, last_fill_price"""
+    trading_day, last_fill_price, opening_position_qty, opening_average_cost"""
 
 
 async def lock_exposure(connection: Connection, account_id: UUID, symbol: Symbol) -> Exposure:
@@ -159,7 +212,7 @@ async def save_exposure(connection: Connection, account_id: UUID, exposure: Expo
         """
         UPDATE exposures SET position_qty = %s, open_buy_qty = %s, open_sell_qty = %s,
             average_cost = %s, realized_pnl_today = %s, trading_day = %s, last_fill_price = %s,
-            updated_at = now()
+            opening_position_qty = %s, opening_average_cost = %s, updated_at = now()
         WHERE account_id = %s AND symbol = %s
         """,
         (
@@ -170,6 +223,8 @@ async def save_exposure(connection: Connection, account_id: UUID, exposure: Expo
             exposure.realized_pnl_today,
             exposure.trading_day,
             exposure.last_fill_price,
+            exposure.opening_position_qty,
+            exposure.opening_average_cost,
             account_id,
             exposure.symbol.value,
         ),

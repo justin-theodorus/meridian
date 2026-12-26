@@ -16,13 +16,14 @@ from pathlib import Path
 from typing import Never, Self
 from uuid import UUID
 
-from meridian.engine import LiveEngine, OrderCanceled, OrderFilled, QueueModel
+from meridian.engine import LiveEngine, OrderCanceled, OrderFilled, QueueModel, TopOfBookChanged
 from meridian.marketdata import (
     BookSnapshot,
     BookUpdate,
     Gap,
     MarketEvent,
     Side,
+    Trade,
     encode_market_record,
 )
 from meridian.recorder import exclusive_tape
@@ -49,6 +50,7 @@ QUOTE_ASSET = "USDT"
 # Closing a segment compresses it while orders wait, about 0.3 s at this size.
 DEFAULT_SEGMENT_BYTES = 8 * 1024 * 1024
 _MAX_BATCH = 1000
+_MAX_KEPT_TRADES = 10_000
 _DECIMAL_PLACES = 8
 _EPOCH = datetime.fromtimestamp(0, UTC)
 
@@ -106,7 +108,9 @@ class Simulator:
         self._writer = writer
         self._engine = engine
         self._symbols = frozenset(symbols)
-        self._synced_symbols: set[str] = set()
+        self._synced_symbols: dict[str, int] = {}
+        """Those with a current book, and the Tape offset it has been current from."""
+        self._new_trades: deque[Trade] = deque(maxlen=_MAX_KEPT_TRADES)
         self._unmatched: list[tuple[int, int, int, bytes]] = []
         self._failure: asyncio.Future[Never] = asyncio.get_running_loop().create_future()
 
@@ -190,16 +194,33 @@ class Simulator:
     def append_market(self, events: Iterable[MarketEvent], receive_ts_ns: int) -> None:
         for event in events:
             record_type, payload = encode_market_record(event)
-            self._append(receive_ts_ns, record_type, payload)
+            offset = self._append(receive_ts_ns, record_type, payload)
             # The normalizer only passes on an update that follows the book.
             if isinstance(event, BookSnapshot | BookUpdate):
-                self._synced_symbols.add(event.symbol)
+                self._synced_symbols.setdefault(event.symbol, offset)
             elif isinstance(event, Gap):
-                self._synced_symbols.discard(event.symbol)
+                self._synced_symbols.pop(event.symbol, None)
+            else:
+                self._new_trades.append(event)
 
     def suspend_books(self) -> None:
         """Take no orders until each book is known to be current again."""
         self._synced_symbols.clear()
+
+    def top_of_book(self, symbol: str) -> TopOfBookChanged | None:
+        """The best bid and ask of Market liquidity, or None while there is no current book."""
+        # Read first, so that the top is at least as new.
+        matched_to, _ = self._engine.progress
+        synced_at = self._synced_symbols.get(symbol)
+        if synced_at is None or matched_to <= synced_at:
+            return None
+        return self._engine.top_of_book(symbol)
+
+    def take_trades(self) -> list[Trade]:
+        """The public trades since the last call, of every symbol, oldest first."""
+        trades = list(self._new_trades)
+        self._new_trades.clear()
+        return trades
 
     # The Venue interface
 

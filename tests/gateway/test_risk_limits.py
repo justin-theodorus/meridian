@@ -430,12 +430,71 @@ def test_orders_that_only_shrink_a_position_pass_the_daily_loss_limit(
     assert not is_rejected(trader, limit_order(closing, "4"))
 
 
-def test_unrealized_loss_is_measured_from_average_cost_also_after_a_night(
+def before_today() -> datetime:
+    return start_of_trading_day() - timedelta(milliseconds=1)
+
+
+@pytest.mark.parametrize(
+    ("opened", "opening_mid", "still_allowed", "too_far"),
+    [("BUY", "80", "75.01", "75"), ("BUY", "120", "115.01", "115"), ("SELL", "80", "84.99", "85")],
+)
+def test_position_held_overnight_loses_from_the_mid_at_midnight(
+    opened: str,
+    opening_mid: str,
+    still_allowed: str,
+    too_far: str,
+    trader: Trader,
+    fake_venue: FakeVenue,
+    fake_marks: FakeMarks,
+) -> None:
+    trader.set_limits(daily_loss_limit="50")
+    trade(trader, fake_venue, opened, "10", "100", filled_at=before_today())
+    fake_marks.set_opening("BTCUSDT", opening_mid)
+
+    fake_marks.set("BTCUSDT", still_allowed)
+    assert not is_rejected(trader, limit_order(opened, "1"))
+    fake_marks.set("BTCUSDT", too_far)
+    assert is_rejected(trader, limit_order(opened, "1"))
+
+
+def test_closing_a_position_held_overnight_does_not_change_the_daily_loss(
+    trader: Trader, fake_venue: FakeVenue, fake_marks: FakeMarks
+) -> None:
+    trade(trader, fake_venue, "BUY", "10", "100", filled_at=before_today())
+    fake_marks.set_opening("BTCUSDT", "80")
+    fake_marks.set("BTCUSDT", "76")
+
+    def assert_loss_is_40() -> None:
+        trader.set_limits(daily_loss_limit="40.01")
+        assert not is_rejected(trader, limit_order("BUY", "1"))
+        trader.set_limits(daily_loss_limit="40")
+        assert is_rejected(trader, limit_order("BUY", "1"))
+        trader.set_limits()
+
+    assert_loss_is_40()
+    trade(trader, fake_venue, "SELL", "4", "76", filled_at=start_of_trading_day())
+    assert_loss_is_40()
+    trade(trader, fake_venue, "SELL", "6", "76", filled_at=start_of_trading_day())
+    assert_loss_is_40()
+
+
+def test_position_opened_today_loses_from_its_own_price(
     trader: Trader, fake_venue: FakeVenue, fake_marks: FakeMarks
 ) -> None:
     trader.set_limits(daily_loss_limit="50")
-    yesterday = start_of_trading_day() - timedelta(milliseconds=1)
-    trade(trader, fake_venue, "BUY", "10", "100", filled_at=yesterday)
+    trade(trader, fake_venue, "BUY", "10", "100", filled_at=start_of_trading_day())
+    fake_marks.set_opening("BTCUSDT", "80")
+
+    fake_marks.set("BTCUSDT", "95")
+
+    assert is_rejected(trader, limit_order("BUY", "1"))
+
+
+def test_unrealized_loss_is_measured_from_average_cost_without_the_mid_at_midnight(
+    trader: Trader, fake_venue: FakeVenue, fake_marks: FakeMarks
+) -> None:
+    trader.set_limits(daily_loss_limit="50")
+    trade(trader, fake_venue, "BUY", "10", "100", filled_at=before_today())
 
     fake_marks.set("BTCUSDT", "95")
 
@@ -459,15 +518,19 @@ def test_trading_day_starts_at_midnight_in_singapore(trader: Trader, fake_venue:
     assert is_rejected(trader, limit_order("BUY", "1"))
 
 
+@pytest.mark.parametrize("held_overnight", ["2", "0"])
 def test_fill_reported_a_trading_day_late_does_not_count_today(
-    trader: Trader, fake_venue: FakeVenue
+    held_overnight: str, trader: Trader, fake_venue: FakeVenue, fake_marks: FakeMarks
 ) -> None:
-    trader.set_limits(daily_loss_limit="50")
-    today = start_of_trading_day()
-    trade(trader, fake_venue, "BUY", "2", "100", filled_at=today)
+    fake_marks.set("BTCUSDT", "100")
+    fake_marks.set_opening("BTCUSDT", "100")
+    if held_overnight != "0":
+        trade(trader, fake_venue, "BUY", held_overnight, "100", filled_at=before_today())
+    trade(trader, fake_venue, "BUY", "2", "100", filled_at=start_of_trading_day())
 
-    trade(trader, fake_venue, "SELL", "2", "40", filled_at=today - timedelta(milliseconds=1))
+    trade(trader, fake_venue, "SELL", "2", "40", filled_at=before_today())
 
+    trader.set_limits(daily_loss_limit="0.01")
     assert not is_rejected(trader, limit_order("BUY", "1"))
 
 

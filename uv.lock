@@ -851,8 +851,11 @@ recorder = [
     { name = "websockets" },
 ]
 simulator = [
+    { name = "confluent-kafka" },
     { name = "fastapi" },
     { name = "httpx" },
+    { name = "psycopg", extra = ["binary"] },
+    { name = "pydantic" },
     { name = "uvicorn" },
     { name = "websockets" },
 ]
@@ -927,8 +930,11 @@ recorder = [
     { name = "websockets", specifier = ">=17.4" },
 ]
 simulator = [
+    { name = "confluent-kafka", specifier = ">=2.16" },
     { name = "fastapi", specifier = ">=0.168" },
     { name = "httpx", specifier = ">=0.29.0" },
+    { name = "psycopg", extras = ["binary"], specifier = ">=3.3" },
+    { name = "pydantic", specifier = ">=2.12" },
     { name = "uvicorn", specifier = ">=0.58" },
     { name = "websockets", specifier = ">=17.4" },
 ]

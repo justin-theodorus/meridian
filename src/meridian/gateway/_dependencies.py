@@ -1,7 +1,10 @@
 """What route handlers ask for: the database and the authenticated caller."""
 
+from collections.abc import Awaitable
 from typing import Annotated, cast
+from urllib.parse import urlsplit
 
+import anyio
 from fastapi import Depends, HTTPException, Request, WebSocket, status
 from fastapi.requests import HTTPConnection
 from fastapi.security import APIKeyCookie, HTTPBearer
@@ -57,6 +60,38 @@ async def authenticate_websocket(
     return await _find_principal(
         database, websocket, api_key, websocket.cookies.get(SESSION_COOKIE)
     )
+
+
+async def authenticate_new_websocket(websocket: WebSocket, database: GatewayDatabase) -> Principal:
+    """Who is opening the WebSocket. Refuses a browser's from another site, and strangers."""
+    _refuse_foreign_origin(websocket)
+    principal = await authenticate_websocket(websocket, database)
+    if principal is None:
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Not authenticated")
+    return principal
+
+
+def _refuse_foreign_origin(websocket: WebSocket) -> None:
+    """Browsers let any page open a WebSocket, and may add the session cookie to it."""
+    origin = websocket.headers.get("origin")
+    if origin is None or "authorization" in websocket.headers:
+        return
+    if urlsplit(origin).netloc.lower() != websocket.headers.get("host", "").lower():
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Not allowed from this origin")
+
+
+async def until_disconnected(websocket: WebSocket, sending: Awaitable[None]) -> None:
+    """Run `sending` until it is done or the client leaves. What the client sends is ignored."""
+
+    async def wait_for_disconnect(sending_scope: anyio.CancelScope) -> None:
+        while (await websocket.receive())["type"] != "websocket.disconnect":
+            pass
+        sending_scope.cancel()
+
+    async with anyio.create_task_group() as tasks:
+        tasks.start_soon(wait_for_disconnect, tasks.cancel_scope)
+        await sending
+        tasks.cancel_scope.cancel()
 
 
 async def _find_principal(

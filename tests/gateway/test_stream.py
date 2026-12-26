@@ -68,6 +68,7 @@ def test_new_stream_starts_with_open_orders_recent_fills_and_positions(
         ],
         "realized_pnl_today": "0",
         "unrealized_pnl": "0",
+        "daily_pnl": "0",
     }
 
 
@@ -124,6 +125,19 @@ def test_pnl_changes_with_the_mid_without_any_order(
 
     assert update["type"] == "positions"
     assert update["unrealized_pnl"] == "-1500"
+
+
+def test_daily_pnl_counts_a_position_held_overnight_from_the_mid_at_midnight(
+    trader: Trader, fake_venue: FakeVenue, fake_marks: FakeMarks
+) -> None:
+    fake_venue.fill(trader.place(), "1.5", filled_at=datetime.now(UTC) - timedelta(days=2))
+    fake_marks.set_opening("BTCUSDT", "59000")
+    fake_marks.set("BTCUSDT", "59100")
+
+    with following(trader) as stream:
+        positions = stream.until("positions")[-1]
+
+    assert (positions["unrealized_pnl"], positions["daily_pnl"]) == ("-1350", "150")
 
 
 def test_average_cost_is_rounded_to_the_smallest_amount(

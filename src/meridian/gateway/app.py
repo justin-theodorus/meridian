@@ -10,6 +10,7 @@ from meridian.gateway import (
     _api_keys,
     _kill_switch,
     _ledger_reads,
+    _market,
     _orders,
     _risk,
     _sessions,
@@ -29,6 +30,7 @@ from meridian.gateway._ledger_client import LedgerClient, LedgerUnavailableError
 from meridian.gateway._order_router import OrderRouter, VenueNotConnectedError
 from meridian.gateway._order_status import IllegalTransitionError
 from meridian.gateway._rate_limit import SubmitLimiter, SubmitLimitExceededError
+from meridian.gateway._ticks import TickFeed
 from meridian.gateway._vault import CredentialVault
 from meridian.gateway.binance_testnet import (
     BinanceTestnet,
@@ -53,7 +55,7 @@ def create_app(
     Submits for an Account whose Venue has no adapter are refused. The Binance testnet always has
     one, and the Simulator has one if the settings say where it is. `venues` adds to these or
     replaces them. `binance_testnet` replaces the client of the real testnet.
-    `mark_source` gives the Mids that risk limits are checked at.
+    `mark_source` gives the Mids that risk limits are checked at, instead of the ticks on the bus.
     """
     settings = settings or GatewaySettings.from_env()
     database = GatewayDatabase(settings.database_url)
@@ -67,6 +69,8 @@ def create_app(
     order_router = OrderRouter(database, {**adapters, **(venues or {})})
     open_order_canceler = OpenOrderCanceler(database, order_router)
     ledger = LedgerClient(settings.ledger_url)
+    bus = settings.kafka_bootstrap_servers
+    tick_feed = None if bus is None else TickFeed(bus)
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
@@ -75,6 +79,7 @@ def create_app(
             async with (
                 ledger,
                 simulator or nullcontext(),
+                nullcontext() if tick_feed is None else tick_feed.running(),
                 open_order_canceler.running(),
                 order_router.running(),
             ):
@@ -91,7 +96,8 @@ def create_app(
     app.state.ledger = ledger
     app.state.credential_vault = vault
     app.state.binance_testnet = binance_testnet
-    app.state.mark_source = mark_source or NoMarks()
+    app.state.mark_source = mark_source or tick_feed or NoMarks()
+    app.state.tick_feed = tick_feed
     app.state.password_verifier = PasswordVerifier()
     app.state.sign_in_throttle = SignInThrottle()
     app.add_exception_handler(AccountNotFoundError, _account_not_found)
@@ -112,6 +118,7 @@ def create_app(
     app.include_router(_risk.router)
     app.include_router(_stream.router)
     app.include_router(_kill_switch.router)
+    app.include_router(_market.router)
     app.add_api_route("/healthz", _health, include_in_schema=False)
     return app
 

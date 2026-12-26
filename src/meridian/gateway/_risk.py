@@ -193,7 +193,7 @@ async def _daily_loss_breach(
         return None
     today = trading_day_of(now)
     exposures = await read_exposures(connection, account_id)
-    pnl = sum((each.pnl(today, marks.mid(each.symbol)) for each in exposures), Decimal(0))
+    pnl = sum((each.daily_pnl(today, marks) for each in exposures), Decimal(0))
     # Average cost can carry a rounding error far below the smallest amount.
     loss = -pnl.quantize(ONE_UNIT)
     if loss < limits.daily_loss_limit:

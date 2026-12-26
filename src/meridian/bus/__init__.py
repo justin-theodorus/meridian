@@ -11,6 +11,7 @@ from meridian.bus.events import (
     decode_event,
     encode_event,
 )
+from meridian.bus.ticks import Tick, TickLevel, TickTrade, decode_tick, encode_tick, mid_of
 
 __all__ = [
     "CREATE_PROCESSED_EVENTS",
@@ -19,9 +20,15 @@ __all__ = [
     "FillEvent",
     "IdempotentConsumer",
     "OrderEvent",
+    "Tick",
+    "TickLevel",
+    "TickTrade",
     "Topic",
     "VenueGrantEvent",
     "VenueResetEvent",
     "decode_event",
+    "decode_tick",
     "encode_event",
+    "encode_tick",
+    "mid_of",
 ]
