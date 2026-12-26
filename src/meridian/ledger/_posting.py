@@ -10,9 +10,10 @@ everything is sold.
 """
 
 from dataclasses import dataclass
+from datetime import datetime
 from decimal import Decimal, localcontext
 
-from meridian.bus import BusEvent, Connection, FillEvent
+from meridian.bus import BusEvent, Connection, FillEvent, VenueGrantEvent
 from meridian.ledger._average_cost import PRECISION, Holding, trade
 from meridian.ledger._scope import set_account_scope
 
@@ -30,21 +31,46 @@ class _Posting:
     amount: Decimal
 
 
+@dataclass(frozen=True, slots=True)
+class _Entry:
+    kind: str
+    venue: str
+    venue_fill_id: str | None
+    occurred_at: datetime
+
+
 def book_event(connection: Connection, event: BusEvent) -> None:
     """Book the event's effects in the caller's transaction, which must not have booked it yet."""
-    if not isinstance(event, FillEvent):
-        raise TypeError(f"the Ledger does not book {event.event_type} events")
-    _book_fill(connection, event)
+    set_account_scope(connection, event.account_id)
+    match event:
+        case FillEvent():
+            _book_fill(connection, event)
+        case VenueGrantEvent():
+            _book_venue_grant(connection, event)
+        case _:
+            raise TypeError(f"the Ledger does not book {event.event_type} events")
 
 
 def _book_fill(connection: Connection, fill: FillEvent) -> None:
     if fill.quantity <= 0 or fill.price <= 0:
         raise ValueError(f"fill {fill.event_id} has no positive quantity and price")
-    set_account_scope(connection, fill.account_id)
     bought = fill.quantity if fill.side == "BUY" else -fill.quantity
     realized_pnl = _update_position(connection, fill, bought)
     postings = _fill_postings(fill, bought, realized_pnl)
-    _write_entry(connection, fill, postings)
+    entry = _Entry("fill", fill.venue, fill.venue_fill_id, fill.filled_at)
+    _write_entry(connection, fill, entry, postings)
+
+
+def _book_venue_grant(connection: Connection, grant: VenueGrantEvent) -> None:
+    postings = [
+        posting
+        for asset, amount in grant.balances.items()
+        if amount
+        for posting in (_Posting("holding", asset, amount), _Posting("funding", asset, -amount))
+    ]
+    if postings:
+        entry = _Entry("venue_grant", grant.venue, None, grant.granted_at)
+        _write_entry(connection, grant, entry, postings)
 
 
 def _fill_postings(fill: FillEvent, bought: Decimal, realized_pnl: Decimal) -> list[_Posting]:
@@ -93,31 +119,34 @@ def _update_position(connection: Connection, fill: FillEvent, bought: Decimal) -
     return realized_pnl
 
 
-def _write_entry(connection: Connection, fill: FillEvent, postings: list[_Posting]) -> None:
-    entry = connection.execute(
+def _write_entry(
+    connection: Connection, event: BusEvent, entry: _Entry, postings: list[_Posting]
+) -> None:
+    row = connection.execute(
         """
         INSERT INTO journal_entries (owner_account_id, source_event_id, kind, venue, venue_fill_id,
                                      created_by, occurred_at)
-        VALUES (%s, %s, 'fill', %s, %s, %s, %s) RETURNING id
+        VALUES (%s, %s, %s, %s, %s, %s, %s) RETURNING id
         """,
         (
-            fill.account_id,
-            fill.event_id,
-            fill.venue,
-            fill.venue_fill_id,
+            event.account_id,
+            event.event_id,
+            entry.kind,
+            entry.venue,
+            entry.venue_fill_id,
             CONSUMER_NAME,
-            fill.filled_at,
+            entry.occurred_at,
         ),
     ).fetchone()
-    if entry is None:
-        raise RuntimeError(f"the Journal entry for {fill.event_id} was not written")
+    if row is None:
+        raise RuntimeError(f"the Journal entry for {event.event_id} was not written")
     with connection.cursor() as cursor:
         cursor.executemany(
             """
             INSERT INTO ledger_accounts (owner_account_id, kind, asset) VALUES (%s, %s, %s)
             ON CONFLICT DO NOTHING
             """,
-            sorted({(fill.account_id, posting.kind, posting.asset) for posting in postings}),
+            sorted({(event.account_id, posting.kind, posting.asset) for posting in postings}),
         )
         cursor.executemany(
             """
@@ -126,7 +155,7 @@ def _write_entry(connection: Connection, fill: FillEvent, postings: list[_Postin
             WHERE owner_account_id = %s AND kind = %s AND asset = %s
             """,
             [
-                (entry["id"], posting.amount, fill.account_id, posting.kind, posting.asset)
+                (row["id"], posting.amount, event.account_id, posting.kind, posting.asset)
                 for posting in postings
             ],
         )

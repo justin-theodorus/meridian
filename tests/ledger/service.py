@@ -16,7 +16,7 @@ from confluent_kafka import Consumer, KafkaError, Message, Producer, TopicPartit
 from processes import TIMEOUT_SECONDS, running, until
 from psycopg.rows import DictRow, dict_row
 
-from meridian.bus import BusEvent, FillEvent, Topic, encode_event
+from meridian.bus import BusEvent, FillEvent, Topic, VenueGrantEvent, encode_event
 from meridian.ledger import CONSUMER_NAME, AssetBalance, Position, read_balances, read_positions
 
 LEDGER_COMMAND = Path(sys.executable).with_name("meridian-ledger")
@@ -46,6 +46,18 @@ def fill(
             "fee": fee,
             "fee_asset": fee_asset,
             "filled_at": datetime.now(UTC),
+        }
+    )
+
+
+def grant(account_id: UUID, **balances: str) -> VenueGrantEvent:
+    return VenueGrantEvent.model_validate(
+        {
+            "event_id": uuid4(),
+            "account_id": account_id,
+            "venue": "binance_testnet",
+            "balances": balances,
+            "granted_at": datetime.now(UTC),
         }
     )
 
