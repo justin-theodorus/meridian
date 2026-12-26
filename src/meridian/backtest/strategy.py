@@ -1,0 +1,53 @@
+"""What a strategy is: a class that reacts to ticks, its own fills and a timer."""
+
+from dataclasses import dataclass
+from typing import Protocol
+
+from meridian.engine import OrderFilled, Side, TopOfBookChanged, Trade
+
+type Tick = Trade | TopOfBookChanged
+
+
+@dataclass(frozen=True, slots=True)
+class Subscription:
+    """The kinds of tick `Strategy.on_tick` is called for. Fewer make a Backtest faster."""
+
+    trades: bool = True
+    top_of_book: bool = True
+
+
+class Trading(Protocol):
+    """What a strategy can see and do from inside its callbacks."""
+
+    @property
+    def now_ns(self) -> int:
+        """Event time in nanoseconds since the Unix epoch, never the wall clock."""
+
+    def submit(self, *, symbol: str, side: Side, price: int, quantity: int) -> int | None:
+        """Submit a limit order that rests until filled and return its order ID.
+
+        Price and quantity are in units of 1e-8. Returns None when the order is refused because
+        the symbol's book is out of sync: before its first snapshot, and from a Gap to the next
+        one. Fills arrive through `Strategy.on_fill`, always after the calling callback returns.
+        """
+
+
+class Strategy:
+    """Base class of every strategy. Override the callbacks you need.
+
+    A strategy must be deterministic: take the time from `trading.now_ns` and seed any random
+    numbers. Make it a dataclass to have its init fields recorded as the Backtest's parameters.
+    """
+
+    subscription: Subscription = Subscription()
+    timer_interval_ns: int | None = None
+    """How often `on_timer` is called in event time, counted from the first record."""
+
+    def on_tick(self, tick: Tick, trading: Trading) -> None:
+        """A subscribed trade or top-of-book change. Fills it caused were delivered before it."""
+
+    def on_fill(self, fill: OrderFilled, trading: Trading) -> None:
+        """One of the strategy's own orders was filled, in part or in full."""
+
+    def on_timer(self, trading: Trading) -> None:
+        """The timer interval has passed, and every earlier Tape record has been delivered."""

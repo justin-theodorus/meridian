@@ -1,0 +1,237 @@
+"""Runs a strategy over a Tape range in lockstep with the engine, on one thread (ADR 0003)."""
+
+import dataclasses
+import os
+import time
+from collections import deque
+from collections.abc import Collection
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
+from typing import Any
+
+import polars as pl
+
+from meridian.backtest._portfolio import UNITS_PER_ONE, Portfolio, max_drawdown, sharpe
+from meridian.backtest.results import (
+    PNL_CURVE_SCHEMA,
+    TRADES_SCHEMA,
+    BacktestResult,
+    BacktestSummary,
+)
+from meridian.backtest.strategy import Strategy
+from meridian.engine import LockstepReplay, OrderAccepted, OrderFilled, Side, SubmitOrder
+
+type TapePosition = int | datetime
+"""A Tape offset, or the first record stamped at or after a time."""
+
+DEFAULT_SAMPLE_INTERVAL_NS = 60 * 10**9
+# The only Queue model the engine has.
+QUEUE_MODEL = "proportional"
+_EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
+
+
+class EmptyTapeRangeError(ValueError):
+    """The Tape range holds no market records of the symbols."""
+
+
+def run_backtest(
+    strategy: Strategy,
+    tape: str | os.PathLike[str],
+    symbols: Collection[str],
+    *,
+    start: TapePosition | None = None,
+    until: TapePosition | None = None,
+    sample_interval_ns: int = DEFAULT_SAMPLE_INTERVAL_NS,
+) -> BacktestResult:
+    """Replay the symbols' records from `start` up to but excluding `until`.
+
+    The strategy sees each record after the engine has processed it, and its orders reach the
+    engine before the next one. P&L is sampled every `sample_interval_ns` of event time, marked
+    to the Mid, and added up over the symbols, which must therefore share one Quote asset.
+
+    While a symbol's book is out of sync the strategy still gets its trades, resting orders still
+    fill from them, and new orders are refused: they would match liquidity from before the Gap.
+
+    Pass a fresh strategy to every run, because a strategy keeps its state.
+    """
+    if sample_interval_ns <= 0:
+        raise ValueError("sample_interval_ns must be positive")
+    timer_interval_ns = strategy.timer_interval_ns
+    if timer_interval_ns is not None and timer_interval_ns <= 0:
+        raise ValueError("timer_interval_ns must be positive")
+    params = _params(strategy)
+    started = time.perf_counter()
+    replay = LockstepReplay(
+        tape,
+        set(symbols),
+        trades=strategy.subscription.trades,
+        top_of_book=strategy.subscription.top_of_book,
+        **_tape_range(start, until),
+    )
+    start_ns = replay.next_timestamp_ns
+    if start_ns is None:
+        raise EmptyTapeRangeError(
+            f"No market records of {', '.join(sorted(symbols))} in the Tape range"
+        )
+    run = _Run(strategy, replay, sorted(set(symbols)), start_ns)
+    run.replay_all(sample_interval_ns, timer_interval_ns)
+    return run.result(params, sample_interval_ns, started)
+
+
+class _Run:
+    """One Backtest in progress. It is also the `Trading` its strategy is given."""
+
+    def __init__(
+        self, strategy: Strategy, replay: LockstepReplay, symbols: list[str], start_ns: int
+    ) -> None:
+        self._strategy = strategy
+        self._replay = replay
+        self._symbols = symbols
+        self._now_ns = start_ns
+        self._portfolio = Portfolio()
+        self._undelivered: deque[OrderFilled] = deque()
+        self._refused_orders = 0
+        self._samples: list[tuple[int, int]] = [(start_ns, 0)]
+        self._trades: list[tuple[object, ...]] = []
+
+    @property
+    def now_ns(self) -> int:
+        return self._now_ns
+
+    def submit(self, *, symbol: str, side: Side, price: int, quantity: int) -> int | None:
+        if not self._replay.is_synced(symbol):
+            self._refused_orders += 1
+            return None
+        order = SubmitOrder(symbol=symbol, side=side, price=price, quantity=quantity)
+        order_id: int | None = None
+        for event in self._replay.submit(order):
+            if isinstance(event, OrderAccepted):
+                self._portfolio.on_accepted(event)
+                order_id = event.order_id
+            elif isinstance(event, OrderFilled):
+                self._record_fill(event)
+        return order_id
+
+    def replay_all(self, sample_interval_ns: int, timer_interval_ns: int | None) -> None:
+        strategy, replay = self._strategy, self._replay
+        next_sample_ns = self._now_ns + sample_interval_ns
+        next_timer_ns = None if timer_interval_ns is None else self._now_ns + timer_interval_ns
+        while True:
+            deadline_ns = (
+                next_sample_ns if next_timer_ns is None else min(next_sample_ns, next_timer_ns)
+            )
+            while (update := replay.advance(deadline_ns)) is not None:
+                self._now_ns = update.timestamp_ns
+                for fill in update.fills:
+                    self._record_fill(fill)
+                self._deliver_fills()
+                if (tick := update.tick) is not None:
+                    strategy.on_tick(tick, self)
+                    self._deliver_fills()
+            if replay.next_timestamp_ns is None:
+                return
+            self._now_ns = deadline_ns
+            if deadline_ns == next_sample_ns:
+                self._samples.append((deadline_ns, self._pnl()))
+                next_sample_ns += sample_interval_ns
+            if timer_interval_ns is not None and deadline_ns == next_timer_ns:
+                strategy.on_timer(self)
+                self._deliver_fills()
+                next_timer_ns = deadline_ns + timer_interval_ns
+
+    def result(
+        self,
+        params: dict[str, Any],
+        sample_interval_ns: int,
+        started: float,
+    ) -> BacktestResult:
+        replay, portfolio = self._replay, self._portfolio
+        start_ns, _ = self._samples[0]
+        end_ns = replay.last_timestamp_ns
+        # The last stretch is shorter than the others, so it would distort the Sharpe ratio.
+        sharpe_ratio = sharpe([pnl for _, pnl in self._samples], sample_interval_ns)
+        final_pnl = self._pnl()
+        curve = [sample for sample in self._samples if sample[0] < end_ns] + [(end_ns, final_pnl)]
+        return BacktestResult(
+            summary=BacktestSummary(
+                strategy=type(self._strategy).__name__,
+                params=params,
+                symbols=self._symbols,
+                start_ns=start_ns,
+                end_ns=end_ns,
+                queue_model=QUEUE_MODEL,
+                tape_hash=f"{replay.tape_hash:016x}",
+                output_hash=f"{replay.output_hash:016x}",
+                pnl=_decimal(final_pnl),
+                max_drawdown=_decimal(max_drawdown([0, *(pnl for _, pnl in curve)])),
+                sharpe=sharpe_ratio,
+                turnover=_decimal(portfolio.turnover()),
+                fill_ratio=portfolio.fill_ratio(),
+                orders=portfolio.order_count,
+                refused_orders=self._refused_orders,
+                fills=len(self._trades),
+                tape_records=replay.record_count,
+                gaps=replay.gap_count,
+            ),
+            pnl_curve=pl.DataFrame(
+                [(timestamp_ns, _decimal(pnl)) for timestamp_ns, pnl in curve],
+                schema=PNL_CURVE_SCHEMA,
+                orient="row",
+            ),
+            trades=pl.DataFrame(self._trades, schema=TRADES_SCHEMA, orient="row"),
+            elapsed_seconds=time.perf_counter() - started,
+        )
+
+    def _pnl(self) -> int:
+        for symbol in self._symbols:
+            self._portfolio.mark(self._replay.top_of_book(symbol))
+        return self._portfolio.pnl()
+
+    def _record_fill(self, fill: OrderFilled) -> None:
+        self._portfolio.on_fill(fill)
+        self._undelivered.append(fill)
+        self._trades.append(
+            (
+                f"{fill.fill_id.tape_offset}-{fill.fill_id.index}",
+                self._now_ns,
+                self._replay.last_tape_offset,
+                fill.order_id,
+                fill.symbol,
+                fill.side.name,
+                _decimal(fill.price),
+                _decimal(fill.quantity),
+                _decimal(fill.remaining),
+            )
+        )
+
+    def _deliver_fills(self) -> None:
+        while self._undelivered:
+            self._strategy.on_fill(self._undelivered.popleft(), self)
+
+
+def _params(strategy: Strategy) -> dict[str, Any]:
+    if not dataclasses.is_dataclass(strategy):
+        return {}
+    return {
+        field.name: getattr(strategy, field.name)
+        for field in dataclasses.fields(strategy)
+        if field.init
+    }
+
+
+def _tape_range(start: TapePosition | None, until: TapePosition | None) -> dict[str, int]:
+    """The range as the keyword arguments `LockstepReplay` takes."""
+    seeks = {}
+    for name, position in (("from", start), ("until", until)):
+        if isinstance(position, datetime):
+            if position.tzinfo is None:
+                raise ValueError(f"{position} needs a time zone")
+            # Whole microseconds, because a float of seconds would round the nanoseconds.
+            seeks[f"{name}_timestamp_ns"] = (position - _EPOCH) // timedelta(microseconds=1) * 1000
+        elif position is not None:
+            seeks[f"{name}_offset"] = position
+    return seeks
+
+
+def _decimal(units: int) -> Decimal:
+    return Decimal(units) / UNITS_PER_ONE
