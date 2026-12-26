@@ -78,7 +78,7 @@ void bind_live_engine(nb::module_& m) {
             "Hand over the record after the last one on the Tape, waiting while the ring is full.")
         .def("take_events", &take_events,
              nb::sig("def take_events(self) -> list[tuple[int, int, OrderAccepted | OrderFilled | "
-                     "OrderCanceled | CancelRejected]]"),
+                     "OrderCanceled | CancelRejected | OrderExpired | OrderRejected]]"),
              "Everything that happened to orders since the last call, as (offset, timestamp_ns, "
              "event) with the offset and timestamp of the record that caused it.\n\n"
              "Raises the failure that stopped the engine, if one did.")

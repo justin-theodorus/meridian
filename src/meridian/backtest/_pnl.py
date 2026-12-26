@@ -8,7 +8,7 @@ from collections.abc import Sequence
 from itertools import pairwise
 from statistics import fmean, stdev
 
-from meridian.engine import OrderAccepted, OrderFilled, Side, TopOfBookChanged
+from meridian.engine import OrderFilled, Side, TopOfBookChanged
 
 UNITS_PER_ONE = 10**8
 _NS_PER_YEAR = 365 * 24 * 60 * 60 * 10**9
@@ -28,10 +28,10 @@ class PnlTracker:
         self._filled_at_limit = 0
         self.order_count = 0
 
-    def on_accepted(self, order: OrderAccepted) -> None:
+    def on_accepted(self, order_id: int, *, price: int, quantity: int) -> None:
         self.order_count += 1
-        self._limits[order.order_id] = order.price
-        self._ordered_at_limit += order.price * order.quantity
+        self._limits[order_id] = price
+        self._ordered_at_limit += price * quantity
 
     def on_fill(self, fill: OrderFilled) -> None:
         signed = fill.quantity if fill.side is Side.BUY else -fill.quantity

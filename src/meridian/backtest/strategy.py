@@ -37,6 +37,7 @@ class Trading(Protocol):
         the symbol's book is not current: before its first snapshot, from a Gap to the next one,
         and while it has had no update for some seconds. A Bot's order is also refused, with the
         same None, by a risk limit, a Kill switch, the submit limit or the Venue.
+        Raises ValueError when the price or quantity is not positive.
 
         Fills arrive through `Strategy.on_fill`, always after the calling callback returns.
         """

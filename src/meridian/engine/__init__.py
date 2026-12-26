@@ -17,16 +17,28 @@ from meridian._core import (
     LockstepUpdate,
     OrderAccepted,
     OrderCanceled,
+    OrderExpired,
     OrderFilled,
+    OrderRejected,
     PriceLevel,
     QueueModel,
+    RejectReason,
     Side,
     SubmitOrder,
+    TimeInForce,
     TopOfBookChanged,
     Trade,
 )
 
-type Event = OrderAccepted | OrderFilled | TopOfBookChanged | OrderCanceled | CancelRejected
+type Event = (
+    OrderAccepted
+    | OrderFilled
+    | TopOfBookChanged
+    | OrderCanceled
+    | CancelRejected
+    | OrderExpired
+    | OrderRejected
+)
 
 __all__ = [
     "BookSnapshot",
@@ -43,11 +55,15 @@ __all__ = [
     "LockstepUpdate",
     "OrderAccepted",
     "OrderCanceled",
+    "OrderExpired",
     "OrderFilled",
+    "OrderRejected",
     "PriceLevel",
     "QueueModel",
+    "RejectReason",
     "Side",
     "SubmitOrder",
+    "TimeInForce",
     "TopOfBookChanged",
     "Trade",
 ]

@@ -12,6 +12,23 @@
 
 namespace meridian::engine {
 
+namespace {
+
+std::optional<RejectReason> problem_with(const SubmitOrder& order) {
+    if (order.price && order.price->units <= 0) {
+        return RejectReason::PriceNotPositive;
+    }
+    if (order.quantity.units <= 0) {
+        return RejectReason::QuantityNotPositive;
+    }
+    if (!order.price && order.time_in_force != TimeInForce::ImmediateOrCancel) {
+        return RejectReason::MarketOrderMustBeIoc;
+    }
+    return std::nullopt;
+}
+
+}  // namespace
+
 struct Engine::State {
     explicit State(QueueModel model) : queue_model(model) {}
 
@@ -35,8 +52,12 @@ struct Engine::State {
 
     void apply(std::uint64_t offset, const SubmitOrder& order) {
         const OrderId order_id{offset};
+        if (const auto reason = problem_with(order)) {
+            events.emplace_back(OrderRejected{order_id, order.symbol, *reason});
+            return;
+        }
         events.emplace_back(OrderAccepted{order_id, order.symbol, order.side, order.price,
-                                          order.quantity, queue_model});
+                                          order.quantity, order.time_in_force, queue_model});
         book(order.symbol).submit(order_id, order, events);
     }
 
@@ -58,15 +79,6 @@ struct Engine::State {
 };
 
 namespace {
-
-void check(const SubmitOrder& order) {
-    if (order.price.units <= 0) {
-        throw std::invalid_argument("Order price must be positive");
-    }
-    if (order.quantity.units <= 0) {
-        throw std::invalid_argument("Order quantity must be positive");
-    }
-}
 
 void check(const std::vector<PriceLevel>& levels) {
     for (const auto& level : levels) {
@@ -96,7 +108,8 @@ void check(const Trade& trade) {
     }
 }
 
-// An order that is not open is an answer to give, not a command to refuse.
+// An invalid order command gets a rejection event, so that its sender hears of it.
+void check(const SubmitOrder&) {}
 void check(const CancelOrder&) {}
 
 }  // namespace

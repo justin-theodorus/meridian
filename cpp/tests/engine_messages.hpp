@@ -26,6 +26,16 @@ inline Command submit(std::uint64_t offset, Side side, std::int64_t price, std::
     return {offset, SubmitOrder{symbol, side, Price{price}, Quantity{quantity}}};
 }
 
+inline Command ioc(std::uint64_t offset, Side side, std::int64_t price, std::int64_t quantity) {
+    return {offset, SubmitOrder{kBtc, side, Price{price}, Quantity{quantity},
+                                TimeInForce::ImmediateOrCancel}};
+}
+
+inline Command market(std::uint64_t offset, Side side, std::int64_t quantity) {
+    return {offset, SubmitOrder{kBtc, side, std::nullopt, Quantity{quantity},
+                                TimeInForce::ImmediateOrCancel}};
+}
+
 inline Command cancel(std::uint64_t offset, std::uint64_t order, const std::string& symbol = kBtc) {
     return {offset, CancelOrder{symbol, OrderId{order}}};
 }
@@ -36,14 +46,34 @@ inline Event canceled(std::uint64_t order, std::int64_t remaining,
 }
 
 inline Event cancel_rejected(std::uint64_t order, const std::string& symbol = kBtc) {
-    return CancelRejected{OrderId{order}, symbol};
+    return CancelRejected{OrderId{order}, symbol, RejectReason::OrderNotOpen};
 }
 
 inline Event accepted(std::uint64_t order, Side side, std::int64_t price, std::int64_t quantity,
                       const std::string& symbol = kBtc,
                       QueueModel queue_model = QueueModel::Proportional) {
     return OrderAccepted{OrderId{order}, symbol, side, Price{price}, Quantity{quantity},
-                         queue_model};
+                         TimeInForce::GoodTillCanceled, queue_model};
+}
+
+// A market order has no price.
+inline Event accepted_ioc(std::uint64_t order, Side side, std::optional<std::int64_t> price,
+                          std::int64_t quantity) {
+    return OrderAccepted{OrderId{order},
+                         kBtc,
+                         side,
+                         price ? std::optional(Price{*price}) : std::nullopt,
+                         Quantity{quantity},
+                         TimeInForce::ImmediateOrCancel,
+                         QueueModel::Proportional};
+}
+
+inline Event expired(std::uint64_t order, std::int64_t remaining) {
+    return OrderExpired{OrderId{order}, kBtc, Quantity{remaining}};
+}
+
+inline Event rejected(std::uint64_t order, RejectReason reason) {
+    return OrderRejected{OrderId{order}, kBtc, reason};
 }
 
 struct Fill {

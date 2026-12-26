@@ -9,8 +9,9 @@ little-endian and packed, and a text is its length as u8, then its UTF-8 bytes:
     257 cancel           symbol text, the order's Tape offset u64
     258 Queue model      model u8
 
-Side is 1 for BUY and 2 for SELL, the only order type is 1 for LIMIT and the only time in force is 1
-for GTC. Prices and quantities are whole multiples of 0.00000001.
+Side is 1 for BUY and 2 for SELL, the order type 1 for LIMIT and 2 for MARKET, and the time in force
+1 for GTC and 2 for IOC. Prices and quantities are whole multiples of 0.00000001. The price of a
+market order is 0.
 
 The Queue model is 1 for proportional and 2 for pessimistic. Its record is the first of a Tape or
 not on it at all, which means proportional.
@@ -21,7 +22,7 @@ from dataclasses import dataclass
 from enum import IntEnum
 from uuid import UUID
 
-from meridian.engine import QueueModel
+from meridian.engine import QueueModel, TimeInForce
 from meridian.marketdata import Side
 
 QUEUE_MODEL_RECORD_TYPE = 258
@@ -34,14 +35,15 @@ class OrderRecordType(IntEnum):
 
 @dataclass(frozen=True, slots=True)
 class SubmitCommand:
-    """A limit GTC order. Price and quantity are in units of 1e-8."""
+    """Price and quantity are in units of 1e-8. A market order has no price and must be IOC."""
 
     account_id: UUID
     venue_client_order_id: str
     symbol: str
     side: Side
-    price: int
+    price: int | None
     quantity: int
+    time_in_force: TimeInForce = TimeInForce.GTC
 
 
 @dataclass(frozen=True, slots=True)
@@ -56,10 +58,12 @@ _SUBMIT_TAIL = struct.Struct("<BBBqq")
 _ORDER_ID = struct.Struct("<Q")
 _ACCOUNT_ID_SIZE = 16
 _LIMIT = 1
-_GTC = 1
+_MARKET = 2
+_TIME_IN_FORCE_CODES = {TimeInForce.GTC: 1, TimeInForce.IOC: 2}
 _SIDE_CODES = {Side.BUY: 1, Side.SELL: 2}
 _QUEUE_MODEL_CODES = {QueueModel.PROPORTIONAL: 1, QueueModel.PESSIMISTIC: 2}
 _SIDES = {code: side for side, code in _SIDE_CODES.items()}
+_TIMES_IN_FORCE = {code: value for value, code in _TIME_IN_FORCE_CODES.items()}
 
 
 def encode_order_command(command: OrderCommand) -> tuple[OrderRecordType, bytes]:
@@ -71,7 +75,11 @@ def encode_order_command(command: OrderCommand) -> tuple[OrderRecordType, bytes]
                     _text(command.venue_client_order_id),
                     _text(command.symbol),
                     _SUBMIT_TAIL.pack(
-                        _SIDE_CODES[command.side], _LIMIT, _GTC, command.price, command.quantity
+                        _SIDE_CODES[command.side],
+                        _MARKET if command.price is None else _LIMIT,
+                        _TIME_IN_FORCE_CODES[command.time_in_force],
+                        command.price or 0,
+                        command.quantity,
                     ),
                 )
             )
@@ -89,11 +97,16 @@ def decode_order_command(record_type: int, payload: bytes) -> OrderCommand:
                 side, order_type, time_in_force, price, quantity = _SUBMIT_TAIL.unpack(
                     payload[position:]
                 )
-                if (order_type, time_in_force) != (_LIMIT, _GTC):
-                    raise ValueError("not a limit GTC order")
-                account_id = UUID(bytes=payload[:_ACCOUNT_ID_SIZE])
+                if order_type not in (_LIMIT, _MARKET):
+                    raise KeyError(order_type)
                 return SubmitCommand(
-                    account_id, client_order_id, symbol, _SIDES[side], price, quantity
+                    account_id=UUID(bytes=payload[:_ACCOUNT_ID_SIZE]),
+                    venue_client_order_id=client_order_id,
+                    symbol=symbol,
+                    side=_SIDES[side],
+                    price=None if order_type == _MARKET else price,
+                    quantity=quantity,
+                    time_in_force=_TIMES_IN_FORCE[time_in_force],
                 )
             case OrderRecordType.CANCEL:
                 symbol, position = _read_text(payload, 0)

@@ -42,12 +42,34 @@ class QueueModel(enum.Enum):
     PESSIMISTIC = 1
     """Only trades move the estimates."""
 
+class TimeInForce(enum.Enum):
+    """What happens to the part of an order that cannot fill on arrival."""
+
+    GTC = 0
+    """It rests until it fills or is canceled."""
+
+    IOC = 1
+    """It expires."""
+
+class RejectReason(enum.Enum):
+    """Why the engine rejected an order command."""
+
+    PRICE_NOT_POSITIVE = 0
+
+    QUANTITY_NOT_POSITIVE = 1
+
+    MARKET_ORDER_MUST_BE_IOC = 2
+    """A market order has no price to rest at."""
+
+    ORDER_NOT_OPEN = 3
+    """The order to cancel finished before or never existed."""
+
 class SubmitOrder:
     """
-    A limit order that rests until filled (GTC). Price and quantity are in units of 1e-8.
+    An order. A price of None makes it a market order, which must be IOC. Price and quantity are in units of 1e-8.
     """
 
-    def __init__(self, *, symbol: str, side: Side, price: int, quantity: int) -> None: ...
+    def __init__(self, *, symbol: str, side: Side, price: int | None, quantity: int, time_in_force: TimeInForce = TimeInForce.GTC) -> None: ...
 
     @property
     def symbol(self) -> str: ...
@@ -56,10 +78,13 @@ class SubmitOrder:
     def side(self) -> Side: ...
 
     @property
-    def price(self) -> int: ...
+    def price(self) -> int | None: ...
 
     @property
     def quantity(self) -> int: ...
+
+    @property
+    def time_in_force(self) -> TimeInForce: ...
 
     def __repr__(self) -> str: ...
 
@@ -181,7 +206,7 @@ class FillId:
 
 class OrderAccepted:
     """
-    An order entered the book. Its ID is its submit's Tape offset. queue_model is the run's.
+    An order was valid and matched. Its ID is its submit's Tape offset. price is None for a market order. queue_model is the run's.
     """
 
     @property
@@ -194,10 +219,13 @@ class OrderAccepted:
     def side(self) -> Side: ...
 
     @property
-    def price(self) -> int: ...
+    def price(self) -> int | None: ...
 
     @property
     def quantity(self) -> int: ...
+
+    @property
+    def time_in_force(self) -> TimeInForce: ...
 
     @property
     def queue_model(self) -> QueueModel: ...
@@ -283,8 +311,26 @@ class OrderCanceled:
     def __hash__(self) -> int: ...
 
 class CancelRejected:
+    """The order was not canceled. order_id is that order's."""
+
+    @property
+    def order_id(self) -> int: ...
+
+    @property
+    def symbol(self) -> str: ...
+
+    @property
+    def reason(self) -> RejectReason: ...
+
+    def __repr__(self) -> str: ...
+
+    def __eq__(self, other: object, /) -> bool: ...
+
+    def __hash__(self) -> int: ...
+
+class OrderExpired:
     """
-    The order to cancel is not open: it filled first, was canceled before or never existed.
+    What an IOC order could not fill on arrival ended. remaining is how much that was, never zero.
     """
 
     @property
@@ -292,6 +338,27 @@ class CancelRejected:
 
     @property
     def symbol(self) -> str: ...
+
+    @property
+    def remaining(self) -> int: ...
+
+    def __repr__(self) -> str: ...
+
+    def __eq__(self, other: object, /) -> bool: ...
+
+    def __hash__(self) -> int: ...
+
+class OrderRejected:
+    """An invalid submit, which did nothing. order_id is its Tape offset."""
+
+    @property
+    def order_id(self) -> int: ...
+
+    @property
+    def symbol(self) -> str: ...
+
+    @property
+    def reason(self) -> RejectReason: ...
 
     def __repr__(self) -> str: ...
 
@@ -306,9 +373,9 @@ class EventBatch:
 
     def __len__(self) -> int: ...
 
-    def __getitem__(self, index: int) -> OrderAccepted | OrderFilled | TopOfBookChanged | OrderCanceled | CancelRejected: ...
+    def __getitem__(self, index: int) -> OrderAccepted | OrderFilled | TopOfBookChanged | OrderCanceled | CancelRejected | OrderExpired | OrderRejected: ...
 
-    def __iter__(self) -> Iterator[OrderAccepted | OrderFilled | TopOfBookChanged | OrderCanceled | CancelRejected]: ...
+    def __iter__(self) -> Iterator[OrderAccepted | OrderFilled | TopOfBookChanged | OrderCanceled | CancelRejected | OrderExpired | OrderRejected]: ...
 
 class LockstepUpdate:
     """What one Tape record did that the strategy has to react to."""
@@ -343,9 +410,9 @@ class LockstepReplay:
 
     def submit(self, order: SubmitOrder) -> EventBatch:
         """
-        Submit an order right after the last processed record and return its events.
+        Submit an order right after the last processed record and return its events, which for an invalid order is a rejection.
 
-        Raises ValueError when the symbol is not replayed, its book is out of sync, or the engine refuses the order.
+        Raises ValueError when the symbol is not replayed or its book is out of sync.
         """
 
     def is_synced(self, symbol: str) -> bool:
@@ -402,7 +469,7 @@ class Engine:
         """
         Apply one command and return the events it caused.
 
-        Raises ValueError, leaving the engine unchanged, when the engine refuses the command.
+        An invalid order command gets a rejection. Raises ValueError, leaving the engine unchanged, for an invalid market event or a Tape offset that does not increase.
         """
 
     @property
@@ -436,7 +503,7 @@ class LiveEngine:
         Hand over the record after the last one on the Tape, waiting while the ring is full.
         """
 
-    def take_events(self) -> list[tuple[int, int, OrderAccepted | OrderFilled | OrderCanceled | CancelRejected]]:
+    def take_events(self) -> list[tuple[int, int, OrderAccepted | OrderFilled | OrderCanceled | CancelRejected | OrderExpired | OrderRejected]]:
         """
         Everything that happened to orders since the last call, as (offset, timestamp_ns, event) with the offset and timestamp of the record that caused it.
 

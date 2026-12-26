@@ -54,8 +54,10 @@ Quantity match(OrderId order_id, const SubmitOrder& order, Levels& levels, FillW
     Quantity remaining = order.quantity;
     auto position = levels.begin();
     // The map orders prices best first, so a limit ahead of a level's price does not reach it.
-    while (remaining.units > 0 && position != levels.end() &&
-           !levels.key_comp()(order.price, position->first)) {
+    const auto is_in_reach = [&](Price price) {
+        return !order.price || !levels.key_comp()(*order.price, price);
+    };
+    while (remaining.units > 0 && position != levels.end() && is_in_reach(position->first)) {
         const Price price = position->first;
         auto& level = position->second;
         const auto take_market = [&](Quantity available) {
@@ -226,15 +228,21 @@ void Book::submit(OrderId order_id, const SubmitOrder& order, std::vector<Event>
     if (remaining.units == 0) {
         return;
     }
-    resting_.emplace(order_id.tape_offset, RestingAt{order.side, order.price});
-    auto& level = is_buy ? bids_[order.price] : asks_[order.price];
+    if (order.time_in_force == TimeInForce::ImmediateOrCancel) {
+        events.emplace_back(OrderExpired{order_id, order.symbol, remaining});
+        return;
+    }
+    const Price price = order.price.value();
+    resting_.emplace(order_id.tape_offset, RestingAt{order.side, price});
+    auto& level = is_buy ? bids_[price] : asks_[price];
     level.orders.push_back({order_id, remaining, level.market_size});
 }
 
 void Book::cancel(const CancelOrder& cancel, std::vector<Event>& events) {
     const auto found = resting_.find(cancel.order_id.tape_offset);
     if (found == resting_.end()) {
-        events.emplace_back(CancelRejected{cancel.order_id, cancel.symbol});
+        events.emplace_back(
+            CancelRejected{cancel.order_id, cancel.symbol, RejectReason::OrderNotOpen});
         return;
     }
     const auto [side, price] = found->second;

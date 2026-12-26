@@ -11,6 +11,7 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass, replace
 from decimal import Decimal
 from pathlib import Path
+from typing import Any
 from uuid import UUID, uuid4
 
 import httpx
@@ -48,6 +49,15 @@ def limit(account: UUID, order_id: str, side: Side, price: str, quantity: str = 
     )
 
 
+def market(account: UUID, order_id: str, side: Side, quantity: str = "1") -> VenueOrder:
+    order = ioc(account, order_id, side, "1", quantity)
+    return replace(order, type=OrderType.MARKET, price=None)
+
+
+def ioc(account: UUID, order_id: str, side: Side, price: str, quantity: str = "1") -> VenueOrder:
+    return replace(limit(account, order_id, side, price, quantity), time_in_force=TimeInForce.IOC)
+
+
 @dataclass
 class Session:
     """A gateway's view of a running Simulator, and the market it follows."""
@@ -56,11 +66,11 @@ class Session:
     venue: SimulatorVenue
     http: httpx.AsyncClient
 
-    async def state(self, ref: VenueOrderRef) -> dict[str, str]:
+    async def state(self, ref: VenueOrderRef) -> dict[str, Any]:
         path = f"/v1/accounts/{ref.account_id}/orders/{ref.venue_client_order_id}"
         response = await self.http.get(path)
         assert response.status_code == 200, response.text
-        answer: dict[str, str] = response.json()
+        answer: dict[str, Any] = response.json()
         return answer
 
     async def balances(self, account: UUID) -> dict[str, Decimal]:
@@ -84,6 +94,12 @@ class Session:
                 return await self.venue.submit(order)
             except VenueRejectedError:
                 await asyncio.sleep(0.01)
+
+
+async def submit_until_refused(session: Session) -> None:
+    for n in range(1000):
+        await session.venue.submit(limit(ALICE, f"until-refused-{n}", Side.BUY, "50"))
+        await asyncio.sleep(0.005)
 
 
 @dataclass

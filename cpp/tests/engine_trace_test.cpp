@@ -3,7 +3,8 @@
 // tests/test_engine_bindings.py replays from Python.
 //
 // Each command's line is followed by one line per event it caused. Fields are in declaration order
-// and a book level is SIDE:price:size; a top-of-book change has price:size or none per side. The last line is the output hash. After a deliberate engine
+// and a book level is SIDE:price:size; a top-of-book change has price:size or none per side. A
+// market order has none as its price. The last line is the output hash. After a deliberate engine
 // change, write a new trace with
 //   MERIDIAN_UPDATE_TRACE=1 uv run ctest --preset dev -R EngineTrace
 
@@ -73,7 +74,16 @@ std::vector<Command> trace_commands() {
             } else if (kind < 11) {
                 commands.push_back({offset, Trade{symbol, side, price, quantity}});
             } else {
-                commands.push_back({offset, SubmitOrder{symbol, side, price, quantity}});
+                // One in eight is invalid: without a quantity, or a market order that would rest.
+                const auto order_kind = pick(16);
+                const bool is_market = order_kind < 4;
+                const bool is_ioc = order_kind < 7 && order_kind != 0;
+                commands.push_back(
+                    {offset,
+                     SubmitOrder{symbol, side, is_market ? std::nullopt : std::optional(price),
+                                 order_kind == 15 ? Quantity{0} : quantity,
+                                 is_ioc ? TimeInForce::ImmediateOrCancel
+                                        : TimeInForce::GoodTillCanceled}});
                 submits.push_back({symbol, OrderId{offset}});
             }
         }
@@ -96,6 +106,24 @@ const char* name(QueueModel queue_model) {
     return queue_model == QueueModel::Proportional ? "PROPORTIONAL" : "PESSIMISTIC";
 }
 
+const char* name(TimeInForce time_in_force) {
+    return time_in_force == TimeInForce::GoodTillCanceled ? "GTC" : "IOC";
+}
+
+const char* name(RejectReason reason) {
+    switch (reason) {
+        case RejectReason::PriceNotPositive:
+            return "PRICE_NOT_POSITIVE";
+        case RejectReason::QuantityNotPositive:
+            return "QUANTITY_NOT_POSITIVE";
+        case RejectReason::MarketOrderMustBeIoc:
+            return "MARKET_ORDER_MUST_BE_IOC";
+        case RejectReason::OrderNotOpen:
+            return "ORDER_NOT_OPEN";
+    }
+    return "UNKNOWN";
+}
+
 class TraceWriter {
 public:
     TraceWriter(std::ostream& stream, std::uint64_t offset)
@@ -103,7 +131,9 @@ public:
 
     void operator()(const SubmitOrder& order) const {
         out_ << "submit " << command_offset_ << ' ' << order.symbol << ' ' << name(order.side)
-             << ' ' << order.price.units << ' ' << order.quantity.units << '\n';
+             << ' ';
+        write_price(order.price);
+        out_ << ' ' << order.quantity.units << ' ' << name(order.time_in_force) << '\n';
     }
 
     void operator()(const BookSnapshot& snapshot) const {
@@ -132,13 +162,26 @@ public:
     }
 
     void operator()(const CancelRejected& event) const {
-        out_ << "cancel_rejected " << event.order_id.tape_offset << ' ' << event.symbol << '\n';
+        out_ << "cancel_rejected " << event.order_id.tape_offset << ' ' << event.symbol << ' '
+             << name(event.reason) << '\n';
+    }
+
+    void operator()(const OrderExpired& event) const {
+        out_ << "expired " << event.order_id.tape_offset << ' ' << event.symbol << ' '
+             << event.remaining.units << '\n';
+    }
+
+    void operator()(const OrderRejected& event) const {
+        out_ << "rejected " << event.order_id.tape_offset << ' ' << event.symbol << ' '
+             << name(event.reason) << '\n';
     }
 
     void operator()(const OrderAccepted& event) const {
         out_ << "accepted " << event.order_id.tape_offset << ' ' << event.symbol << ' '
-            << name(event.side) << ' ' << event.price.units << ' ' << event.quantity.units << ' '
-            << name(event.queue_model) << '\n';
+            << name(event.side) << ' ';
+        write_price(event.price);
+        out_ << ' ' << event.quantity.units << ' ' << name(event.time_in_force) << ' '
+             << name(event.queue_model) << '\n';
     }
 
     void operator()(const OrderFilled& event) const {
@@ -156,6 +199,14 @@ public:
     }
 
 private:
+    void write_price(const std::optional<Price>& price) const {
+        if (price) {
+            out_ << price->units;
+        } else {
+            out_ << "none";
+        }
+    }
+
     void write_best(const std::optional<PriceLevel>& level) const {
         if (level) {
             out_ << ' ' << level->price.units << ':' << level->size.units;

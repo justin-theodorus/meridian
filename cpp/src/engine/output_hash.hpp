@@ -11,6 +11,9 @@ namespace meridian::engine {
 // layout nor byte order. Each event is a u8 tag, then its fields in declaration order: integers
 // little-endian at their own width, enums as a u8, strings as a u64 length and their bytes,
 // a PriceLevel as its fields, an optional as a u8 0 or 1 and then its value if it has one.
+//
+// An accepted order differs: its time in force picks the tag, and a market order's price is 0. Runs
+// with only GTC orders and no rejected cancel thus keep the hashes they had before other orders.
 class OutputHash {
 public:
     void add(const Event& event) noexcept;

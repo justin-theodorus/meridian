@@ -21,6 +21,7 @@ class OrderState(StrEnum):
     PARTIALLY_FILLED = "PARTIALLY_FILLED"
     FILLED = "FILLED"
     CANCELED = "CANCELED"
+    EXPIRED = "EXPIRED"
 
 
 class SubmitRequest(BaseModel):
@@ -37,7 +38,7 @@ class SubmitRequest(BaseModel):
 class OrderView(BaseModel):
     symbol: str
     side: Side
-    price: Amount
+    price: Amount | None
     quantity: Amount
     filled_quantity: Amount
     state: OrderState
@@ -76,7 +77,15 @@ class CancelUpdate(BaseModel):
     venue_client_order_id: str
 
 
-type OrderUpdate = FillUpdate | CancelUpdate
+class ExpireUpdate(BaseModel):
+    """What an IOC order could not fill on arrival ended."""
+
+    kind: Literal["expire"] = "expire"
+    account_id: UUID
+    venue_client_order_id: str
+
+
+type OrderUpdate = FillUpdate | CancelUpdate | ExpireUpdate
 
 
 class UpdateBatch(BaseModel):

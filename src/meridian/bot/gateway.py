@@ -107,9 +107,10 @@ class GatewayClient:
         body = {
             "symbol": order.symbol,
             "side": order.side.name,
-            "type": "LIMIT",
-            "price": to_amount(order.price),
+            "type": "MARKET" if order.price is None else "LIMIT",
+            "price": None if order.price is None else to_amount(order.price),
             "quantity": to_amount(order.quantity),
+            "time_in_force": order.time_in_force.name,
         }
         clock = asyncio.get_running_loop().time
         deadline = clock() + SUBMIT_DEADLINE_SECONDS

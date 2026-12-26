@@ -7,6 +7,7 @@ import httpx
 
 from meridian.gateway.venue import (
     CancelReported,
+    ExpiryReported,
     FillReported,
     Symbol,
     VenueOrder,
@@ -16,6 +17,7 @@ from meridian.gateway.venue import (
 )
 from meridian.marketdata import Side
 from meridian.simulator.messages import (
+    ExpireUpdate,
     FillUpdate,
     OrderNotFound,
     OrderUpdate,
@@ -120,4 +122,4 @@ def _reported(update: OrderUpdate) -> VenueUpdate:
             fee_asset=update.fee_asset,
             filled_at=update.filled_at,
         )
-    return CancelReported(ref)
+    return ExpiryReported(ref) if isinstance(update, ExpireUpdate) else CancelReported(ref)

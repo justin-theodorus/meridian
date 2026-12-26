@@ -6,6 +6,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, FastAPI, Path, Query, Request, status
 from fastapi.responses import JSONResponse
 
+from meridian.engine import TimeInForce
 from meridian.simulator.core import (
     ConflictError,
     OrderKey,
@@ -29,6 +30,7 @@ from meridian.simulator.tape_codec import SubmitCommand
 from meridian.telemetry import FASTAPI_TELEMETRY_OFF, HttpTelemetry
 
 MAX_WAIT_SECONDS = 30
+_ORDER_KINDS = {("LIMIT", "GTC"), ("LIMIT", "IOC"), ("MARKET", "IOC")}
 
 router = APIRouter(prefix="/v1")
 
@@ -72,18 +74,21 @@ ORDER_PATH = "/accounts/{account_id}/orders/{venue_client_order_id}"
 )
 async def submit_order(key: Key, body: SubmitRequest, simulator: CurrentSimulator) -> OrderView:
     """Place an order. Repeating it is safe and returns the order as it is now."""
-    if (body.type, body.time_in_force) != ("LIMIT", "GTC") or body.price is None:
+    if (body.type, body.time_in_force) not in _ORDER_KINDS:
         raise OrderRejectedError(
-            f"the Simulator does not support {body.type} {body.time_in_force} orders yet"
+            f"the Simulator does not support {body.type} {body.time_in_force} orders"
         )
+    if (body.price is None) != (body.type == "MARKET"):
+        raise OrderRejectedError("a limit order needs a price and a market order takes none")
     account_id, venue_client_order_id = key
     command = SubmitCommand(
         account_id=account_id,
         venue_client_order_id=venue_client_order_id,
         symbol=body.symbol,
         side=body.side,
-        price=to_units(body.price, "price"),
+        price=None if body.price is None else to_units(body.price, "price"),
         quantity=to_units(body.quantity, "quantity"),
+        time_in_force=TimeInForce[body.time_in_force],
     )
     return _view(await simulator.submit(command, body.lookup_id))
 
@@ -114,7 +119,7 @@ async def read_updates(
     after: Annotated[int | None, Query(ge=0)] = None,
     wait_seconds: Annotated[float, Query(ge=0, le=MAX_WAIT_SECONDS)] = 0,
 ) -> UpdateBatch:
-    """The fill stream, by long polling: fills and cancels of every Account in Tape order.
+    """The fill stream, by long polling: what became of every Account's orders, in Tape order.
 
     `after` is the cursor of the last batch and says that batch is dealt with, so one reader at a
     time. A reader that lost its cursor leaves it out. After a restart of the Simulator every
@@ -138,7 +143,7 @@ def _view(order: SimulatedOrder) -> OrderView:
     return OrderView(
         symbol=order.command.symbol,
         side=order.command.side,
-        price=from_units(order.command.price),
+        price=None if order.command.price is None else from_units(order.command.price),
         quantity=from_units(order.command.quantity),
         filled_quantity=from_units(order.filled),
         state=order.state,

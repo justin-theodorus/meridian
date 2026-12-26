@@ -19,8 +19,8 @@ inline constexpr std::uint16_t kQueueModelRecordType = 258;
 
 [[nodiscard]] bool is_order_record(const tape::TapeRecordView& record) noexcept;
 
-// Throws tape::TapeCorruptError when the payload does
-// not fit its layout exactly and std::runtime_error for an order the engine cannot match yet.
+// Throws tape::TapeCorruptError when the payload does not fit its layout exactly or has a code the
+// layout does not know.
 [[nodiscard]] Command decode_order_command(const tape::TapeRecordView& record);
 
 [[nodiscard]] bool is_queue_model_record(const tape::TapeRecordView& record) noexcept;

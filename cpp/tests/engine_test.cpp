@@ -232,6 +232,14 @@ TEST(Engine, ProducesTheDocumentedHash) {
     market_only.process({1, BookSnapshot{kBtc, {bid(100, 2)}}});
 
     EXPECT_EQ(market_only.output_hash(), 0x37756d9d797b2fd9U);
+
+    Engine order_kinds;
+    order_kinds.process(ioc(1, Side::Buy, 100, 5));
+    order_kinds.process(market(2, Side::Sell, 5));
+    order_kinds.process(submit(3, Side::Buy, 100, 0));
+    order_kinds.process(cancel(4, 1));
+
+    EXPECT_EQ(order_kinds.output_hash(), 0xefc476869fae89c7U);
 }
 
 TEST(Engine, HashesDifferentEventsDifferently) {
@@ -258,17 +266,6 @@ TEST(Engine, RefusesATapeOffsetThatDoesNotIncrease) {
     EXPECT_THROW(engine.process(submit(4, Side::Buy, 100, 5)), std::invalid_argument);
 
     EXPECT_EQ(engine.output_hash(), hash);
-}
-
-TEST(Engine, RefusesNonPositivePricesAndQuantitiesWithoutUsingTheOffset) {
-    Engine engine;
-    EXPECT_THROW(engine.process(submit(1, Side::Buy, 0, 5)), std::invalid_argument);
-    EXPECT_THROW(engine.process(submit(1, Side::Buy, -1, 5)), std::invalid_argument);
-    EXPECT_THROW(engine.process(submit(1, Side::Buy, 100, 0)), std::invalid_argument);
-    EXPECT_THROW(engine.process(submit(1, Side::Buy, 100, -1)), std::invalid_argument);
-
-    EXPECT_THAT(process(engine, submit(1, Side::Buy, 100, 5)),
-                ElementsAre(accepted(1, Side::Buy, 100, 5)));
 }
 
 }  // namespace

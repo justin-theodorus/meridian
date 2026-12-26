@@ -17,11 +17,15 @@ from meridian.engine import (
     FillId,
     OrderAccepted,
     OrderCanceled,
+    OrderExpired,
     OrderFilled,
+    OrderRejected,
     PriceLevel,
     QueueModel,
+    RejectReason,
     Side,
     SubmitOrder,
+    TimeInForce,
     TopOfBookChanged,
     Trade,
 )
@@ -34,8 +38,17 @@ def _submit(offset: int, side: Side, price: int, quantity: int, symbol: str = "B
     return Command(offset, SubmitOrder(symbol=symbol, side=side, price=price, quantity=quantity))
 
 
-def _parse_submit(offset: str, symbol: str, side: str, price: str, quantity: str) -> Command:
-    return _submit(int(offset), Side[side], int(price), int(quantity), symbol)
+def _parse_submit(
+    offset: str, symbol: str, side: str, price: str, quantity: str, time_in_force: str
+) -> Command:
+    order = SubmitOrder(
+        symbol=symbol,
+        side=Side[side],
+        price=None if price == "none" else int(price),
+        quantity=int(quantity),
+        time_in_force=TimeInForce[time_in_force],
+    )
+    return Command(int(offset), order)
 
 
 def _parse_levels(levels: tuple[str, ...]) -> list[PriceLevel]:
@@ -79,9 +92,10 @@ def _format_best(level: PriceLevel | None) -> str:
 def _format_event(event: Event) -> str:
     match event:
         case OrderAccepted():
+            price = "none" if event.price is None else event.price
             return (
-                f"accepted {event.order_id} {event.symbol} {event.side.name} "
-                f"{event.price} {event.quantity} {event.queue_model.name}"
+                f"accepted {event.order_id} {event.symbol} {event.side.name} {price} "
+                f"{event.quantity} {event.time_in_force.name} {event.queue_model.name}"
             )
         case OrderFilled():
             return (
@@ -94,7 +108,11 @@ def _format_event(event: Event) -> str:
         case OrderCanceled():
             return f"canceled {event.order_id} {event.symbol} {event.remaining}"
         case CancelRejected():
-            return f"cancel_rejected {event.order_id} {event.symbol}"
+            return f"cancel_rejected {event.order_id} {event.symbol} {event.reason.name}"
+        case OrderExpired():
+            return f"expired {event.order_id} {event.symbol} {event.remaining}"
+        case OrderRejected():
+            return f"rejected {event.order_id} {event.symbol} {event.reason.name}"
 
 
 def test_python_gets_the_events_and_output_hash_cpp_gets_for_the_same_commands() -> None:
@@ -208,7 +226,7 @@ def test_commands_and_events_are_readable_but_not_writable() -> None:
     assert command.action.quantity == 5
     assert repr(accepted) == (
         "OrderAccepted(order_id=7, symbol='BTCUSDT', side=Side.SELL, price=100, quantity=5, "
-        "queue_model=QueueModel.PROPORTIONAL)"
+        "time_in_force=TimeInForce.GTC, queue_model=QueueModel.PROPORTIONAL)"
     )
     with pytest.raises(AttributeError):
         accepted.price = 1  # type: ignore[misc]
@@ -245,11 +263,21 @@ def test_a_refused_command_raises_and_leaves_the_engine_unchanged() -> None:
 
     with pytest.raises(ValueError, match="Tape offset 5 does not follow 5"):
         engine.process(_submit(5, Side.BUY, 100, 5))
+    bad_trade = Trade(symbol="BTCUSDT", aggressor=Side.BUY, price=0, size=5)
     with pytest.raises(ValueError, match="price must be positive"):
-        engine.process(_submit(6, Side.BUY, 0, 5))
+        engine.process(Command(6, bad_trade))
 
     assert engine.output_hash == output_hash
     assert len(engine.process(_submit(6, Side.BUY, 100, 5))) == 3
+
+
+def test_a_market_order_that_would_rest_is_rejected_with_a_reason() -> None:
+    order = SubmitOrder(symbol="BTCUSDT", side=Side.BUY, price=None, quantity=5)
+
+    (rejected,) = Engine().process(Command(1, order))
+
+    assert isinstance(rejected, OrderRejected)
+    assert rejected.reason is RejectReason.MARKET_ORDER_MUST_BE_IOC
 
 
 @pytest.mark.parametrize("price", [2**63, 1.5, "100"])

@@ -43,14 +43,23 @@ std::int64_t timestamp_of(std::uint64_t offset) {
     return static_cast<std::int64_t>(offset) * 10;
 }
 
+// The codes of a submit record's order type and time in force.
+struct OrderKind {
+    std::uint8_t type;
+    std::uint8_t time_in_force;
+};
+constexpr OrderKind kLimitGtc{1, 1};
+constexpr OrderKind kLimitIoc{1, 2};
+constexpr OrderKind kMarketIoc{2, 2};
+
 Record submit_record(std::uint64_t offset, Side side, std::int64_t price, std::int64_t quantity,
-                     std::uint8_t time_in_force = 1) {
+                     OrderKind kind = kLimitGtc) {
     std::string payload(16, 'a');
     append_text(payload, "client-" + std::to_string(offset));
     append_text(payload, kBtc);
     append_le(payload, static_cast<std::uint8_t>(side == Side::Buy ? 1 : 2));
-    append_le(payload, std::uint8_t{1});
-    append_le(payload, time_in_force);
+    append_le(payload, kind.type);
+    append_le(payload, kind.time_in_force);
     append_le(payload, price);
     append_le(payload, quantity);
     return {offset, timestamp_of(offset), kSubmit, payload};
@@ -303,12 +312,30 @@ TEST(LiveEngine, RefusesAQueueModelItDoesNotKnowOrThatComesLate) {
     EXPECT_THROW(LiveEngine(late.path(), [] {}), std::runtime_error);
 }
 
-TEST(LiveEngine, RefusesAnOrderKindItCannotMatch) {
-    constexpr std::uint8_t kImmediateOrCancel = 2;
+TEST(LiveEngine, MatchesMarketAndIocOrdersFromTheTape) {
     const TapeDirectory tape;
-    tape.write_segment({submit_record(0, Side::Sell, 100, 5, kImmediateOrCancel)});
+    tape.write_segment({submit_record(0, Side::Sell, 100, 5),
+                        submit_record(1, Side::Buy, 99, 1, kLimitIoc),
+                        submit_record(2, Side::Buy, 0, 7, kMarketIoc)});
+    LiveEngine engine(tape.path(), [] {});
 
-    EXPECT_THROW(LiveEngine(tape.path(), [] {}), std::runtime_error);
+    EXPECT_THAT(take(engine),
+                ElementsAre(Seen{0, 0, accepted(0, Side::Sell, 100, 5)},
+                            Seen{1, 10, accepted_ioc(1, Side::Buy, 99, 1)},
+                            Seen{1, 10, expired(1, 1)},
+                            Seen{2, 20, accepted_ioc(2, Side::Buy, std::nullopt, 7)},
+                            Seen{2, 20, filled({2, 0}, 2, Side::Buy, {100, 5, 2})},
+                            Seen{2, 20, filled({2, 1}, 0, Side::Sell, {100, 5, 0})},
+                            Seen{2, 20, expired(2, 2)}));
+}
+
+TEST(LiveEngine, RefusesAnOrderKindItDoesNotKnow) {
+    for (const auto unknown : {OrderKind{3, 1}, OrderKind{1, 3}}) {
+        const TapeDirectory tape;
+        tape.write_segment({submit_record(0, Side::Sell, 100, 5, unknown)});
+
+        EXPECT_THROW(LiveEngine(tape.path(), [] {}), TapeCorruptError);
+    }
 }
 
 }  // namespace

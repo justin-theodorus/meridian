@@ -525,7 +525,7 @@ def test_mistakes_in_the_arguments_are_refused(tmp_path: Path) -> None:
         run_backtest(slow_timer, tape, [BTC])
     with pytest.raises(ValueError, match="ETHUSDT is not replayed"):
         run_backtest(Script({0: buy(1, symbol=ETH)}), tape, [BTC])
-    with pytest.raises(ValueError, match="price must be positive"):
+    with pytest.raises(ValueError, match="PRICE_NOT_POSITIVE"):
         run_backtest(Script({0: buy(0)}), tape, [BTC])
 
 

@@ -23,6 +23,14 @@ struct Quantity {
 
 enum class Side : std::uint8_t { Buy, Sell };
 
+// What happens to the part of an order that cannot fill on arrival.
+enum class TimeInForce : std::uint8_t {
+    // It rests until it fills or is canceled (GTC).
+    GoodTillCanceled,
+    // It expires (IOC).
+    ImmediateOrCancel,
+};
+
 // How a price level that shrinks without a trade moves the Queue estimates there (ADR 0009).
 enum class QueueModel : std::uint8_t {
     // The cancels came from ahead of and behind each order in proportion to the size there.
@@ -45,12 +53,13 @@ struct FillId {
     friend auto operator<=>(const FillId&, const FillId&) = default;
 };
 
-// A limit order that rests until filled (GTC).
 struct SubmitOrder {
     std::string symbol;
     Side side;
-    Price price;
+    // The worst price to fill at; nullopt is a market order, which takes any and must be IOC.
+    std::optional<Price> price;
     Quantity quantity;
+    TimeInForce time_in_force = TimeInForce::GoodTillCanceled;
 };
 
 // Takes what is left of a resting order out of the book.
@@ -100,8 +109,10 @@ struct OrderAccepted {
     OrderId order_id;
     std::string symbol;
     Side side;
-    Price price;
+    // nullopt for a market order.
+    std::optional<Price> price;
     Quantity quantity;
+    TimeInForce time_in_force;
     // The run's, which decides when Market liquidity fills the order.
     QueueModel queue_model;
     friend bool operator==(const OrderAccepted&, const OrderAccepted&) = default;
@@ -131,6 +142,7 @@ struct TopOfBookChanged {
     friend bool operator==(const TopOfBookChanged&, const TopOfBookChanged&) = default;
 };
 
+// Someone asked for this. An IOC order's remainder expires instead.
 struct OrderCanceled {
     OrderId order_id;
     std::string symbol;
@@ -139,14 +151,41 @@ struct OrderCanceled {
     friend bool operator==(const OrderCanceled&, const OrderCanceled&) = default;
 };
 
-// The order to cancel is not open: it filled first, was canceled before or never existed.
-struct CancelRejected {
+// What an IOC order could not fill on arrival ended. It never rested.
+struct OrderExpired {
     OrderId order_id;
     std::string symbol;
+    // Never zero: an order that filled does not expire.
+    Quantity remaining;
+    friend bool operator==(const OrderExpired&, const OrderExpired&) = default;
+};
+
+enum class RejectReason : std::uint8_t {
+    PriceNotPositive,
+    QuantityNotPositive,
+    // A market order has no price to rest at.
+    MarketOrderMustBeIoc,
+    // The order to cancel finished before or never existed.
+    OrderNotOpen,
+};
+
+// An invalid submit. Nothing else happened, and the ID names no order.
+struct OrderRejected {
+    OrderId order_id;
+    std::string symbol;
+    RejectReason reason;
+    friend bool operator==(const OrderRejected&, const OrderRejected&) = default;
+};
+
+struct CancelRejected {
+    // The order it was to cancel.
+    OrderId order_id;
+    std::string symbol;
+    RejectReason reason;
     friend bool operator==(const CancelRejected&, const CancelRejected&) = default;
 };
 
-using Event =
-    std::variant<OrderAccepted, OrderFilled, TopOfBookChanged, OrderCanceled, CancelRejected>;
+using Event = std::variant<OrderAccepted, OrderFilled, TopOfBookChanged, OrderCanceled,
+                           CancelRejected, OrderExpired, OrderRejected>;
 
 }  // namespace meridian::engine

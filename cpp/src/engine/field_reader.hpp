@@ -44,6 +44,27 @@ public:
         return code == kBuyCode ? Side::Buy : Side::Sell;
     }
 
+    bool read_is_market_order() {
+        constexpr std::uint8_t kLimitCode = 1;
+        constexpr std::uint8_t kMarketCode = 2;
+        const auto code = read<std::uint8_t>();
+        if (code != kLimitCode && code != kMarketCode) {
+            fail("has an unknown order type");
+        }
+        return code == kMarketCode;
+    }
+
+    TimeInForce read_time_in_force() {
+        constexpr std::uint8_t kGoodTillCanceledCode = 1;
+        constexpr std::uint8_t kImmediateOrCancelCode = 2;
+        const auto code = read<std::uint8_t>();
+        if (code != kGoodTillCanceledCode && code != kImmediateOrCancelCode) {
+            fail("has an unknown time in force");
+        }
+        return code == kGoodTillCanceledCode ? TimeInForce::GoodTillCanceled
+                                             : TimeInForce::ImmediateOrCancel;
+    }
+
     QueueModel read_queue_model() {
         constexpr std::uint8_t kProportionalCode = 1;
         constexpr std::uint8_t kPessimisticCode = 2;

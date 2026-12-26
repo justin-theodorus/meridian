@@ -117,12 +117,14 @@ struct EventBatch {
 
 void bind_commands(nb::module_& m) {
     bind_struct(m, "SubmitOrder",
-                "A limit order that rests until filled (GTC). Price and quantity are in units of "
-                "1e-8.",
+                "An order. A price of None makes it a market order, which must be IOC. Price and "
+                "quantity are in units of 1e-8.",
                 Field{"symbol", &SubmitOrder::symbol}, Field{"side", &SubmitOrder::side},
-                Field{"price", &SubmitOrder::price}, Field{"quantity", &SubmitOrder::quantity})
-        .def(nb::init<std::string, Side, Price, Quantity>(), nb::kw_only(), nb::arg("symbol"),
-             nb::arg("side"), nb::arg("price"), nb::arg("quantity"));
+                Field{"price", &SubmitOrder::price}, Field{"quantity", &SubmitOrder::quantity},
+                Field{"time_in_force", &SubmitOrder::time_in_force})
+        .def(nb::init<std::string, Side, std::optional<Price>, Quantity, TimeInForce>(),
+             nb::kw_only(), nb::arg("symbol"), nb::arg("side"), nb::arg("price").none(),
+             nb::arg("quantity"), nb::arg("time_in_force") = TimeInForce::GoodTillCanceled);
 
     bind_struct(m, "CancelOrder", "Takes what is left of a resting order out of the book.",
                 Field{"symbol", &CancelOrder::symbol}, Field{"order_id", &CancelOrder::order_id})
@@ -171,12 +173,13 @@ void bind_events(nb::module_& m) {
         .def(nb::init<std::uint64_t, std::uint32_t>(), nb::arg("tape_offset"), nb::arg("index"));
 
     bind_struct(m, "OrderAccepted",
-                "An order entered the book. Its ID is its submit's Tape offset. queue_model is the "
-                "run's.",
+                "An order was valid and matched. Its ID is its submit's Tape offset. price is None "
+                "for a market order. queue_model is the run's.",
                 Field{"order_id", &OrderAccepted::order_id},
                 Field{"symbol", &OrderAccepted::symbol}, Field{"side", &OrderAccepted::side},
                 Field{"price", &OrderAccepted::price},
                 Field{"quantity", &OrderAccepted::quantity},
+                Field{"time_in_force", &OrderAccepted::time_in_force},
                 Field{"queue_model", &OrderAccepted::queue_model});
 
     bind_struct(m, "OrderFilled",
@@ -203,11 +206,20 @@ void bind_events(nb::module_& m) {
                 Field{"symbol", &OrderCanceled::symbol},
                 Field{"remaining", &OrderCanceled::remaining});
 
-    bind_struct(m, "CancelRejected",
-                "The order to cancel is not open: it filled first, was canceled before or never "
-                "existed.",
+    bind_struct(m, "CancelRejected", "The order was not canceled. order_id is that order's.",
                 Field{"order_id", &CancelRejected::order_id},
-                Field{"symbol", &CancelRejected::symbol});
+                Field{"symbol", &CancelRejected::symbol}, Field{"reason", &CancelRejected::reason});
+
+    bind_struct(m, "OrderExpired",
+                "What an IOC order could not fill on arrival ended. remaining is how much that "
+                "was, never zero.",
+                Field{"order_id", &OrderExpired::order_id}, Field{"symbol", &OrderExpired::symbol},
+                Field{"remaining", &OrderExpired::remaining});
+
+    bind_struct(m, "OrderRejected",
+                "An invalid submit, which did nothing. order_id is its Tape offset.",
+                Field{"order_id", &OrderRejected::order_id},
+                Field{"symbol", &OrderRejected::symbol}, Field{"reason", &OrderRejected::reason});
 
     nb::class_<EventBatch>(m, "EventBatch", nb::is_final(),
                            "The events one command caused, in order. Each becomes a Python object "
@@ -294,9 +306,9 @@ void bind_lockstep(nb::module_& m) {
                 return EventBatch{replay.submit(order)};
             },
             nb::arg("order"),
-            "Submit an order right after the last processed record and return its events.\n\n"
-            "Raises ValueError when the symbol is not replayed, its book is out of sync, or the "
-            "engine refuses the order.")
+            "Submit an order right after the last processed record and return its events, which "
+            "for an invalid order is a rejection.\n\n"
+            "Raises ValueError when the symbol is not replayed or its book is out of sync.")
         .def("is_synced", &LockstepReplay::is_synced, nb::arg("symbol"),
              "False before the symbol's first snapshot and from a Gap to the next one.")
         .def("book_timestamp_ns", &LockstepReplay::book_timestamp_ns, nb::arg("symbol"),
@@ -328,6 +340,17 @@ void bind_engine(nb::module_& m) {
         .value("PROPORTIONAL", QueueModel::Proportional,
                "The estimates shrink in proportion to the level.")
         .value("PESSIMISTIC", QueueModel::Pessimistic, "Only trades move the estimates.");
+    nb::enum_<TimeInForce>(m, "TimeInForce",
+                           "What happens to the part of an order that cannot fill on arrival.")
+        .value("GTC", TimeInForce::GoodTillCanceled, "It rests until it fills or is canceled.")
+        .value("IOC", TimeInForce::ImmediateOrCancel, "It expires.");
+    nb::enum_<RejectReason>(m, "RejectReason", "Why the engine rejected an order command.")
+        .value("PRICE_NOT_POSITIVE", RejectReason::PriceNotPositive)
+        .value("QUANTITY_NOT_POSITIVE", RejectReason::QuantityNotPositive)
+        .value("MARKET_ORDER_MUST_BE_IOC", RejectReason::MarketOrderMustBeIoc,
+               "A market order has no price to rest at.")
+        .value("ORDER_NOT_OPEN", RejectReason::OrderNotOpen,
+               "The order to cancel finished before or never existed.");
     bind_commands(m);
     bind_events(m);
     bind_lockstep(m);
@@ -344,7 +367,8 @@ void bind_engine(nb::module_& m) {
             },
             nb::arg("command"),
             "Apply one command and return the events it caused.\n\n"
-            "Raises ValueError, leaving the engine unchanged, when the engine refuses the command.")
+            "An invalid order command gets a rejection. Raises ValueError, leaving the engine "
+            "unchanged, for an invalid market event or a Tape offset that does not increase.")
         .def_prop_ro("output_hash", &Engine::output_hash,
                      "Hash of every event emitted so far, in order. Equal on every platform.");
 }

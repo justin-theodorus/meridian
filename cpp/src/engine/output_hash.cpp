@@ -14,17 +14,20 @@ constexpr std::uint8_t kFilledTag = 2;
 constexpr std::uint8_t kTopOfBookTag = 3;
 constexpr std::uint8_t kCanceledTag = 4;
 constexpr std::uint8_t kCancelRejectedTag = 5;
+constexpr std::uint8_t kAcceptedIocTag = 6;
+constexpr std::uint8_t kExpiredTag = 7;
+constexpr std::uint8_t kRejectedTag = 8;
 
 class EventEncoder {
 public:
     explicit EventEncoder(Fnv1a& hash) noexcept : hash_(hash) {}
 
     void operator()(const OrderAccepted& event) noexcept {
-        add(kAcceptedTag);
+        add(event.time_in_force == TimeInForce::GoodTillCanceled ? kAcceptedTag : kAcceptedIocTag);
         add(event.order_id.tape_offset);
         add(event.symbol);
         add(event.side);
-        add(event.price.units);
+        add(event.price ? event.price->units : 0);
         add(event.quantity.units);
         add(event.queue_model);
     }
@@ -59,6 +62,21 @@ public:
         add(kCancelRejectedTag);
         add(event.order_id.tape_offset);
         add(event.symbol);
+        add(event.reason);
+    }
+
+    void operator()(const OrderExpired& event) noexcept {
+        add(kExpiredTag);
+        add(event.order_id.tape_offset);
+        add(event.symbol);
+        add(event.remaining.units);
+    }
+
+    void operator()(const OrderRejected& event) noexcept {
+        add(kRejectedTag);
+        add(event.order_id.tape_offset);
+        add(event.symbol);
+        add(event.reason);
     }
 
 private:
@@ -68,6 +86,8 @@ private:
     }
 
     void add(Side side) noexcept { hash_.add(static_cast<std::uint8_t>(side)); }
+
+    void add(RejectReason reason) noexcept { hash_.add(static_cast<std::uint8_t>(reason)); }
 
     void add(QueueModel model) noexcept { hash_.add(static_cast<std::uint8_t>(model)); }
 
