@@ -84,9 +84,7 @@ def run_backtest(
         raise ValueError("sample_interval_ns must be positive")
     if latency_ns < 0:
         raise ValueError("latency_ns must not be negative")
-    timer_interval_ns = strategy.timer_interval_ns
-    if timer_interval_ns is not None and timer_interval_ns <= 0:
-        raise ValueError("timer_interval_ns must be positive")
+    check_timer_interval(strategy)
     params = _params(strategy)
     replay = LockstepReplay(
         tape,
@@ -105,8 +103,14 @@ def run_backtest(
     run = _Run(strategy, replay, sorted(set(symbols)), start_ns, queue_model, fee_rates, latency_ns)
     # After the warm-up, whose records are not counted either.
     started = time.perf_counter()
-    run.replay_all(sample_interval_ns, timer_interval_ns)
+    run.replay_all(sample_interval_ns, strategy.timer_interval_ns)
     return run.result(params, sample_interval_ns, time.perf_counter() - started)
+
+
+def check_timer_interval(strategy: Strategy) -> None:
+    interval_ns = strategy.timer_interval_ns
+    if interval_ns is not None and interval_ns <= 0:
+        raise ValueError("timer_interval_ns must be positive")
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
