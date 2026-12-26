@@ -149,7 +149,7 @@ def test_every_account_scoped_table_has_row_level_security(
             ).fetchall()
         )
 
-    assert {"accounts", "api_keys"} <= tables.keys()
+    assert {"accounts", "api_keys", "orders", "fills"} <= tables.keys()
     assert all(tables.values()), tables
 
 

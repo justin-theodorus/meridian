@@ -1,45 +1,60 @@
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Mapping
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
-from meridian.gateway import _accounts, _api_keys, _sessions
+from meridian.gateway import _accounts, _api_keys, _orders, _sessions
 from meridian.gateway._credentials import (
     FAILED_SIGN_INS_WINDOW_SECONDS,
     PasswordVerifier,
     SignInThrottle,
     TooManySignInsError,
 )
+from meridian.gateway._order_router import OrderRouter, VenueNotConnectedError
+from meridian.gateway._order_status import IllegalTransitionError
 from meridian.gateway.database import AccountNotFoundError, GatewayDatabase
 from meridian.gateway.settings import GatewaySettings
+from meridian.gateway.venue import Venue, VenueAdapter
 
 
-def create_app(settings: GatewaySettings | None = None) -> FastAPI:
-    """Build the gateway, reading its settings from the environment unless they are given."""
+def create_app(
+    settings: GatewaySettings | None = None,
+    venues: Mapping[Venue, VenueAdapter] | None = None,
+) -> FastAPI:
+    """Build the gateway, reading its settings from the environment unless they are given.
+
+    Submits for an Account whose Venue has no adapter in `venues` are refused.
+    """
     settings = settings or GatewaySettings.from_env()
     database = GatewayDatabase(settings.database_url)
+    order_router = OrderRouter(database, venues or {})
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         await database.open()
         try:
-            yield
+            async with order_router.running():
+                yield
         finally:
             await database.close()
 
     app = FastAPI(title="Meridian gateway", lifespan=lifespan)
     app.state.settings = settings
     app.state.database = database
+    app.state.order_router = order_router
     app.state.password_verifier = PasswordVerifier()
     app.state.sign_in_throttle = SignInThrottle()
     app.add_exception_handler(AccountNotFoundError, _account_not_found)
     app.add_exception_handler(TooManySignInsError, _too_many_sign_ins)
+    app.add_exception_handler(VenueNotConnectedError, _venue_not_connected)
+    app.add_exception_handler(IllegalTransitionError, _illegal_transition)
     app.add_exception_handler(RequestValidationError, _invalid_request)
     app.include_router(_sessions.router)
     app.include_router(_accounts.router)
     app.include_router(_api_keys.router)
+    app.include_router(_orders.router)
     app.add_api_route("/healthz", _health, include_in_schema=False)
     return app
 
@@ -54,6 +69,16 @@ async def _too_many_sign_ins(_: Request, __: Exception) -> JSONResponse:
         status.HTTP_429_TOO_MANY_REQUESTS,
         headers={"Retry-After": str(int(FAILED_SIGN_INS_WINDOW_SECONDS))},
     )
+
+
+async def _venue_not_connected(_: Request, __: Exception) -> JSONResponse:
+    return JSONResponse(
+        {"detail": "The Account's Venue is not connected"}, status.HTTP_503_SERVICE_UNAVAILABLE
+    )
+
+
+async def _illegal_transition(_: Request, error: Exception) -> JSONResponse:
+    return JSONResponse({"detail": str(error)}, status.HTTP_409_CONFLICT)
 
 
 async def _invalid_request(_: Request, error: Exception) -> JSONResponse:

@@ -21,6 +21,9 @@ from fastapi.testclient import TestClient
 
 from meridian.gateway import GatewaySettings, create_app
 from meridian.gateway.cli import main
+from meridian.gateway.venue import Venue
+
+from .fake_venue import FakeVenue
 
 ROLES_SQL = Path(__file__).parents[2] / "deploy" / "gateway-db" / "10-roles.sql"
 PASSWORD = "correct horse battery staple"
@@ -129,10 +132,19 @@ def create_user(
 
 
 @pytest.fixture
-def new_client(database: GatewayDatabaseUrls) -> Iterator[Callable[[], TestClient]]:
+def fake_venue() -> FakeVenue:
+    """The Venue that Simulator-routed Accounts trade on in `new_client`'s gateway."""
+    return FakeVenue()
+
+
+@pytest.fixture
+def new_client(
+    database: GatewayDatabaseUrls, fake_venue: FakeVenue
+) -> Iterator[Callable[[], TestClient]]:
     """Make HTTP clients of one running gateway, each with its own cookie jar."""
-    app = create_app(GatewaySettings(database_url=database.app))
+    app = create_app(GatewaySettings(database_url=database.app), {Venue.SIMULATOR: fake_venue})
     with TestClient(app) as running:
+        fake_venue.portal = running.portal
 
         def new() -> TestClient:
             # Over https because the session cookie is Secure.

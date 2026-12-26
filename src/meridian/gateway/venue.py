@@ -1,0 +1,112 @@
+"""The Venue interface: how the gateway places Orders without knowing which Venue it talks to.
+
+The Simulator, the Binance testnet and the tests' fake Venue each implement `VenueAdapter`.
+"""
+
+from collections.abc import AsyncIterator
+from dataclasses import dataclass
+from datetime import datetime
+from decimal import Decimal
+from enum import StrEnum
+from typing import Protocol
+from uuid import UUID
+
+
+class Venue(StrEnum):
+    SIMULATOR = "simulator"
+
+
+class Symbol(StrEnum):
+    BTCUSDT = "BTCUSDT"
+    ETHUSDT = "ETHUSDT"
+
+
+class Side(StrEnum):
+    BUY = "BUY"
+    SELL = "SELL"
+
+
+class OrderType(StrEnum):
+    LIMIT = "LIMIT"
+    MARKET = "MARKET"
+
+
+class TimeInForce(StrEnum):
+    GTC = "GTC"
+    IOC = "IOC"
+
+
+@dataclass(frozen=True, slots=True)
+class VenueOrderRef:
+    """Names an Order at its Venue. The Account selects the Venue account it was placed with."""
+
+    account_id: UUID
+    venue_client_order_id: str
+
+
+@dataclass(frozen=True, slots=True)
+class VenueOrder:
+    ref: VenueOrderRef
+    symbol: Symbol
+    side: Side
+    type: OrderType
+    time_in_force: TimeInForce
+    price: Decimal | None
+    """None for a market Order."""
+    quantity: Decimal
+
+
+@dataclass(frozen=True, slots=True)
+class FillReported:
+    ref: VenueOrderRef
+    venue_fill_id: str
+    """Unique across the whole Venue. An adapter whose Venue numbers fills per symbol, or gives
+    both sides of a match one number, adds what is missing."""
+    price: Decimal
+    quantity: Decimal
+    fee: Decimal
+    fee_asset: str
+    filled_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class CancelReported:
+    ref: VenueOrderRef
+    reason: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class ExpiryReported:
+    """An IOC Order's unfilled remainder expired."""
+
+    ref: VenueOrderRef
+
+
+type VenueUpdate = FillReported | CancelReported | ExpiryReported
+
+
+class VenueRejectedError(Exception):
+    """The Venue definitely refused the Order, so it will never fill."""
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+        self.reason = reason
+
+
+class VenueAdapter(Protocol):
+    async def submit(self, order: VenueOrder) -> None:
+        """Place the Order, returning once the Venue has acknowledged it.
+
+        Raises `VenueRejectedError` for a refusal. Any other exception means the outcome is
+        unknown: the Venue may hold the Order.
+        """
+
+    async def cancel(self, ref: VenueOrderRef) -> None:
+        """Ask the Venue to cancel. Safe to repeat, and only a request: `updates` reports the end,
+        in order with any fill that beat it."""
+
+    def updates(self) -> AsyncIterator[VenueUpdate]:
+        """Stream what happens to every Account's Orders, in the order it happened at the Venue.
+
+        An update may be delivered again. Asking for the next one means the last one is dealt with.
+        """
