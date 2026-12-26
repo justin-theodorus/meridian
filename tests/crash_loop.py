@@ -1,7 +1,8 @@
 """Killing a live Simulator over and over while it trades, and checking what each restart rebuilds.
 
-One engine that never restarts is fed the same Tape. Whatever it emits, and the output hash it has
-at each Tape offset, is what the killed Simulator must have reported before and after every kill.
+After every kill the whole Tape is fed to an engine that never restarts. Whatever that engine emits,
+and the output hash it has at each Tape offset, is what the Simulator must have reported in every
+one of its lives. Its book must be the one a restart rebuilds.
 """
 
 import asyncio
@@ -9,9 +10,12 @@ import os
 import random
 import statistics
 import time
-from collections.abc import AsyncIterator, Awaitable, Iterator, Mapping
+import zlib
+from collections.abc import AsyncIterator, Awaitable, Iterator
 from contextlib import asynccontextmanager, contextmanager
 from dataclasses import dataclass, field, replace
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from pathlib import Path
 from uuid import UUID
 
@@ -32,93 +36,175 @@ from meridian._core import TapeReader
 from meridian.engine import LiveEngine, OrderCanceled, OrderFilled
 from meridian.gateway.simulator_venue import SimulatorVenue
 from meridian.gateway.venue import (
+    CancelReported,
     FillReported,
     Side,
     Symbol,
     VenueOrder,
+    VenueOrderRef,
     VenueRejectedError,
     VenueUpdate,
 )
-from meridian.simulator.core import from_units
+from meridian.marketdata import Side as MarketSide
+from meridian.simulator.core import from_units, to_units
 from meridian.simulator.messages import Progress
 from meridian.simulator.service import SimulatorConfig
-from meridian.simulator.tape_codec import OrderRecordType, SubmitCommand, decode_order_command
+from meridian.simulator.tape_codec import (
+    CancelCommand,
+    OrderRecordType,
+    SubmitCommand,
+    decode_order_command,
+    encode_order_command,
+)
 
 # Small enough that kills also land while a segment is being closed.
 SEGMENT_BYTES = 64 * 1024
 MAX_TRADING_SECONDS = 1.0
-RESTARTS_KILLED_EARLY = 0.25
+EARLY_KILL_CHANCE = 0.25
+CANCEL_CHANCE = 0.3
+EMPTIED_LEVEL_CHANCE = 0.2
+MARKET_STEP_SECONDS = 0.002
+MAX_ORDER_PAUSE_SECONDS = 0.004
+POLL_SECONDS = 0.002
 TRADERS = 4
 SWEEPER = UUID(int=3)
+# Beyond every price the market and the traders use, and more than they ever leave in the book.
+SWEEPS = ((Side.BUY, "1000"), (Side.SELL, "1"))
+SWEEP_QUANTITY = "1000000"
 
-type Update = tuple[object, ...]
-"""A fill or cancel as the gateway hears of it."""
-
-
-def _reported(update: VenueUpdate) -> Update:
-    order = update.ref.venue_client_order_id
-    if isinstance(update, FillReported):
-        return order, update.venue_fill_id, update.price, update.quantity
-    return order, "canceled"
+_EPOCH = datetime.fromtimestamp(0, UTC)
 
 
-class UncrashedEngine:
-    """The reference: one engine across every kill, fed the Tape and nothing else."""
+@dataclass
+class TapeEngine:
+    """The Simulator's engine on a Tape, without the Simulator."""
 
-    def __init__(self, engine: LiveEngine) -> None:
-        self._engine = engine
-        self._orders: dict[int, str] = {}
-        self.tape_end = 0
-        self.updates: list[Update] = []
+    engine: LiveEngine
+    tape_end: int = 0
+    events: list[tuple[int, int, object]] = field(default_factory=list)
 
     @classmethod
     @contextmanager
-    def running(cls, empty_tape: Path) -> Iterator["UncrashedEngine"]:
-        empty_tape.mkdir()
+    def on(cls, tape: Path) -> Iterator["TapeEngine"]:
+        """Replay a Tape as a restart does."""
         ignored = os.open(os.devnull, os.O_WRONLY)
-        engine = LiveEngine(empty_tape, ignored)
         try:
-            yield cls(engine)
+            engine = LiveEngine(tape, ignored)
+            try:
+                yield cls(engine, engine.progress[0], list(engine.take_events()))
+            finally:
+                engine.stop()
         finally:
-            engine.stop()
             os.close(ignored)
 
-    @property
-    def orders(self) -> set[str]:
-        return set(self._orders.values())
+    def push(self, offset: int, timestamp_ns: int, record_type: int, payload: bytes) -> None:
+        assert offset == self.tape_end, "the Tape misses records"
+        self.engine.push(offset, timestamp_ns, record_type, payload)
+        self.tape_end = offset + 1
 
-    def follow(self, tape: Path, reported_hashes: Mapping[int, str]) -> None:
-        """Match what the Tape gained, comparing every hash the Simulator reported on the way."""
-        for offset, timestamp_ns, record_type, payload in TapeReader(
-            tape, from_offset=self.tape_end
-        ):
-            assert offset == self.tape_end, "the Tape lost records"
+    def output_hash(self) -> str:
+        """Wait until everything pushed is matched."""
+        while (progress := self.engine.progress)[0] < self.tape_end:
+            self.events += self.engine.take_events()  # Raises if the engine failed.
+            time.sleep(0)
+        self.events += self.engine.take_events()
+        return f"{progress[1]:016x}"
+
+    def sweep(self) -> list[tuple[int, int, object]]:
+        """Trade through the whole book, which spoils the engine for anything else.
+
+        The fills name every price, size, resting order and Queue estimate in it.
+        """
+        self.output_hash()
+        self.events.clear()
+        for symbol in Symbol:
+            for side, price in SWEEPS:
+                order_id = self.tape_end
+                sweep = SubmitCommand(
+                    account_id=SWEEPER,
+                    venue_client_order_id=f"last-{order_id}",
+                    symbol=symbol,
+                    side=MarketSide(side),
+                    price=to_units(Decimal(price), "price"),
+                    quantity=to_units(Decimal(SWEEP_QUANTITY), "quantity"),
+                )
+                self.push(order_id, 0, *encode_order_command(sweep))
+                self.push(self.tape_end, 0, *encode_order_command(CancelCommand(symbol, order_id)))
+        self.output_hash()
+        return self.events
+
+
+class Witness:
+    """Remembers what every life of the Simulator said and checks it against the Tape."""
+
+    def __init__(self, tape: Path, empty_tape: Path) -> None:
+        self._tape = tape
+        self._empty_tape = empty_tape
+        self.hashes: dict[int, str] = {}
+        """The output hash by the Tape offset up to which it was reported."""
+        self.acknowledged: set[VenueOrderRef] = set()
+        self.orders: dict[int, VenueOrderRef] = {}
+        self.updates: list[VenueUpdate] = []
+        """All that the last life could tell a new gateway."""
+        self.tape_end = 0
+        self._tape_checksum = 0
+
+    def heard(self, tape_offset: int, output_hash: str) -> None:
+        known = self.hashes.setdefault(tape_offset, output_hash)
+        assert known == output_hash, f"the output hash at Tape offset {tape_offset} changed"
+
+    def check(self, updates: list[VenueUpdate]) -> None:
+        """Check a dead Simulator's Tape against the updates it sent and all hashes so far."""
+        with TapeEngine.on(self._empty_tape) as uncrashed, TapeEngine.on(self._tape) as rebuilt:
+            self._feed(uncrashed)
+            assert rebuilt.tape_end == uncrashed.tape_end
+            assert rebuilt.output_hash() == uncrashed.output_hash()
+            assert rebuilt.events == uncrashed.events
+            self.updates = self._as_updates(uncrashed.events)
+            assert updates == self.updates[: len(updates)]
+            assert self.acknowledged <= set(self.orders.values()), "an acknowledged order is gone"
+            assert rebuilt.sweep() == uncrashed.sweep(), "the rebuilt book differs"
+
+    def _feed(self, uncrashed: TapeEngine) -> None:
+        checksum = 0
+        for offset, timestamp_ns, record_type, payload in TapeReader(self._tape):
+            uncrashed.push(offset, timestamp_ns, record_type, payload)
             if record_type == OrderRecordType.SUBMIT:
                 command = decode_order_command(record_type, payload)
                 assert isinstance(command, SubmitCommand)
-                self._orders[offset] = command.venue_client_order_id
-            self._engine.push(offset, timestamp_ns, record_type, payload)
-            self.tape_end = offset + 1
-            if self.tape_end in reported_hashes:
-                assert self._output_hash() == reported_hashes[self.tape_end], (
-                    f"the output hash differs at Tape offset {offset}"
+                self.orders[offset] = VenueOrderRef(
+                    command.account_id, command.venue_client_order_id
                 )
-        assert max(reported_hashes, default=0) <= self.tape_end, "matched what is not on the Tape"
-        self._output_hash()
-        for _, _, event in self._engine.take_events():
+            tape_end = offset + 1
+            if tape_end in self.hashes:
+                self.heard(tape_end, uncrashed.output_hash())
+            checksum = zlib.crc32(b"%d %d" % (timestamp_ns, record_type), checksum)
+            checksum = zlib.crc32(payload, checksum)
+            if tape_end == self.tape_end:
+                assert checksum == self._tape_checksum, "the restart changed the Tape"
+        assert uncrashed.tape_end >= self.tape_end, "the restart lost records"
+        assert uncrashed.tape_end >= max(self.hashes, default=0), "matched what is not on the Tape"
+        self.tape_end, self._tape_checksum = uncrashed.tape_end, checksum
+
+    def _as_updates(self, events: list[tuple[int, int, object]]) -> list[VenueUpdate]:
+        updates: list[VenueUpdate] = []
+        for _, timestamp_ns, event in events:
             match event:
                 case OrderFilled(fill_id=fill, order_id=order):
-                    fill_id = f"{fill.tape_offset}-{fill.index}"
-                    price, quantity = from_units(event.price), from_units(event.quantity)
-                    self.updates.append((self._orders[order], fill_id, price, quantity))
+                    updates.append(
+                        FillReported(
+                            ref=self.orders[order],
+                            venue_fill_id=f"{fill.tape_offset}-{fill.index}",
+                            price=from_units(event.price),
+                            quantity=from_units(event.quantity),
+                            fee=Decimal(0),
+                            fee_asset="USDT",
+                            filled_at=_EPOCH + timedelta(microseconds=timestamp_ns // 1000),
+                        )
+                    )
                 case OrderCanceled(order_id=order):
-                    self.updates.append((self._orders[order], "canceled"))
-
-    def _output_hash(self) -> str:
-        """Wait for the engine's thread to match everything pushed."""
-        while (progress := self._engine.progress)[0] < self.tape_end:
-            time.sleep(0)
-        return f"{progress[1]:016x}"
+                    updates.append(CancelReported(self.orders[order]))
+        return updates
 
 
 @dataclass(frozen=True, slots=True)
@@ -130,10 +216,9 @@ class Recovery:
 
 @dataclass
 class Report:
-    seed: int
     recoveries: list[Recovery] = field(default_factory=list)
     """The first is the start on an empty Tape."""
-    kills_while_recovering: int = 0
+    early_kills: int = 0
     hashes_compared: int = 0
     updates_repeated: int = 0
     orders: int = 0
@@ -145,8 +230,8 @@ class Report:
         seconds = [rebuild.seconds for rebuild in rebuilds]
         last = rebuilds[-1]
         return (
-            f"Kill -9 rebuild loop, seed {self.seed}: {len(rebuilds)} rebuilds after a kill, plus "
-            f"{self.kills_while_recovering} kills while recovering; {self.torn_tails} torn tails\n"
+            f"Kill -9 rebuild loop: {len(rebuilds)} rebuilds after a kill, plus "
+            f"{self.early_kills} right after a restart; {self.torn_tails} torn tails\n"
             f"  identical: {self.hashes_compared} output hashes, {self.updates_repeated} repeated "
             f"updates; {self.orders} orders, {self.fills} fills\n"
             f"  recovery time: median {statistics.median(seconds):.3f} s, max {max(seconds):.3f} s;"
@@ -156,51 +241,47 @@ class Report:
 
 
 class CrashLoop:
-    def __init__(self, binance: FakeBinance, config: SimulatorConfig, seed: int) -> None:
+    def __init__(self, binance: FakeBinance, config: SimulatorConfig, witness: Witness) -> None:
         self._binance = binance
         self._config = config
-        self._random = random.Random(seed)
-        self._reference: UncrashedEngine
+        self._witness = witness
         self._order_count = 0
-        self._acknowledged: set[str] = set()
-        self._updates: list[Update] = []
+        self._updates: list[VenueUpdate] = []
         """Every update heard before the last kill."""
-        self.report = Report(seed)
+        self.report = Report()
 
     @classmethod
-    async def run(cls, directory: Path, *, kills: int, seed: int) -> Report:
+    async def run(cls, directory: Path, *, kills: int) -> Report:
         """Check the rebuild after each of `kills` kills at random moments."""
         binance = FakeBinance(is_ticking=False)
-        with UncrashedEngine.running(directory / "never-restarted") as reference:
-            async with binance.running():
-                config = replace(
-                    config_for(binance, directory / "tape"), segment_bytes=SEGMENT_BYTES
-                )
-                loop = cls(binance, config, seed)
-                loop._reference = reference
+        tape, empty_tape = directory / "tape", directory / "empty-tape"
+        empty_tape.mkdir()
+        async with binance.running():
+            config = replace(config_for(binance, tape), segment_bytes=SEGMENT_BYTES)
+            loop = cls(binance, config, Witness(tape, empty_tape))
+            await loop._live_and_die()
+            for _ in range(kills):
+                if random.random() < EARLY_KILL_CHANCE:
+                    await loop._die_early()
                 await loop._live_and_die()
-                for _ in range(kills):
-                    if loop._random.random() < RESTARTS_KILLED_EARLY:
-                        await loop._die_while_recovering()
-                    await loop._live_and_die()
         return loop.report
 
-    async def _die_while_recovering(self) -> None:
+    async def _die_early(self) -> None:
+        """Kill a restart while it starts, replays the Tape or resyncs its books."""
         process = await start_process(self._config)
-        await asyncio.sleep(self._random.uniform(0, self.report.recoveries[-1].seconds))
+        await asyncio.sleep(random.uniform(0, 2 * self.report.recoveries[-1].seconds))
         process.kill()
         await process.wait()
-        self.report.kills_while_recovering += 1
-        self._reference.follow(self._config.feed.tape_directory, {})
+        self.report.early_kills += 1
+        self._witness.check([])
 
     async def _live_and_die(self) -> None:
         """Start, check the rebuilt book, trade, and be killed. Then check all it ever said."""
-        tape_records = self._reference.tape_end
-        self._binance.streams_requested.clear()
+        tape_records = self._witness.tape_end
         started = time.monotonic()
         process = await start_process(self._config)
         try:
-            async with _life(self._binance, self._config) as life:
+            async with _life(self._binance, self._config, self._witness) as life:
                 await until_up(life.session.http)
                 seconds = time.monotonic() - started
                 self.report.recoveries.append(Recovery(tape_records, seconds))
@@ -210,14 +291,12 @@ class CrashLoop:
                 process.kill()
                 await process.wait()
 
-        self._reference.follow(self._config.feed.tape_directory, life.hashes)
-        assert life.updates == self._reference.updates[: len(life.updates)]
-        assert self._acknowledged <= self._reference.orders, "an acknowledged order is gone"
+        self._witness.check(life.updates)
         self._updates = life.updates
 
-        self.report.hashes_compared += len(life.hashes)
-        self.report.orders = len(self._reference.orders)
-        self.report.fills = sum(update[1] != "canceled" for update in self._reference.updates)
+        self.report.hashes_compared = len(self._witness.hashes)
+        self.report.orders = len(self._witness.orders)
+        self.report.fills = sum(isinstance(u, FillReported) for u in self._witness.updates)
         self.report.torn_tails = len(list(self._config.feed.tape_directory.glob("*.torn-*")))
 
     async def _trade_until_killed(self, life: "_Life", process: asyncio.subprocess.Process) -> None:
@@ -229,7 +308,7 @@ class CrashLoop:
             await self._sweep_books(life)
             for _ in range(TRADERS):
                 tasks.create_task(life.until_killed(self._trade(life.session.venue)))
-            await asyncio.sleep(self._random.uniform(0, MAX_TRADING_SECONDS))
+            await asyncio.sleep(random.uniform(0, MAX_TRADING_SECONDS))
             life.is_killed = True
             process.kill()
             await process.wait()
@@ -238,20 +317,22 @@ class CrashLoop:
     async def _check_repeated_updates(self, life: "_Life") -> None:
         async with asyncio.timeout(TIMEOUT_SECONDS):
             while len(life.updates) < len(self._updates):
-                await asyncio.sleep(0.005)
+                await asyncio.sleep(POLL_SECONDS)
         assert life.updates[: len(self._updates)] == self._updates
         self.report.updates_repeated += len(self._updates)
 
     async def _sweep_books(self, life: "_Life") -> None:
-        """Trade through all of the rebuilt book before anything else touches it.
+        """Fill every order the restarted process rebuilt, before its first new ones.
 
-        The fills name every price, size, resting order and Queue estimate in it, so the output
-        hash after them is that of the uncrashed engine only if the whole book is.
+        Its Market liquidity is already that of the resync by then. `TapeEngine.sweep` compares
+        what it was before.
         """
         async with asyncio.timeout(TIMEOUT_SECONDS):
             for symbol in Symbol:
-                for side, price in ((Side.BUY, "1000"), (Side.SELL, "1")):
-                    sweep = limit(SWEEPER, self._next_order_id("sweep"), side, price, "1000000")
+                for side, price in SWEEPS:
+                    sweep = limit(
+                        SWEEPER, self._next_order_id("sweep"), side, price, SWEEP_QUANTITY
+                    )
                     await life.session.submit_once_synced(replace(sweep, symbol=symbol))
                     await life.session.venue.cancel(sweep.ref, symbol)
             await life.catch_up()
@@ -260,9 +341,8 @@ class CrashLoop:
         trade_id = 0
         while True:
             for symbol in Symbol:
-                sequence = self._binance.venue_sequence[symbol] = (
-                    self._binance.venue_sequence[symbol] + 1
-                )
+                self._binance.venue_sequence[symbol] += 1
+                venue_sequence = self._binance.venue_sequence[symbol]
                 trade_id += 1
                 self._binance.send(
                     trade(
@@ -270,58 +350,61 @@ class CrashLoop:
                         trade_id,
                         price=self._price(995, 1015),
                         size=self._size(),
-                        is_sell=self._random.random() < 0.5,
+                        is_sell=random.choice((True, False)),
                     ),
                     depth_update(
                         symbol,
-                        sequence,
-                        sequence,
+                        venue_sequence,
+                        venue_sequence,
                         bids=self._levels(990, 1004),
                         asks=self._levels(1006, 1020),
                     ),
                 )
-            await asyncio.sleep(0.002)
+            await asyncio.sleep(MARKET_STEP_SECONDS)
 
     async def _trade(self, venue: SimulatorVenue) -> None:
         open_orders: list[VenueOrder] = []
         while True:
-            if open_orders and self._random.random() < 0.3:
-                order = open_orders.pop(self._random.randrange(len(open_orders)))
+            if open_orders and random.random() < CANCEL_CHANCE:
+                order = open_orders.pop(random.randrange(len(open_orders)))
                 await venue.cancel(order.ref, order.symbol)
             else:
                 order = replace(
                     limit(
-                        self._random.choice((ALICE, BOB)),
+                        random.choice((ALICE, BOB)),
                         self._next_order_id("order"),
-                        self._random.choice(tuple(Side)),
+                        random.choice(tuple(Side)),
                         self._price(990, 1020),
                         self._size(),
                     ),
-                    symbol=self._random.choice(tuple(Symbol)),
+                    symbol=random.choice(tuple(Symbol)),
                 )
                 try:
                     await venue.submit(order)
                 except VenueRejectedError:  # The feed has no current book for it just now.
                     await asyncio.sleep(0.01)
                     continue
-                self._acknowledged.add(order.ref.venue_client_order_id)
+                self._witness.acknowledged.add(order.ref)
                 open_orders.append(order)
-            await asyncio.sleep(self._random.uniform(0, 0.004))
+            await asyncio.sleep(random.uniform(0, MAX_ORDER_PAUSE_SECONDS))
 
     def _next_order_id(self, kind: str) -> str:
         self._order_count += 1
         return f"{kind}-{self._order_count}"
 
     def _price(self, lowest: int, highest: int) -> str:
-        return f"{self._random.randint(lowest, highest) / 10:.1f}"
+        return f"{random.randint(lowest, highest) / 10:.1f}"
 
     def _size(self) -> str:
-        return f"{self._random.randint(1, 3000) / 1000:.3f}"
+        return f"{random.randint(1, 3000) / 1000:.3f}"
 
     def _levels(self, lowest: int, highest: int) -> Levels:
         return [
-            (self._price(lowest, highest), "0" if self._random.random() < 0.2 else self._size())
-            for _ in range(self._random.randint(1, 4))
+            (
+                self._price(lowest, highest),
+                "0" if random.random() < EMPTIED_LEVEL_CHANCE else self._size(),
+            )
+            for _ in range(random.randint(1, 4))
         ]
 
 
@@ -330,9 +413,8 @@ class _Life:
     """What one process of the Simulator said between its start and its kill."""
 
     session: Session
-    hashes: dict[int, str] = field(default_factory=dict)
-    """The output hash by the Tape offset up to which it was reported."""
-    updates: list[Update] = field(default_factory=list)
+    witness: Witness
+    updates: list[VenueUpdate] = field(default_factory=list)
     is_killed: bool = False
 
     async def until_killed(self, work: Awaitable[None]) -> None:
@@ -345,29 +427,33 @@ class _Life:
     async def record_hashes(self) -> None:
         while True:
             await self._progress()
-            await asyncio.sleep(0.002)
+            await asyncio.sleep(POLL_SECONDS)
 
     async def record_updates(self) -> None:
         async for update in self.session.venue.updates():
-            self.updates.append(_reported(update))
+            self.updates.append(update)
 
     async def catch_up(self) -> None:
         """Return once everything on the Tape by now is matched, with the hash recorded."""
         tape_end = (await self._progress()).tape_end
         while (await self._progress()).matched_to < tape_end:
-            await asyncio.sleep(0.002)
+            await asyncio.sleep(POLL_SECONDS)
 
     async def _progress(self) -> Progress:
         response = await self.session.http.get("/v1/progress")
         progress = Progress.model_validate_json(response.raise_for_status().content)
-        known = self.hashes.setdefault(progress.matched_to, progress.output_hash)
-        assert known == progress.output_hash
+        self.witness.heard(progress.matched_to, progress.output_hash)
         return progress
 
 
 @asynccontextmanager
-async def _life(binance: FakeBinance, config: SimulatorConfig) -> AsyncIterator[_Life]:
+async def _life(
+    binance: FakeBinance, config: SimulatorConfig, witness: Witness
+) -> AsyncIterator[_Life]:
     """A new gateway, so it hears every update from the start of the Tape."""
     url = f"http://{config.host}:{config.port}"
-    async with SimulatorVenue(url) as venue, httpx.AsyncClient(base_url=url) as http:
-        yield _Life(Session(binance, venue, http))
+    async with (
+        SimulatorVenue(url) as venue,
+        httpx.AsyncClient(base_url=url, timeout=TIMEOUT_SECONDS) as http,
+    ):
+        yield _Life(Session(binance, venue, http), witness)
