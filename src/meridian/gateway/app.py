@@ -26,6 +26,7 @@ from meridian.gateway._credentials import (
     SignInThrottle,
     TooManySignInsError,
 )
+from meridian.gateway._dashboard import serve_dashboard
 from meridian.gateway._kill_switch import OpenOrderCanceler
 from meridian.gateway._kill_switch_state import KillSwitchEngagedError
 from meridian.gateway._ledger_client import LedgerClient, LedgerRefusedError, LedgerUnavailableError
@@ -141,6 +142,8 @@ def create_app(
     app.include_router(_kill_switch.router)
     app.include_router(_market.router)
     app.add_api_route("/healthz", _health, include_in_schema=False)
+    if settings.dashboard_directory is not None:
+        serve_dashboard(app, settings.dashboard_directory)
     return app
 
 
