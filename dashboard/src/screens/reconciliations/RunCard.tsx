@@ -81,7 +81,8 @@ function CsvForm({ isRunning, onRun }: RunCardProps) {
             record,asset,amount,venue_fill_id,symbol,side,price,quantity,fee,fee_asset,filled_at
           </code>
           . A <code>balance</code> row fills in asset and amount, a <code>fill</code> row the
-          others. Balances include what open Orders lock. Export it after the latest Venue reset.
+          others. A time looks like <code>2026-01-02T03:04:05Z</code>. Balances include what open
+          Orders lock. Export it after the latest Venue reset.
         </FieldDescription>
       </Field>
       <Button

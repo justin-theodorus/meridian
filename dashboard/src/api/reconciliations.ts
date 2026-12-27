@@ -74,6 +74,8 @@ export function useRunReconciliation(accountId: string) {
         method: 'POST',
         ...(csv && { headers: { 'Content-Type': 'text/csv' }, body: csv }),
       }),
+    // Nothing else leads back to its report once the screen is left.
+    gcTime: Infinity,
     onSuccess: (report) => queryClient.setQueryData(reportKey(accountId, report.id), report),
   })
 }

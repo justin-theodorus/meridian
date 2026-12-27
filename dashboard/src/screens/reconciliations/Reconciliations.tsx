@@ -1,4 +1,5 @@
 import { CircleAlert, Scale } from 'lucide-react'
+import { useEffect } from 'react'
 import { useNavigate, useParams } from 'react-router'
 import { GatewayError } from '@/api/client'
 import { useLatestRun, useReconciliation, useRunReconciliation } from '@/api/reconciliations'
@@ -44,13 +45,20 @@ function Viewer({ accountId }: { accountId: string }) {
   const { mutate } = useRunReconciliation(accountId)
   const latestRun = useLatestRun(accountId)
   const isRunning = latestRun?.status === 'pending'
-  const report = useReconciliation(accountId, idInPath ?? latestRun?.report?.id)
+  const latestId = latestRun?.report?.id
+  const report = useReconciliation(accountId, idInPath ?? latestId)
+
+  // Not a callback of `mutate`, which is lost if the screen was left during the run.
+  // Only a new report moves the page, so going back to an earlier one stays possible.
+  useEffect(() => {
+    if (latestId && !idInPath) {
+      void navigate(`${path}/${latestId}`, { replace: true })
+    }
+  }, [latestId])
 
   function run(csv: File | null) {
     void navigate(path)
-    mutate(csv, {
-      onSuccess: ({ id }) => void navigate(`${path}/${id}`, { replace: true }),
-    })
+    mutate(csv)
   }
 
   return (

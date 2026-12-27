@@ -158,6 +158,7 @@ test('a run goes on while another screen is open', async () => {
 
   expect(await screen.findByText('Clean: no differences')).toBeVisible()
   expect(started).toHaveLength(1)
+  expect(window.location.hash).toBe(`${PAGE}/${CLEAN.id}`)
 })
 
 test('a new run takes the earlier report away', async () => {
