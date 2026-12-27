@@ -1,5 +1,5 @@
-import { expect, test } from 'vitest'
-import { formatAmount, formatPnl } from '@/lib/format'
+import { expect, test, vi } from 'vitest'
+import { formatAmount, formatMoney, formatPnl, formatRate } from '@/lib/format'
 
 test.each([
   ['1234567890.12345678', '1,234,567,890.12345678'],
@@ -15,4 +15,26 @@ test.each([
   ['-0.001', '0.00'],
 ])('P&L %s is shown to two decimals', (value, text) => {
   expect(formatPnl(value)).toBe(text)
+})
+
+test('money keeps two decimals', () => {
+  expect(formatMoney('12991117344.5')).toBe('12,991,117,344.50')
+})
+
+test.each([
+  ['0.0000704933519985', '0.0000704934'],
+  ['1.29911173446', '1.29911'],
+  ['1', '1'],
+])('rate %s is shown to six significant digits', (value, text) => {
+  expect(formatRate(value)).toBe(text)
+})
+
+test('a calendar date is the same day in every time zone', async () => {
+  vi.stubEnv('TZ', 'America/New_York')
+  vi.resetModules()
+  const { formatDate } = await import('@/lib/format')
+
+  expect(formatDate('2026-12-24')).toBe('24 Dec 2026')
+
+  vi.unstubAllEnvs()
 })

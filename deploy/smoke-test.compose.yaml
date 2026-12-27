@@ -1,5 +1,5 @@
-# Added to compose.yaml by smoke-test.sh: a recorder, and a market for it and the Simulator wherever
-# the test runs.
+# Added to compose.yaml by smoke-test.sh: a recorder, a market for it and the Simulator wherever
+# the test runs, and exchange rates for the gateway.
 services:
   simulator:
     environment:
@@ -26,6 +26,19 @@ services:
   prometheus:
     volumes:
       - ./deploy/smoke-test-targets:/etc/prometheus/targets:ro
+
+  gateway:
+    environment:
+      MERIDIAN_ECB_RATES_URL: http://fake-ecb:9001/ecb_daily.xml
+    depends_on:
+      fake-ecb: { condition: service_started }
+
+  # In place of the ECB, which no test may call.
+  fake-ecb:
+    image: python:3.13-slim-trixie
+    command: ["python", "-m", "http.server", "9001", "--directory", "/rates"]
+    volumes:
+      - ./tests/ecb_daily.xml:/rates/ecb_daily.xml:ro
 
   # In the Simulator's image, which has the library it needs.
   fake-binance:
