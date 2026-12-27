@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Served to the smoke test's stack as the ECB's daily rates, with a date that is always old. -->
+<gesmes:Envelope xmlns:gesmes="http://www.gesmes.org/xml/2002-08-01" xmlns="http://www.ecb.int/vocabulary/2002-08-01/eurofxref">
+	<gesmes:subject>Reference rates</gesmes:subject>
+	<gesmes:Sender>
+		<gesmes:name>European Central Bank</gesmes:name>
+	</gesmes:Sender>
+	<Cube>
+		<Cube time='2026-12-01'>
+			<Cube currency='USD' rate='1.0695'/>
+			<Cube currency='IDR' rate='19709.66'/>
+			<Cube currency='SGD' rate='1.3894'/>
+		</Cube>
+	</Cube>
+</gesmes:Envelope>
