@@ -14,10 +14,15 @@ beforeEach(() => {
 const table = (name: string) => within(screen.getByRole('region', { name }))
 const figure = (name: string) => within(screen.getByRole('group', { name }))
 
+async function untilOverviewIsOpen() {
+  await screen.findByRole('heading', { name: 'Overview' })
+  await waitFor(() => expect(gateway.openStreams).toHaveLength(1))
+}
+
 async function openOverview() {
   gateway.isSignedIn = true
   const user = renderApp()
-  await screen.findByRole('heading', { name: 'Overview' })
+  await untilOverviewIsOpen()
   return user
 }
 
@@ -28,7 +33,7 @@ test('signing in opens the first Account', async () => {
   await user.type(screen.getByLabelText('Password'), PASSWORD)
   await user.click(screen.getByRole('button', { name: 'Sign in' }))
 
-  expect(await screen.findByRole('heading', { name: 'Overview' })).toBeVisible()
+  await untilOverviewIsOpen()
   expect(window.location.hash).toBe(`#/accounts/${FIRST_ACCOUNT.id}/overview`)
   expect(gateway.lastStream.url.searchParams.get('account_id')).toBe(FIRST_ACCOUNT.id)
 })
