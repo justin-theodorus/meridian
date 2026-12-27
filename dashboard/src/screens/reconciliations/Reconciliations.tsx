@@ -7,7 +7,7 @@ import { useAccount } from '@/app/use-account'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty'
 import { Skeleton } from '@/components/ui/skeleton'
-import { Report } from '@/screens/reconciliations/Report'
+import { Differences, Result } from '@/screens/reconciliations/Report'
 import { RunCard } from '@/screens/reconciliations/RunCard'
 
 export function Reconciliations() {
@@ -48,7 +48,7 @@ function Viewer({ accountId }: { accountId: string }) {
   const latestId = latestRun?.report?.id
   const report = useReconciliation(accountId, idInPath ?? latestId)
 
-  const linkTo = useEffectEvent((reportId: string) => {
+  const linkToLatest = useEffectEvent((reportId: string) => {
     if (!idInPath) {
       void navigate(`${path}/${reportId}`, { replace: true })
     }
@@ -57,7 +57,7 @@ function Viewer({ accountId }: { accountId: string }) {
   // It waits for a new report, because `run` clears the path before the last one is gone.
   useEffect(() => {
     if (latestId) {
-      linkTo(latestId)
+      linkToLatest(latestId)
     }
   }, [latestId])
 
@@ -74,7 +74,11 @@ function Viewer({ accountId }: { accountId: string }) {
       )}
       {report.error && <Failure title="The report could not be read" error={report.error} />}
       {report.isLoading && <Skeleton className="h-24 w-full" />}
-      {report.data && <Report report={report.data} />}
+      {/* Always there, because a screen reader may miss one that arrives with its content. */}
+      <div role="status" className="empty:-mt-6">
+        {report.data && <Result report={report.data} />}
+      </div>
+      {report.data && !report.data.is_clean && <Differences of={report.data.differences} />}
     </>
   )
 }

@@ -211,6 +211,9 @@ test('a CSV that is too large is not sent', async () => {
   )
 
   expect(await screen.findByRole('alert')).toHaveTextContent('larger than 1 MiB')
+  expect(screen.getByLabelText('CSV of the Venue’s records')).toHaveAccessibleDescription(
+    /larger than 1 MiB/,
+  )
   expect(uploadButton()).toBeDisabled()
 })
 

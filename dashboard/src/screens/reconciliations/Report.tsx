@@ -13,34 +13,41 @@ const SOURCES: Record<Reconciliation['source'], string> = {
   csv: 'an uploaded CSV',
 }
 
-export function Report({ report }: { report: Reconciliation }) {
+/** Whether the two sides agree, and what was compared. */
+export function Result({ report }: { report: Reconciliation }) {
   const { balances, fills, positions } = report.differences
   return (
-    <>
+    <Alert role="presentation">
       {report.is_clean ? (
-        <Alert role="status">
+        <>
           <CircleCheck className="text-emerald-700! dark:text-emerald-400!" />
           <AlertTitle>Clean: no differences</AlertTitle>
-          <Scope report={report} />
-        </Alert>
+        </>
       ) : (
-        <Alert role="status">
+        <>
           <TriangleAlert className="text-destructive!" />
           <AlertTitle className="text-destructive">
             {count(balances.length + fills.length + positions.length, 'difference')}
           </AlertTitle>
-          <Scope report={report} />
-        </Alert>
-      )}
-      {!report.is_clean && (
-        <>
-          <BalanceDifferences rows={balances} />
-          <FillDifferences rows={fills} />
-          <PositionDifferences rows={positions} />
         </>
       )}
+      <Scope report={report} />
+    </Alert>
+  )
+}
+
+export function Differences({ of: { balances, fills, positions } }: DifferencesProps) {
+  return (
+    <>
+      <BalanceDifferences rows={balances} />
+      <FillDifferences rows={fills} />
+      <PositionDifferences rows={positions} />
     </>
   )
+}
+
+interface DifferencesProps {
+  of: Reconciliation['differences']
 }
 
 /** What was compared, so that a clean report says how much it covers. */

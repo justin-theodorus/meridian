@@ -70,11 +70,11 @@ function CsvForm({ isRunning, onRun }: RunCardProps) {
           type="file"
           accept=".csv,text/csv"
           className="max-w-md"
-          aria-describedby="venue-csv-form"
+          aria-describedby={isTooLarge ? 'venue-csv-error venue-csv-form' : 'venue-csv-form'}
           aria-invalid={isTooLarge}
           onChange={(event) => setCsv(event.target.files?.[0] ?? null)}
         />
-        {isTooLarge && <FieldError>The CSV is larger than 1 MiB.</FieldError>}
+        {isTooLarge && <FieldError id="venue-csv-error">The CSV is larger than 1 MiB.</FieldError>}
         <FieldDescription id="venue-csv-form" className="wrap-anywhere">
           Its first line is{' '}
           <code>
