@@ -6,11 +6,14 @@ z.config({ jitless: true })
 /** An answer other than 2xx. Its message is the gateway's own, fit to show. */
 export class GatewayError extends Error {
   readonly status: number
+  /** The parts of the message, one for each thing that is wrong. */
+  readonly reasons: readonly string[]
 
-  constructor(status: number, message: string) {
-    super(message)
+  constructor(status: number, reasons: readonly string[]) {
+    super(reasons.join('. '))
     this.name = 'GatewayError'
     this.status = status
+    this.reasons = reasons
   }
 }
 
@@ -44,20 +47,19 @@ export function jsonBody(method: 'POST' | 'PUT', body: unknown): RequestInit {
 async function send(path: string, init?: RequestInit): Promise<Response> {
   const response = await fetch(path, init)
   if (!response.ok) {
-    throw new GatewayError(response.status, await errorMessage(response))
+    throw new GatewayError(response.status, await errorReasons(response))
   }
   return response
 }
 
 const errorBody = z.object({
-  detail: z.union([z.string(), z.array(z.object({ msg: z.string() }))]),
+  detail: z.union([
+    z.string().transform((reason) => [reason]),
+    z.array(z.union([z.string(), z.object({ msg: z.string() }).transform(({ msg }) => msg)])),
+  ]),
 })
 
-async function errorMessage(response: Response): Promise<string> {
+async function errorReasons(response: Response): Promise<string[]> {
   const body = errorBody.safeParse(await response.json().catch(() => null))
-  if (!body.success) {
-    return `The gateway answered ${response.status}`
-  }
-  const { detail } = body.data
-  return typeof detail === 'string' ? detail : detail.map((each) => each.msg).join('. ')
+  return body.success ? body.data.detail : [`The gateway answered ${response.status}`]
 }

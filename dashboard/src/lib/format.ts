@@ -3,6 +3,12 @@
 type DecimalString = Intl.StringNumericLiteral
 
 const amount = new Intl.NumberFormat('en-US', { maximumFractionDigits: 8 })
+// More than the 26 decimals the Ledger can hold.
+const exact = new Intl.NumberFormat('en-US', { maximumFractionDigits: 40 })
+const change = new Intl.NumberFormat('en-US', {
+  maximumFractionDigits: 40,
+  signDisplay: 'exceptZero',
+})
 const money = new Intl.NumberFormat('en-US', {
   minimumFractionDigits: 2,
   maximumFractionDigits: 2,
@@ -19,6 +25,30 @@ const calendarDate = new Intl.DateTimeFormat('en-GB', { dateStyle: 'medium', tim
 /** Every digit of an amount, with separators. */
 export function formatAmount(value: string): string {
   return amount.format(value as DecimalString)
+}
+
+/** An amount with all its decimals, also those too small to trade, so that unequal ones look unequal. */
+export function formatExactAmount(value: string): string {
+  return exact.format(value as DecimalString)
+}
+
+/** What was added or, below zero, taken away, with all its decimals. */
+export function formatChange(value: string): string {
+  return change.format(value as DecimalString)
+}
+
+/** How much more `value` is than `from`, with all its decimals. */
+export function formatDifference(value: string, from: string): string {
+  const scale = Math.max(decimals(value), decimals(from))
+  return formatChange(`${inUnits(value, scale) - inUnits(from, scale)}e-${scale}`)
+}
+
+const decimals = (value: string) => value.split('.')[1]?.length ?? 0
+
+/** The amount as a whole number of its unit at `scale` decimals. */
+function inUnits(value: string, scale: number): bigint {
+  const [whole = '', fraction = ''] = value.split('.')
+  return BigInt(whole + fraction.padEnd(scale, '0'))
 }
 
 /** P&L in the Quote asset, to two decimals. */

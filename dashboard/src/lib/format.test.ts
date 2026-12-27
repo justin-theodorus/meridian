@@ -1,6 +1,9 @@
 import { expect, test, vi } from 'vitest'
 import {
   formatAmount,
+  formatChange,
+  formatDifference,
+  formatExactAmount,
   formatFeeRate,
   formatMoney,
   formatPercent,
@@ -54,4 +57,29 @@ test('a calendar date is the same day in every time zone', async () => {
   expect(formatCalendarDate('2026-12-24')).toBe('24 Dec 2026')
 
   vi.unstubAllEnvs()
+})
+
+test('an exact amount keeps digits beyond the eighth decimal', () => {
+  expect(formatExactAmount('1234.000000000000000001')).toBe('1,234.000000000000000001')
+})
+
+test.each([
+  ['0.5', '+0.5'],
+  ['-30000', '-30,000'],
+])('change %s has its sign', (value, text) => {
+  expect(formatChange(value)).toBe(text)
+})
+
+test.each([
+  ['1.40000001', '1.4', '+0.00000001'],
+  ['0', '3', '-3'],
+  ['-2', '-0.5', '-1.5'],
+  ['-0.5', '0.25', '-0.75'],
+  [
+    '123456789012345678901234567890.1',
+    '0.000000000000000001',
+    '+123,456,789,012,345,678,901,234,567,890.099999999999999999',
+  ],
+])('%s differs from %s by %s', (value, from, text) => {
+  expect(formatDifference(value, from)).toBe(text)
 })
