@@ -22,7 +22,7 @@ const COLUMNS: readonly Column<Backtest>[] = [
     cell: (row) => {
       const text = formatParams(row.params)
       return (
-        <span className="block max-w-64 truncate" title={text}>
+        <span className="line-clamp-3 min-w-48 break-words whitespace-normal" title={text}>
           {text}
         </span>
       )

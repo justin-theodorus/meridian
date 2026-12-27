@@ -54,7 +54,7 @@ export function RunFacts({ backtest }: { backtest: Backtest }) {
           {formatFeeRate(summary.taker_fee_rate)}
         </Fact>
         <Fact name="Latency">{formatAmount(String(summary.latency_ns / NS_PER_MS))} ms</Fact>
-        <Fact name="Results on the machine that ran it" isCode>
+        <Fact name="Results location" isCode>
           {backtest.results_location}
         </Fact>
       </Facts>
