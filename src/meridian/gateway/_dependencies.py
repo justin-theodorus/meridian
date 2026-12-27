@@ -22,6 +22,7 @@ from meridian.gateway.database import (
 SESSION_COOKIE = "meridian_session"
 
 _session_cookie = APIKeyCookie(name=SESSION_COOKIE, auto_error=False)
+_SAFE_METHODS = frozenset({"GET", "HEAD"})
 _bearer = HTTPBearer(description="An Account's API key", auto_error=False)
 
 
@@ -39,6 +40,8 @@ async def authenticate(
     session_token: SessionToken,
     bearer: Annotated[HTTPAuthorizationCredentials | None, Depends(_bearer)],
 ) -> Principal:
+    if request.method not in _SAFE_METHODS:
+        _refuse_foreign_origin(request)
     api_key = None if bearer is None else bearer.credentials
     principal = await _find_principal(database, request, api_key, session_token)
     if principal is None:
@@ -71,12 +74,16 @@ async def authenticate_new_websocket(websocket: WebSocket, database: GatewayData
     return principal
 
 
-def _refuse_foreign_origin(websocket: WebSocket) -> None:
-    """Browsers let any page open a WebSocket, and may add the session cookie to it."""
-    origin = websocket.headers.get("origin")
-    if origin is None or "authorization" in websocket.headers:
+def _refuse_foreign_origin(connection: HTTPConnection) -> None:
+    """Browsers let any page open a WebSocket or send a simple POST.
+
+    They may add the session cookie to it, even a `SameSite=Strict` one if the page comes from
+    another port of the same host.
+    """
+    origin = connection.headers.get("origin")
+    if origin is None or "authorization" in connection.headers:
         return
-    if urlsplit(origin).netloc.lower() != websocket.headers.get("host", "").lower():
+    if urlsplit(origin).netloc.lower() != connection.headers.get("host", "").lower():
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Not allowed from this origin")
 
 

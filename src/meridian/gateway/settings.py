@@ -1,6 +1,7 @@
 import os
 import re
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Self
 from urllib.parse import urlsplit
 
@@ -60,12 +61,15 @@ class GatewaySettings:
     Simulator-routed Accounts are refused."""
     kafka_bootstrap_servers: str | None = None
     """The bus that ticks come from. Without it there is no Mid and no market stream."""
+    dashboard_directory: Path | None = None
+    """The dashboard's build. Without it the gateway serves only its API."""
 
     @classmethod
     def from_env(cls) -> Self:
         cookie_secure = os.environ.get("MERIDIAN_GATEWAY_COOKIE_SECURE", "true")
         if cookie_secure not in ("true", "false"):
             raise ValueError("MERIDIAN_GATEWAY_COOKIE_SECURE must be true or false")
+        dashboard_directory = os.environ.get("MERIDIAN_GATEWAY_DASHBOARD_DIR")
         return cls(
             database_url=required_env("MERIDIAN_GATEWAY_DATABASE_URL"),
             master_key=_key_from_env("MERIDIAN_GATEWAY_MASTER_KEY"),
@@ -86,4 +90,5 @@ class GatewaySettings:
             ledger_url=os.environ.get("MERIDIAN_LEDGER_URL", DEFAULT_LEDGER_URL),
             simulator_url=_optional_url_from_env("MERIDIAN_SIMULATOR_URL"),
             kafka_bootstrap_servers=os.environ.get("MERIDIAN_KAFKA_BOOTSTRAP_SERVERS") or None,
+            dashboard_directory=Path(dashboard_directory) if dashboard_directory else None,
         )

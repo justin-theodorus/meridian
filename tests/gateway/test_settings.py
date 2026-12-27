@@ -1,3 +1,5 @@
+from pathlib import Path
+
 import pytest
 
 from meridian.environment import MissingSettingError
@@ -103,3 +105,11 @@ def test_ledger_url_is_read_from_the_environment(monkeypatch: pytest.MonkeyPatch
     monkeypatch.setenv("MERIDIAN_LEDGER_URL", "http://ledger.test")
 
     assert GatewaySettings.from_env().ledger_url == "http://ledger.test"
+
+
+def test_dashboard_directory_is_read_from_the_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("MERIDIAN_GATEWAY_DASHBOARD_DIR", raising=False)
+    assert GatewaySettings.from_env().dashboard_directory is None
+
+    monkeypatch.setenv("MERIDIAN_GATEWAY_DASHBOARD_DIR", "/srv/dashboard")
+    assert GatewaySettings.from_env().dashboard_directory == Path("/srv/dashboard")
