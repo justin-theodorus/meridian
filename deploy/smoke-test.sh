@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Start the stack in its own Compose project on a fake Binance, use it as an Operator, a User and a
 # Bot, follow an Order's fill from the Simulator over the bus to the Ledger and back, watch the
-# market, and remove the stack again with its volumes.
+# market, use the dashboard in a headless browser, and remove the stack again with its volumes.
+# Needs `npm ci` and `npx playwright install chromium` in dashboard/ first.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -32,6 +33,7 @@ trap clean_up EXIT
 fail() { echo "smoke test: $1" >&2; exit 1; }
 field() { python3 -c 'import json, sys; print(json.load(sys.stdin)[sys.argv[1]])' "$1"; }
 
+[ -x dashboard/node_modules/.bin/playwright ] || fail "run npm ci in dashboard/ first"
 docker compose up --build --detach --wait \
   gateway gateway-relay simulator recorder ledger ledger-api tempo prometheus grafana
 url="http://$(docker compose port gateway 8000)"
@@ -129,6 +131,9 @@ PYTHON
 published=$(docker compose --profile cli config --format json |
   python3 -c 'import json, sys; print(*(n for n, s in json.load(sys.stdin)["services"].items() if s.get("ports")))')
 [ "$published" = "gateway grafana" ] || fail "published to the host: $published"
+
+DASHBOARD_URL="$url" DASHBOARD_USERNAME=smoke DASHBOARD_PASSWORD="$password" \
+  npm run --prefix dashboard smoke || fail "the dashboard does not work"
 
 observability() {
   python3 deploy/check_observability.py "http://$(docker compose port grafana 3000)" "$@"

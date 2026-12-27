@@ -47,6 +47,7 @@ services:
     depends_on:
       gateway-db: { condition: service_healthy }
 
+  # Serves the dashboard too, at http://localhost:${GATEWAY_PORT:-8000}.
   gateway:
     <<: *gateway-image
     restart: unless-stopped

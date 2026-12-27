@@ -1,0 +1,15 @@
+# Replaces .dockerignore for this image alone, which also needs the dashboard.
+*
+!CMakeLists.txt
+!LICENSE
+!cpp
+!dashboard
+!pyproject.toml
+!src
+!uv.lock
+**/__pycache__
+**/*.so
+dashboard/dist
+dashboard/node_modules
+dashboard/test-results
+**/.env*
