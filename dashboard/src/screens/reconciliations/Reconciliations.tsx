@@ -1,5 +1,5 @@
 import { CircleAlert, Scale } from 'lucide-react'
-import { useEffect } from 'react'
+import { useEffect, useEffectEvent } from 'react'
 import { useNavigate, useParams } from 'react-router'
 import { GatewayError } from '@/api/client'
 import { useLatestRun, useReconciliation, useRunReconciliation } from '@/api/reconciliations'
@@ -48,11 +48,16 @@ function Viewer({ accountId }: { accountId: string }) {
   const latestId = latestRun?.report?.id
   const report = useReconciliation(accountId, idInPath ?? latestId)
 
+  const linkTo = useEffectEvent((reportId: string) => {
+    if (!idInPath) {
+      void navigate(`${path}/${reportId}`, { replace: true })
+    }
+  })
   // Not a callback of `mutate`, which is lost if the screen was left during the run.
-  // Only a new report moves the page, so going back to an earlier one stays possible.
+  // It waits for a new report, because `run` clears the path before the last one is gone.
   useEffect(() => {
-    if (latestId && !idInPath) {
-      void navigate(`${path}/${latestId}`, { replace: true })
+    if (latestId) {
+      linkTo(latestId)
     }
   }, [latestId])
 

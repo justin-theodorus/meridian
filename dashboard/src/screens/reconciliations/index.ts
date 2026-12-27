@@ -5,6 +5,6 @@ import { Reconciliations } from '@/screens/reconciliations/Reconciliations'
 export const screen: Screen = {
   title: 'Reconciliations',
   icon: Scale,
-  order: 40,
+  order: 30,
   Component: Reconciliations,
 }

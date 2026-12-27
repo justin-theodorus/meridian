@@ -174,6 +174,20 @@ test('a new run takes the earlier report away', async () => {
   expect(screen.queryByText('Clean: no differences')).not.toBeInTheDocument()
 })
 
+test('a second run replaces the report and its link', async () => {
+  answerRunsWith(CLEAN)
+  const user = await open()
+  await user.click(pullButton())
+  await screen.findByText('Clean: no differences')
+
+  answerRunsWith(DRIFTED)
+  await user.click(pullButton())
+
+  expect(await screen.findByText('5 differences')).toBeVisible()
+  expect(screen.queryByText('Clean: no differences')).not.toBeInTheDocument()
+  expect(window.location.hash).toBe(`${PAGE}/${DRIFTED.id}`)
+})
+
 test('the wrong lines of a CSV are listed', async () => {
   refuseRunsWith(422, ['line 2: amount: must be a number', 'line 3: a second balance'])
   const user = await open()
