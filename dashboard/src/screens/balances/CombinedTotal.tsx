@@ -3,7 +3,7 @@ import type { CombinedAsset, CombinedBalances } from '@/api/balances'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Skeleton } from '@/components/ui/skeleton'
-import { formatDate, formatMoney } from '@/lib/format'
+import { formatCalendarDate, formatMoney } from '@/lib/format'
 
 const TITLE = 'All Accounts in SGD'
 /** A testnet Account can hold hundreds of coins. */
@@ -35,8 +35,8 @@ export function CombinedTotal({ combined, hasFailed }: CombinedTotalProps) {
           <CalendarClock />
           <AlertTitle>Old exchange rates</AlertTitle>
           <AlertDescription>
-            The latest rates the gateway could get are from {formatDate(rateDate)}. The ECB should
-            have published newer ones by now.
+            The latest rates the gateway could get are from {formatCalendarDate(rateDate)}. The ECB
+            should have published newer ones by now.
           </AlertDescription>
         </Alert>
       )}
@@ -44,7 +44,7 @@ export function CombinedTotal({ combined, hasFailed }: CombinedTotalProps) {
         <CardHeader>
           <CardTitle>{TITLE}</CardTitle>
           <CardDescription>
-            {rateDate !== null && <>ECB reference rates of {formatDate(rateDate)}. </>}
+            {rateDate !== null && <>ECB reference rates of {formatCalendarDate(rateDate)}. </>}
             USDT is assumed to be worth 1.00 USD. For display only: the Ledger keeps every Asset as
             it is.
           </CardDescription>

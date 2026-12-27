@@ -42,6 +42,6 @@ export function formatDay(value: string): string {
 }
 
 /** A calendar date without a time, such as 2026-12-24. */
-export function formatDate(value: string): string {
+export function formatCalendarDate(value: string): string {
   return calendarDate.format(new Date(value))
 }

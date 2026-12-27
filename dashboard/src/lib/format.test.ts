@@ -32,9 +32,9 @@ test.each([
 test('a calendar date is the same day in every time zone', async () => {
   vi.stubEnv('TZ', 'America/New_York')
   vi.resetModules()
-  const { formatDate } = await import('@/lib/format')
+  const { formatCalendarDate } = await import('@/lib/format')
 
-  expect(formatDate('2026-12-24')).toBe('24 Dec 2026')
+  expect(formatCalendarDate('2026-12-24')).toBe('24 Dec 2026')
 
   vi.unstubAllEnvs()
 })
