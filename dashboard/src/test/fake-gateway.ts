@@ -12,7 +12,7 @@ export class FakeGateway {
   isReachable = true
   readonly streams: FakeStream[] = []
   /** Answers for further paths, by method and path, such as `GET /v1/backtests`. */
-  readonly answers = new Map<string, () => Response>()
+  readonly answers = new Map<string, (body: RequestInit['body']) => Response>()
 
   install(): this {
     vi.stubGlobal('fetch', (path: string, init?: RequestInit) => this.answer(path, init))
@@ -70,7 +70,9 @@ export class FakeGateway {
     if (request === 'GET /v1/accounts') {
       return Response.json(this.accounts)
     }
-    return this.answers.get(request)?.() ?? Response.json({ detail: 'Not Found' }, { status: 404 })
+    return (
+      this.answers.get(request)?.(body) ?? Response.json({ detail: 'Not Found' }, { status: 404 })
+    )
   }
 }
 
