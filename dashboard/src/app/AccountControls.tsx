@@ -1,5 +1,6 @@
 import { NavLink, useLocation, useNavigate } from 'react-router'
 import { type Account, useAccounts } from '@/api/accounts'
+import { KillSwitchControl } from '@/app/KillSwitchControl'
 import { screens } from '@/app/screens'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -33,6 +34,7 @@ export function AccountControls({ account }: { account: Account }) {
           </Button>
         ))}
       </nav>
+      <KillSwitchControl accountId={account.id} />
     </>
   )
 }
