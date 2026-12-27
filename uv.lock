@@ -913,6 +913,7 @@ source = { editable = "." }
 
 [package.dev-dependencies]
 backtest = [
+    { name = "httpx" },
     { name = "polars" },
 ]
 bot = [
@@ -1027,7 +1028,10 @@ telemetry = [
 [package.metadata]
 
 [package.metadata.requires-dev]
-backtest = [{ name = "polars", specifier = ">=2.2" }]
+backtest = [
+    { name = "httpx", specifier = ">=0.29.0" },
+    { name = "polars", specifier = ">=2.2" },
+]
 bot = [
     { name = "httpx", specifier = ">=0.29.0" },
     { name = "polars", specifier = ">=2.2" },

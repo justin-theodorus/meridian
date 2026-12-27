@@ -1,6 +1,9 @@
 """Run a Backtest: `python -m meridian.backtest <tape> --symbol BTCUSDT --out <directory>`.
 
 With `--sweep '{"order_quantity": [1000000, 2000000]}'` it runs one per combination of the values.
+
+With MERIDIAN_GATEWAY_URL and MERIDIAN_API_KEY set, every run is registered with the gateway, whose
+dashboard then shows it.
 """
 
 import argparse
@@ -18,10 +21,12 @@ import polars as pl
 
 from meridian.backtest._pnl import UNITS_PER_ONE
 from meridian.backtest.loading import REFERENCE_STRATEGY, load_strategy
-from meridian.backtest.results import BacktestResult
+from meridian.backtest.registry import Registry, register_all, registry_from_env
+from meridian.backtest.results import SUMMARY_FILE, BacktestResult
 from meridian.backtest.runner import EmptyTapeRangeError, TapePosition, run_backtest
 from meridian.backtest.sweep import SWEEP_FILE, InvalidSweepError, run_sweep
 from meridian.engine import FeeRates, QueueModel
+from meridian.environment import MissingSettingError
 from meridian.tape import TapeCorruptError
 
 
@@ -34,7 +39,28 @@ def main(arguments: Sequence[str] | None = None) -> int:
         # Checked before the replay, which can take minutes.
         print(f"{options.out} already exists", file=sys.stderr)
         return 1
-    return _backtest(options) if options.sweep is None else _sweep(options)
+    try:
+        registry = registry_from_env()
+    except (MissingSettingError, ValueError) as error:
+        print(error, file=sys.stderr)
+        return 1
+    status = _backtest(options) if options.sweep is None else _sweep(options)
+    # Also after a sweep that failed, for the runs that finished.
+    finished = [file.parent for file in sorted(options.out.glob(f"**/{SUMMARY_FILE}"))]
+    is_registered = _register(registry, finished)
+    return status if is_registered else 1
+
+
+def _register(registry: Registry | None, finished: Sequence[Path]) -> bool:
+    if not finished:
+        return True
+    if registry is None:
+        print(
+            "Not registered: MERIDIAN_GATEWAY_URL and MERIDIAN_API_KEY are not set",
+            file=sys.stderr,
+        )
+        return True
+    return register_all(registry, finished)
 
 
 def _backtest(options: argparse.Namespace) -> int:

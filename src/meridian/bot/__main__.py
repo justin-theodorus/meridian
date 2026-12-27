@@ -17,11 +17,10 @@ from meridian.backtest.loading import REFERENCE_STRATEGY, load_strategy
 from meridian.bot.gateway import (
     GatewayRefusedError,
     SubmitUnansweredError,
-    require_api_key,
-    require_http_url,
 )
 from meridian.bot.runner import FellBehindError, run_bot
 from meridian.environment import MissingSettingError, required_env
+from meridian.gateway_access import require_api_key, require_http_url
 
 
 async def _until_stopped(bot: Coroutine[None, None, None]) -> None:
