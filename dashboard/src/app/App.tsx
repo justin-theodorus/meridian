@@ -3,7 +3,6 @@ import { CircleAlert } from 'lucide-react'
 import type { ComponentProps } from 'react'
 import { RouterProvider } from 'react-router/dom'
 import { useAccounts } from '@/api/accounts'
-import { isSignedOut } from '@/api/client'
 import { SignIn } from '@/app/SignIn'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
@@ -24,7 +23,7 @@ export function App({ queryClient, router }: AppProps) {
 
 function SessionGate({ router }: Pick<AppProps, 'router'>) {
   const accounts = useAccounts()
-  if (isSignedOut(accounts.error)) {
+  if (accounts.data === null) {
     return <SignIn />
   }
   // An error next to data is a failed refresh, and what is on screen says for itself how old it is.

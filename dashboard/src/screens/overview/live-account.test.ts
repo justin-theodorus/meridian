@@ -24,7 +24,7 @@ test('a new Order joins the open ones and a changed one is replaced', () => {
   ])
 })
 
-test.each(['FILLED', 'CANCELED', 'EXPIRED', 'REJECTED'])(
+test.each(['FILLED', 'CANCELED', 'EXPIRED', 'REJECTED'] as const)(
   'a %s Order is no longer open',
   (status) => {
     const state = after(snapshot([order()]), {

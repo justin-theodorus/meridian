@@ -10,7 +10,6 @@ from fastapi import FastAPI, status
 from starlette.datastructures import MutableHeaders
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-_PAGE_PATHS = ("/", "/index.html")
 _ASSETS_PATH = "/assets/"
 _PAGE_HEADERS = {
     "Cache-Control": "no-cache",
@@ -30,16 +29,18 @@ def serve_dashboard(app: FastAPI, directory: Path) -> None:
     if not (directory / "index.html").is_file():
         raise ValueError(f"the dashboard directory {directory} has no index.html")
     app.frontend("/", directory=directory, fallback=None)
-    app.add_middleware(_DashboardHeaders)
+    # They load scripts from elsewhere, which the page's policy would block.
+    api_docs = {app.docs_url, app.redoc_url, app.swagger_ui_oauth2_redirect_url}
+    app.add_middleware(_DashboardHeaders, excluded_paths=api_docs)
 
 
 class _DashboardHeaders:
-    def __init__(self, app: ASGIApp) -> None:
+    def __init__(self, app: ASGIApp, excluded_paths: set[str | None]) -> None:
         self._app = app
+        self._excluded_paths = excluded_paths
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        headers = _headers_for(scope["path"]) if scope["type"] == "http" else None
-        if headers is None:
+        if scope["type"] != "http" or scope["path"] in self._excluded_paths:
             await self._app(scope, receive, send)
             return
 
@@ -48,13 +49,12 @@ class _DashboardHeaders:
                 message["type"] == "http.response.start"
                 and message["status"] < status.HTTP_400_BAD_REQUEST
             ):
-                MutableHeaders(scope=message).update(headers)
+                headers = MutableHeaders(scope=message)
+                # By content, because paths such as `//` lead to the page too.
+                if headers.get("content-type", "").startswith("text/html"):
+                    headers.update(_PAGE_HEADERS)
+                elif scope["path"].startswith(_ASSETS_PATH):
+                    headers.update(_ASSET_HEADERS)
             await send(message)
 
         await self._app(scope, receive, send_with_headers)
-
-
-def _headers_for(path: str) -> dict[str, str] | None:
-    if path in _PAGE_PATHS:
-        return _PAGE_HEADERS
-    return _ASSET_HEADERS if path.startswith(_ASSETS_PATH) else None

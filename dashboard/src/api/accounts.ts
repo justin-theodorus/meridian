@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 import { z } from 'zod'
-import { request } from '@/api/client'
+import { isSignedOut, request } from '@/api/client'
 
 export const ACCOUNTS_KEY = ['accounts'] as const
 
@@ -12,10 +12,25 @@ const account = z.object({
 
 export type Account = z.infer<typeof account>
 
-/** The User's Accounts, oldest first. Its 401 is how the page knows that no one is signed in. */
+/**
+ * The User's Accounts, oldest first, or null while no one is signed in.
+ *
+ * Null is data and not an error, so that the sign-in form stays while they are read again.
+ */
 export function useAccounts() {
   return useQuery({
     queryKey: ACCOUNTS_KEY,
-    queryFn: () => request('/v1/accounts', z.array(account)),
+    queryFn: readAccounts,
   })
+}
+
+async function readAccounts(): Promise<Account[] | null> {
+  try {
+    return await request('/v1/accounts', z.array(account))
+  } catch (error) {
+    if (isSignedOut(error)) {
+      return null
+    }
+    throw error
+  }
 }

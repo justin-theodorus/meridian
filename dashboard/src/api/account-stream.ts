@@ -3,6 +3,17 @@ import { z } from 'zod'
 const FIRST_RETRY_MS = 1_000
 const LAST_RETRY_MS = 30_000
 
+const orderStatus = z.enum([
+  'PENDING_SEND',
+  'ACCEPTED',
+  'PARTIALLY_FILLED',
+  'PENDING_CANCEL',
+  'FILLED',
+  'CANCELED',
+  'EXPIRED',
+  'REJECTED',
+])
+
 const order = z.object({
   id: z.string(),
   symbol: z.string(),
@@ -12,7 +23,7 @@ const order = z.object({
   price: z.string().nullable(),
   quantity: z.string(),
   filled_quantity: z.string(),
-  status: z.string(),
+  status: orderStatus,
   created_at: z.string(),
 })
 
@@ -57,6 +68,7 @@ const streamMessage = z.discriminatedUnion('type', [
   }),
 ])
 
+export type OrderStatus = z.infer<typeof orderStatus>
 export type Order = z.infer<typeof order>
 export type Fill = z.infer<typeof fill>
 export type Position = z.infer<typeof position>

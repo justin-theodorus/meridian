@@ -14,6 +14,8 @@ export function useSignIn() {
   return useMutation({
     mutationFn: (credentials: Credentials) =>
       request('/v1/sessions', signedIn, jsonBody('POST', credentials)),
+    // Does not keep the password in memory.
+    gcTime: 0,
     // Drops what another User may have left behind, and reads the Accounts again.
     onSuccess: () => queryClient.resetQueries(),
   })

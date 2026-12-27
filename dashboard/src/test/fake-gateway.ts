@@ -42,11 +42,13 @@ export class FakeGateway {
     return stream
   }
 
-  private answer(path: string, init: RequestInit = {}): Promise<Response> {
+  private async answer(path: string, init: RequestInit = {}): Promise<Response> {
+    // Long enough for the page to show that it is waiting, as with a real gateway.
+    await new Promise((resolve) => setTimeout(resolve, 10))
     if (!this.isReachable) {
-      return Promise.reject(new TypeError('Failed to fetch'))
+      throw new TypeError('Failed to fetch')
     }
-    return Promise.resolve(this.respond(`${init.method ?? 'GET'} ${path}`, init.body))
+    return this.respond(`${init.method ?? 'GET'} ${path}`, init.body)
   }
 
   private respond(request: string, body: RequestInit['body']): Response {

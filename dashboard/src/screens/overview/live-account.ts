@@ -1,9 +1,20 @@
-import type { Fill, Order, PositionsMessage, StreamMessage } from '@/api/account-stream'
+import type {
+  Fill,
+  Order,
+  OrderStatus,
+  PositionsMessage,
+  StreamMessage,
+} from '@/api/account-stream'
 
 /** As many as the gateway sends in a snapshot. */
 export const RECENT_FILLS = 100
 
-const FINAL_STATUSES = new Set(['FILLED', 'CANCELED', 'EXPIRED', 'REJECTED'])
+const FINAL_STATUSES: ReadonlySet<OrderStatus> = new Set<OrderStatus>([
+  'FILLED',
+  'CANCELED',
+  'EXPIRED',
+  'REJECTED',
+])
 
 export type Connection = 'connecting' | 'live' | 'reconnecting' | 'unreadable'
 

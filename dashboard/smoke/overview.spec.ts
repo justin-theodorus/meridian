@@ -16,6 +16,11 @@ test('an Account is followed live, on its own, for as long as the User is signed
   const table = (name: string) => page.getByRole('region', { name })
   const rows = (name: string) => table(name).getByRole('row', { name: /BTCUSDT/ })
 
+  await page.goto('/')
+  await page.getByLabel('Username').fill('nobody')
+  await page.getByLabel('Password').fill('wrong')
+  await page.getByRole('button', { name: 'Sign in' }).click()
+  await expect(page.getByRole('alert')).toHaveText('Wrong username or password')
   await signIn(page)
   const traded = await newAccount(page)
   const idle = await newAccount(page)

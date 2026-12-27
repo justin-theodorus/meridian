@@ -4,24 +4,16 @@ import { GatewayError, isSignedOut } from '@/api/client'
 
 const MAX_RETRIES = 2
 
-/** Any 401 rereads the Accounts, whose own 401 brings back the sign-in form. */
+/** Any 401 rereads the Accounts, which brings back the sign-in form if the session has ended. */
 export function createQueryClient(): QueryClient {
-  const rereadAccounts = () => client.invalidateQueries({ queryKey: ACCOUNTS_KEY })
+  const onError = (error: Error) => {
+    if (isSignedOut(error)) {
+      void client.invalidateQueries({ queryKey: ACCOUNTS_KEY })
+    }
+  }
   const client = new QueryClient({
-    queryCache: new QueryCache({
-      onError: (error, query) => {
-        if (isSignedOut(error) && query.queryKey[0] !== ACCOUNTS_KEY[0]) {
-          void rereadAccounts()
-        }
-      },
-    }),
-    mutationCache: new MutationCache({
-      onError: (error) => {
-        if (isSignedOut(error)) {
-          void rereadAccounts()
-        }
-      },
-    }),
+    queryCache: new QueryCache({ onError }),
+    mutationCache: new MutationCache({ onError }),
     defaultOptions: {
       // The gateway may run on this machine, which needs no network.
       queries: { networkMode: 'always', retry: shouldRetry },

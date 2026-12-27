@@ -46,7 +46,7 @@ export function Overview() {
           </AlertDescription>
         </Alert>
       )}
-      <PnlCards pnl={positions} />
+      <PnlCards totals={positions} />
       <PositionsTable positions={positions?.positions ?? []} isLoading={isLoading} />
       <OpenOrdersTable orders={openOrders} isLoading={isLoading} />
       <FillsTable fills={fills} isLoading={isLoading} />

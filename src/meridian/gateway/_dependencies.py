@@ -41,7 +41,7 @@ async def authenticate(
     bearer: Annotated[HTTPAuthorizationCredentials | None, Depends(_bearer)],
 ) -> Principal:
     if request.method not in _SAFE_METHODS:
-        _refuse_foreign_origin(request)
+        refuse_foreign_origin(request)
     api_key = None if bearer is None else bearer.credentials
     principal = await _find_principal(database, request, api_key, session_token)
     if principal is None:
@@ -67,14 +67,14 @@ async def authenticate_websocket(
 
 async def authenticate_new_websocket(websocket: WebSocket, database: GatewayDatabase) -> Principal:
     """Who is opening the WebSocket. Refuses a browser's from another site, and strangers."""
-    _refuse_foreign_origin(websocket)
+    refuse_foreign_origin(websocket)
     principal = await authenticate_websocket(websocket, database)
     if principal is None:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Not authenticated")
     return principal
 
 
-def _refuse_foreign_origin(connection: HTTPConnection) -> None:
+def refuse_foreign_origin(connection: HTTPConnection) -> None:
     """Browsers let any page open a WebSocket or send a simple POST.
 
     They may add the session cookie to it, even a `SameSite=Strict` one if the page comes from

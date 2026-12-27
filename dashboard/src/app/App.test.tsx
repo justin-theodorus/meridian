@@ -41,6 +41,19 @@ test('a wrong password is refused with a reason', async () => {
   await user.click(screen.getByRole('button', { name: 'Sign in' }))
 
   expect(await screen.findByRole('alert')).toHaveTextContent('Wrong username or password')
+  // Until the Accounts that the refusal made the page read again are there.
+  await new Promise((resolve) => setTimeout(resolve, 50))
+  expect(screen.getByLabelText('Username')).toHaveValue('justin')
+  expect(screen.getByRole('alert')).toHaveTextContent('Wrong username or password')
+})
+
+test('coming back to the tab keeps what was typed into the sign-in form', async () => {
+  const user = renderApp()
+  await user.type(await screen.findByLabelText('Username'), 'justin')
+
+  window.dispatchEvent(new Event('visibilitychange'))
+  await new Promise((resolve) => setTimeout(resolve, 50))
+
   expect(screen.getByLabelText('Username')).toHaveValue('justin')
 })
 

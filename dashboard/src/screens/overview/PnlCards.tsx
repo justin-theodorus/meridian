@@ -17,12 +17,12 @@ const FIGURES = [
   {
     key: 'unrealized_pnl',
     title: 'Unrealized',
-    description: 'USDT against Average cost, at Mid',
+    description: 'USDT against Average cost, at Mid or else the last fill',
   },
 ] as const
 
 /** Null while it is loading. */
-export function PnlCards({ pnl }: { pnl: PositionsMessage | null }) {
+export function PnlCards({ totals }: { totals: PositionsMessage | null }) {
   return (
     <div className="grid gap-4 md:grid-cols-3">
       {FIGURES.map(({ key, title, description }) => (
@@ -32,7 +32,7 @@ export function PnlCards({ pnl }: { pnl: PositionsMessage | null }) {
             <CardDescription>{description}</CardDescription>
           </CardHeader>
           <CardContent className="text-2xl font-semibold">
-            {pnl ? <Pnl value={pnl[key]} /> : <Skeleton className="h-8 w-32" />}
+            {totals ? <Pnl value={totals[key]} /> : <Skeleton className="h-8 w-32" />}
           </CardContent>
         </Card>
       ))}

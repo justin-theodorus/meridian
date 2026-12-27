@@ -13,12 +13,19 @@ from meridian.gateway._credentials import (
     hash_token,
     new_token,
 )
-from meridian.gateway._dependencies import SESSION_COOKIE, Database, SessionToken
+from meridian.gateway._dependencies import (
+    SESSION_COOKIE,
+    Database,
+    SessionToken,
+    refuse_foreign_origin,
+)
 from meridian.gateway.settings import GatewaySettings
 
 SESSION_LIFETIME = timedelta(hours=12)
 
-router = APIRouter(prefix="/v1/sessions", tags=["sessions"])
+router = APIRouter(
+    prefix="/v1/sessions", tags=["sessions"], dependencies=[Depends(refuse_foreign_origin)]
+)
 
 
 class Role(StrEnum):

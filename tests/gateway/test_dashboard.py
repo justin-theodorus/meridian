@@ -38,9 +38,15 @@ def test_dashboard_is_served_at_the_root(client: TestClient) -> None:
     assert client.get("/assets/index-abc123.js").text == "export {}"
 
 
-def test_page_may_load_only_its_own_files_and_never_in_a_frame(client: TestClient) -> None:
-    headers = client.get("/").headers
+@pytest.mark.parametrize("path", ["/", "/index.html", "//", "/./", "/assets/..%2findex.html"])
+def test_page_may_load_only_its_own_files_and_never_in_a_frame(
+    client: TestClient, path: str
+) -> None:
+    page = client.get(GATEWAY_URL + path)
+    headers = page.headers
 
+    assert page.text == PAGE
+    assert headers["cache-control"] == "no-cache"
     policy = headers["content-security-policy"].split("; ")
     assert "default-src 'self'" in policy
     assert "frame-ancestors 'none'" in policy
@@ -91,6 +97,8 @@ def test_session_cannot_change_anything_from_another_origin(trader: Trader, orig
 
     assert refused.status_code == 403
     assert trader.client.get(keys).json() == []
+    assert trader.client.delete("/v1/sessions", headers={"Origin": origin}).status_code == 403
+    assert trader.client.get(keys).status_code == 200
 
 
 def test_session_can_change_things_from_the_dashboards_own_origin(trader: Trader) -> None:
