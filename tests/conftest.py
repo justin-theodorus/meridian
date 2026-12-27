@@ -13,6 +13,13 @@ from meridian.ledger.api import create_app as create_ledger_api
 from meridian.ledger.cli import main as ledger_cli
 
 
+@pytest.fixture(autouse=True)
+def no_gateway_from_outside(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A Backtest in a test must not be registered with the gateway of whoever runs the tests."""
+    monkeypatch.delenv("MERIDIAN_GATEWAY_URL", raising=False)
+    monkeypatch.delenv("MERIDIAN_API_KEY", raising=False)
+
+
 @pytest.fixture(scope="session")
 def postgres() -> Iterator[PostgresCluster]:
     """One cluster per run; each service's tests make their own databases in it."""

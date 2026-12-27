@@ -16,7 +16,7 @@ meridian-gateway = "meridian.gateway.cli:main"
 meridian-ledger = "meridian.ledger.cli:main"
 
 [dependency-groups]
-backtest = ["polars>=2.2"]
+backtest = ["httpx>=0.29.0", "polars>=2.2"]
 telemetry = [
   "opentelemetry-api>=1.46",
   "opentelemetry-exporter-otlp-proto-http>=1.46",
@@ -25,7 +25,6 @@ telemetry = [
 ]
 bot = [
   { include-group = "backtest" },
-  "httpx>=0.29.0",
   "pydantic>=2.12",
   "websockets>=17.4",
 ]

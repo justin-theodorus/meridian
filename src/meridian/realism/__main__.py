@@ -17,8 +17,8 @@ import httpx
 
 from meridian.backtest import EmptyTapeRangeError
 from meridian.bot import GatewayClient, GatewayRefusedError
-from meridian.bot.gateway import require_api_key, require_http_url
 from meridian.environment import MissingSettingError, required_env
+from meridian.gateway_access import require_api_key, require_http_url
 from meridian.realism import (
     REPORT_FILE,
     LiveRun,

@@ -3,13 +3,11 @@
 import asyncio
 import json
 import logging
-import re
 from collections.abc import AsyncGenerator, Callable, Collection
 from contextlib import aclosing
-from ipaddress import ip_address
 from types import TracebackType
 from typing import Self
-from urllib.parse import urlencode, urlsplit
+from urllib.parse import urlencode
 from uuid import UUID
 
 import httpx
@@ -27,6 +25,7 @@ from meridian.bot._messages import (
     to_amount,
 )
 from meridian.engine import SubmitOrder
+from meridian.gateway_access import is_exposed, require_api_key, require_http_url
 from meridian.recorder import Backoff
 
 SUBMIT_DEADLINE_SECONDS = 60.0
@@ -52,35 +51,9 @@ class SubmitUnansweredError(Exception):
     """The gateway did not answer a submit in time, so the Order may or may not exist."""
 
 
-def require_http_url(url: str) -> str:
-    parts = urlsplit(url)
-    if parts.scheme not in ("http", "https") or not parts.hostname:
-        # Not echoed, because it may hold a password.
-        raise ValueError("the gateway needs an http or https URL")
-    return url
-
-
-def require_api_key(api_key: str) -> str:
-    # Checked here because websockets puts a header it refuses, key and all, into its error.
-    if not re.fullmatch(r"[!-~]+", api_key):
-        raise ValueError("the API key has a space, a line break or another unusual character")
-    return api_key
-
-
-def _is_exposed(url: str) -> bool:
-    """Whether others on the network could read what is sent there."""
-    parts = urlsplit(url)
-    host = parts.hostname or ""
-    try:
-        is_local = ip_address(host).is_loopback
-    except ValueError:
-        is_local = host == "localhost"
-    return parts.scheme == "http" and not is_local
-
-
 class GatewayClient:
     def __init__(self, gateway_url: str, account_id: UUID, api_key: str) -> None:
-        if _is_exposed(require_http_url(gateway_url)):
+        if is_exposed(require_http_url(gateway_url)):
             logger.warning("The API key travels unencrypted; use https beyond a private network")
         self._headers = {"Authorization": f"Bearer {require_api_key(api_key)}"}
         self._account_id = account_id

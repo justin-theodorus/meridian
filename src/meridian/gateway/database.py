@@ -132,6 +132,20 @@ class GatewayDatabase:
                     await _set_scope(connection, account_id=account_id)
                     yield connection
 
+    @asynccontextmanager
+    async def owner_transaction(self, principal: Principal) -> AsyncIterator[Connection]:
+        """Run one transaction for what belongs to a User and not to one Account.
+
+        `current_owner_id()` is the User in it. An API key stays scoped to its own Account.
+        """
+        match principal:
+            case ApiKeyPrincipal(account_id=account_id):
+                async with self.transaction(account_id=account_id) as connection:
+                    yield connection
+            case SessionPrincipal(user_id=user_id):
+                async with self.transaction(user_id=user_id) as connection:
+                    yield connection
+
 
 async def _set_scope(
     connection: Connection,

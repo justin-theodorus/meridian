@@ -1,5 +1,12 @@
 import { expect, test, vi } from 'vitest'
-import { formatAmount, formatMoney, formatPnl, formatRate } from '@/lib/format'
+import {
+  formatAmount,
+  formatFeeRate,
+  formatMoney,
+  formatPercent,
+  formatPnl,
+  formatRate,
+} from '@/lib/format'
 
 test.each([
   ['1234567890.12345678', '1,234,567,890.12345678'],
@@ -27,6 +34,16 @@ test.each([
   ['1', '1'],
 ])('rate %s is shown to six significant digits', (value, text) => {
   expect(formatRate(value)).toBe(text)
+})
+
+test('a fee rate keeps every digit', () => {
+  expect(formatFeeRate('0.00015')).toBe('0.015%')
+  expect(formatFeeRate('0.00000001')).toBe('0.000001%')
+})
+
+test('a share is a percentage, or a dash without one', () => {
+  expect(formatPercent(0.12345)).toBe('12.35%')
+  expect(formatPercent(null)).toBe('-')
 })
 
 test('a calendar date is the same day in every time zone', async () => {

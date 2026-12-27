@@ -8,6 +8,7 @@ from fastapi.responses import JSONResponse
 from meridian.gateway import (
     _accounts,
     _api_keys,
+    _backtests,
     _combined_balances,
     _funding,
     _kill_switch,
@@ -119,6 +120,9 @@ def create_app(
     app.state.reconciliation_limiter = SubmitLimiter(
         _reconciliations.RUNS_AT_ONCE, _reconciliations.RUNS_WINDOW_SECONDS
     )
+    app.state.backtest_limiter = SubmitLimiter(
+        _backtests.REGISTRATIONS_AT_ONCE, _backtests.REGISTRATIONS_WINDOW_SECONDS
+    )
     app.state.credential_vault = vault
     app.state.binance_testnet = binance_testnet
     app.state.mark_source = marks
@@ -149,6 +153,7 @@ def create_app(
     app.include_router(_stream.router)
     app.include_router(_kill_switch.router)
     app.include_router(_market.router)
+    app.include_router(_backtests.router)
     app.add_api_route("/healthz", _health, include_in_schema=False)
     if settings.dashboard_directory is not None:
         serve_dashboard(app, settings.dashboard_directory)
