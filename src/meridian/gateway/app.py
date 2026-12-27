@@ -8,6 +8,7 @@ from fastapi.responses import JSONResponse
 from meridian.gateway import (
     _accounts,
     _api_keys,
+    _combined_balances,
     _funding,
     _kill_switch,
     _ledger_reads,
@@ -41,6 +42,7 @@ from meridian.gateway.binance_testnet import (
     VenueUnavailableError,
 )
 from meridian.gateway.database import AccountNotFoundError, GatewayDatabase
+from meridian.gateway.ecb import EcbRates
 from meridian.gateway.marks import MarkSource, NoMarks
 from meridian.gateway.settings import GatewaySettings
 from meridian.gateway.simulator_venue import SimulatorVenue
@@ -53,6 +55,7 @@ def create_app(
     venues: Mapping[Venue, VenueAdapter] | None = None,
     binance_testnet: BinanceTestnet | None = None,
     mark_source: MarkSource | None = None,
+    ecb_rates: EcbRates | None = None,
 ) -> FastAPI:
     """Build the gateway, reading its settings from the environment unless they are given.
 
@@ -60,6 +63,7 @@ def create_app(
     one, and the Simulator has one if the settings say where it is. `venues` adds to these or
     replaces them. `binance_testnet` replaces the client of the real testnet.
     `mark_source` gives the Mids that risk limits are checked at, instead of the ticks on the bus.
+    `ecb_rates` replaces the client of the ECB at the settings' address.
     """
     settings = settings or GatewaySettings.from_env()
     database = GatewayDatabase(settings.database_url)
@@ -72,6 +76,7 @@ def create_app(
         adapters[Venue.SIMULATOR] = simulator
     record_keepers: dict[Venue, VenueRecordKeeper] = {Venue.BINANCE_TESTNET: binance_route}
     ledger = LedgerClient(settings.ledger_url)
+    ecb_rates = ecb_rates or EcbRates(settings.ecb_rates_url)
     bus = settings.kafka_bootstrap_servers
     tick_feed = None if bus is None else TickFeed(bus)
     marks = mark_source or tick_feed or NoMarks()
@@ -85,6 +90,7 @@ def create_app(
             with telemetry("gateway"):
                 async with (
                     ledger,
+                    ecb_rates,
                     simulator or nullcontext(),
                     nullcontext() if tick_feed is None else tick_feed.running(),
                     open_order_canceler.running(),
@@ -105,6 +111,7 @@ def create_app(
         settings.credential_check_limit, settings.credential_check_window_seconds
     )
     app.state.ledger = ledger
+    app.state.ecb_rates = ecb_rates
     app.state.record_keepers = record_keepers
     app.state.funding_limiter = SubmitLimiter(
         _funding.RECORDS_AT_ONCE, _funding.RECORDS_WINDOW_SECONDS
@@ -135,6 +142,7 @@ def create_app(
     app.include_router(_api_keys.router)
     app.include_router(_orders.router)
     app.include_router(_ledger_reads.router)
+    app.include_router(_combined_balances.router)
     app.include_router(_funding.router)
     app.include_router(_reconciliations.router)
     app.include_router(_risk.router)

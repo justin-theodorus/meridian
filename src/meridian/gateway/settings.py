@@ -6,6 +6,7 @@ from typing import Self
 from urllib.parse import urlsplit
 
 from meridian.environment import required_env
+from meridian.gateway.ecb import DAILY_RATES_URL
 
 DEFAULT_SUBMIT_LIMIT = 100
 DEFAULT_SUBMIT_WINDOW_SECONDS = 10
@@ -56,6 +57,8 @@ class GatewaySettings:
     credential_check_window_seconds: int = DEFAULT_CREDENTIAL_CHECK_WINDOW_SECONDS
     ledger_url: str = DEFAULT_LEDGER_URL
     """The Ledger's internal API."""
+    ecb_rates_url: str = DAILY_RATES_URL
+    """The ECB's daily reference rates, for the combined balances only."""
     simulator_url: str | None = None
     """The live Simulator, reached directly (ADR 0011). Without it, submits and cancels for
     Simulator-routed Accounts are refused."""
@@ -88,6 +91,7 @@ class GatewaySettings:
                 DEFAULT_CREDENTIAL_CHECK_WINDOW_SECONDS,
             ),
             ledger_url=os.environ.get("MERIDIAN_LEDGER_URL", DEFAULT_LEDGER_URL),
+            ecb_rates_url=_optional_url_from_env("MERIDIAN_ECB_RATES_URL") or DAILY_RATES_URL,
             simulator_url=_optional_url_from_env("MERIDIAN_SIMULATOR_URL"),
             kafka_bootstrap_servers=os.environ.get("MERIDIAN_KAFKA_BOOTSTRAP_SERVERS") or None,
             dashboard_directory=Path(dashboard_directory) if dashboard_directory else None,

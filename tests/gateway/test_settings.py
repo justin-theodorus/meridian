@@ -113,3 +113,11 @@ def test_dashboard_directory_is_read_from_the_environment(monkeypatch: pytest.Mo
 
     monkeypatch.setenv("MERIDIAN_GATEWAY_DASHBOARD_DIR", "/srv/dashboard")
     assert GatewaySettings.from_env().dashboard_directory == Path("/srv/dashboard")
+
+
+def test_address_of_the_ecbs_rates_can_be_changed(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert GatewaySettings.from_env().ecb_rates_url.startswith("https://www.ecb.europa.eu/")
+
+    monkeypatch.setenv("MERIDIAN_ECB_RATES_URL", "http://fake-ecb:9001/daily.xml")
+
+    assert GatewaySettings.from_env().ecb_rates_url == "http://fake-ecb:9001/daily.xml"

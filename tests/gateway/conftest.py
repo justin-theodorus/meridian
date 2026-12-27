@@ -114,7 +114,9 @@ def binance_testnet(fake_binance: FakeBinance) -> BinanceTestnet:
 @pytest.fixture
 def gateway_settings(database: GatewayDatabaseUrls) -> GatewaySettings:
     """The settings of `start_gateway`'s gateway. Override this fixture to change them."""
-    return GatewaySettings(database_url=database.app, master_key=MASTER_KEY)
+    return GatewaySettings(
+        database_url=database.app, master_key=MASTER_KEY, ecb_rates_url="http://127.0.0.1:1"
+    )
 
 
 @pytest.fixture

@@ -3,13 +3,15 @@
 type DecimalString = Intl.StringNumericLiteral
 
 const amount = new Intl.NumberFormat('en-US', { maximumFractionDigits: 8 })
-const pnl = new Intl.NumberFormat('en-US', {
+const money = new Intl.NumberFormat('en-US', {
   minimumFractionDigits: 2,
   maximumFractionDigits: 2,
   signDisplay: 'negative',
 })
+const rate = new Intl.NumberFormat('en-US', { maximumSignificantDigits: 6 })
 const moment = new Intl.DateTimeFormat('en-GB', { dateStyle: 'medium', timeStyle: 'medium' })
 const day = new Intl.DateTimeFormat('en-GB', { dateStyle: 'medium' })
+const calendarDate = new Intl.DateTimeFormat('en-GB', { dateStyle: 'medium', timeZone: 'UTC' })
 
 /** Every digit of an amount, with separators. */
 export function formatAmount(value: string): string {
@@ -18,7 +20,17 @@ export function formatAmount(value: string): string {
 
 /** P&L in the Quote asset, to two decimals. */
 export function formatPnl(value: string): string {
-  return pnl.format(value as DecimalString)
+  return formatMoney(value)
+}
+
+/** An amount of a fiat currency, to two decimals. */
+export function formatMoney(value: string): string {
+  return money.format(value as DecimalString)
+}
+
+/** An exchange rate, to six significant digits, as the ECB gives them. */
+export function formatRate(value: string): string {
+  return rate.format(value as DecimalString)
 }
 
 export function formatMoment(value: string): string {
@@ -27,4 +39,9 @@ export function formatMoment(value: string): string {
 
 export function formatDay(value: string): string {
   return day.format(new Date(value))
+}
+
+/** A calendar date without a time, such as 2026-12-24. */
+export function formatCalendarDate(value: string): string {
+  return calendarDate.format(new Date(value))
 }
