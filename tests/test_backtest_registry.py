@@ -151,7 +151,11 @@ def test_without_a_gateway_the_run_succeeds_and_says_it_is_not_registered(
 
 @pytest.mark.parametrize(
     ("url", "message"),
-    [("", "MERIDIAN_GATEWAY_URL is not set"), ("gateway", "http or https")],
+    [
+        ("", "MERIDIAN_GATEWAY_URL is not set"),
+        ("gateway", "http or https"),
+        ("http://gateway:80a0", "http or https"),
+    ],
 )
 def test_incomplete_settings_are_reported_before_the_replay(
     command: list[str],

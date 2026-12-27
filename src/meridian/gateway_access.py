@@ -6,10 +6,15 @@ from urllib.parse import urlsplit
 
 
 def require_http_url(url: str) -> str:
-    parts = urlsplit(url)
+    # Not echoed, because it may hold a password.
+    refusal = ValueError("the gateway needs an http or https URL")
+    try:
+        parts = urlsplit(url)
+        _ = parts.port  # Raises if it is no port.
+    except ValueError:
+        raise refusal from None
     if parts.scheme not in ("http", "https") or not parts.hostname:
-        # Not echoed, because it may hold a password.
-        raise ValueError("the gateway needs an http or https URL")
+        raise refusal
     return url
 
 
