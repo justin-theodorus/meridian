@@ -192,7 +192,7 @@ def test_a_results_location_is_kept_as_text_and_never_opened(
         {"tape_start": "2024-01-01T00:00:00"},
         {"tape_end": "9999-12-31T23:59:59-12:00"},
         {"pnl_curve": RUN["pnl_curve"] * (_backtests.MAX_CURVE_POINTS + 1)},
-        {"unknown": 1},
+        {"trades": [{**RUN["trades"][0], "price": "-1"}]},
     ],
 )
 def test_an_unusable_run_is_refused(trader: Trader, changes: dict[str, Any]) -> None:
@@ -216,7 +216,23 @@ def test_a_body_that_is_too_large_is_refused(trader: Trader) -> None:
     assert response.status_code == 413
 
 
-def test_registrations_are_limited(trader: Trader, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_body_of_unknown_fields_is_not_answered_with_an_error_for_each(trader: Trader) -> None:
+    response = trader.client.post(URL, json={str(number): 0 for number in range(100_000)})
+
+    assert response.status_code == 422
+    assert len(response.content) < 10_000
+
+
+def test_huge_numbers_in_params_come_back_as_they_were_sent(trader: Trader) -> None:
+    register(trader.client, params={"a": 1e308})
+
+    assert "1e+308" in trader.client.get(URL).text
+
+
+def test_registrations_are_limited_per_user(
+    trader: Trader, new_client: Callable[[], TestClient]
+) -> None:
+    bot = as_bot(trader, new_client)
     for _ in range(_backtests.REGISTRATIONS_AT_ONCE + 5):
         response = trader.client.post(URL, content=b"")
         if response.status_code == 429:
@@ -224,6 +240,7 @@ def test_registrations_are_limited(trader: Trader, monkeypatch: pytest.MonkeyPat
 
     assert response.status_code == 429
     assert int(response.headers["Retry-After"]) >= 1
+    assert bot.post(URL, content=b"").status_code == 429
 
 
 def test_the_command_sends_no_more_than_the_gateway_takes() -> None:

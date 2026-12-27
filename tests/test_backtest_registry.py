@@ -84,6 +84,40 @@ def test_results_that_are_not_registered_are_kept_and_reported(
     assert registry.main([str(tmp_path / "run")]) == 0
 
 
+def test_a_run_that_is_refused_does_not_keep_the_others_of_a_sweep_out(
+    gateway: FakeRegistry, command: list[str], tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    gateway.answers = [422]
+    sweep = ["--sweep", '{"order_quantity": [1000000, 2000000]}', "--processes", "1"]
+
+    assert main([*command, *sweep]) == 1
+
+    assert len(gateway.bodies) == 2
+    output = capsys.readouterr()
+    assert "registered     1 " in output.out
+    assert output.err.endswith(f"meridian.backtest.registry {tmp_path / 'run' / '1'}\n")
+
+
+PLAIN_STRATEGY = "sweep_strategies:PlainStrategy"
+
+
+def test_the_params_of_a_strategy_that_is_no_dataclass_are_registered(
+    gateway: FakeRegistry, command: list[str]
+) -> None:
+    assert main([*command, "--strategy", PLAIN_STRATEGY, "--params", '{"size": 3}']) == 0
+
+    assert json.loads(gateway.bodies[0])["params"] == {"size": 3}
+
+
+def test_params_that_json_cannot_hold_are_reported(
+    gateway: FakeRegistry, command: list[str], capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert main([*command, "--strategy", PLAIN_STRATEGY, "--params", '{"size": NaN}']) == 1
+
+    assert gateway.bodies == []
+    assert "JSON cannot hold" in capsys.readouterr().err
+
+
 def test_a_gateway_that_is_away_is_reported(
     command: list[str], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

@@ -111,7 +111,6 @@ def run_sweep(
     summaries = _run_all(specs, processes or os.process_cpu_count() or 1)
     table = pl.concat([summary_frame(summary) for summary in summaries]).select(
         pl.Series("run", names),
-        # A summary has the parameters of dataclass strategies only.
         pl.Series("swept", [json.dumps(values) for values in swept]),
         pl.all(),
     )
@@ -163,6 +162,6 @@ def _run(spec: _RunSpec) -> BacktestSummary:
         fee_rates=FeeRates(maker=spec.maker_fee_rate, taker=spec.taker_fee_rate),
         latency_ns=spec.latency_ns,
         sample_interval_ns=spec.sample_interval_ns,
-    )
+    ).with_given_params(spec.params)
     result.write(spec.directory)
     return result.summary

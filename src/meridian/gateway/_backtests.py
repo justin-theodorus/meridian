@@ -14,7 +14,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.exceptions import RequestValidationError
 from psycopg.rows import class_row
-from psycopg.types.json import Jsonb
+from psycopg.types.json import Json, Jsonb
 from pydantic import (
     AfterValidator,
     AwareDatetime,
@@ -26,20 +26,21 @@ from pydantic import (
     model_validator,
 )
 
-from meridian.gateway._amounts import SignedAmount
+from meridian.gateway._amounts import PositiveAmount, SignedAmount
 from meridian.gateway._dependencies import Caller, Database, SignedInUser
 from meridian.gateway._rate_limit import SubmitLimiter, SubmitLimitExceededError
-from meridian.gateway.database import Principal, SessionPrincipal
+from meridian.gateway.database import GatewayDatabase, Principal, SessionPrincipal
 
 MAX_CURVE_POINTS = 2_000
 MAX_TRADES = 5_000
-MAX_BODY_BYTES = 4 * 1024 * 1024
+MAX_BODY_BYTES = 2 * 1024 * 1024
 # A sweep registers many runs in a row, and each is kept for good.
 REGISTRATIONS_AT_ONCE = 120
 REGISTRATIONS_WINDOW_SECONDS = 60
 DEFAULT_PAGE = 50
 MAX_PAGE = 200
 _MAX_PARAMS_LENGTH = 10_000
+_MAX_ERRORS = 20
 # What JavaScript, and so the dashboard, still counts exactly.
 _MAX_COUNT = 2**53 - 1
 
@@ -67,7 +68,9 @@ TapeTime = Annotated[
 
 
 class _Body(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    # Every field is required, so a misspelled one is still noticed. Refusing the others would
+    # build an error for each of the hundreds of thousands that fit in a body.
+    model_config = ConfigDict(extra="ignore")
 
 
 class BacktestSummary(_Body):
@@ -103,8 +106,8 @@ class Trade(_Body):
     timestamp: TapeTime
     symbol: Text
     side: Literal["BUY", "SELL"]
-    price: SignedAmount
-    quantity: SignedAmount
+    price: PositiveAmount
+    quantity: PositiveAmount
     fee: SignedAmount
 
 
@@ -175,7 +178,7 @@ async def register_backtest(
 
     Repeating a registration returns the first one and adds nothing.
     """
-    _count(limiter, caller)
+    _count(limiter, await _owner_id(database, caller))
     body = await _read_body(request)
     content_hash = hashlib.sha256(body.model_dump_json().encode()).digest()
     stored = body.model_dump(mode="json")
@@ -194,7 +197,7 @@ async def register_backtest(
             {
                 **stored,
                 "content_hash": content_hash,
-                "params": Jsonb(stored["params"]),
+                "params": Json(stored["params"]),
                 "summary": Jsonb(stored["summary"]),
                 "pnl_curve": Jsonb(stored["pnl_curve"]),
                 "trades": Jsonb(stored["trades"]),
@@ -269,15 +272,30 @@ async def _read_body(request: Request) -> NewBacktest:
             raise HTTPException(
                 status.HTTP_413_CONTENT_TOO_LARGE, f"The Backtest exceeds {MAX_BODY_BYTES} bytes"
             )
+    # In a thread, because thousands of trades take a while.
+    return await asyncio.to_thread(_parse, bytes(body))
+
+
+def _parse(body: bytes) -> NewBacktest:
     try:
-        # In a thread, because thousands of trades take a while.
-        return await asyncio.to_thread(NewBacktest.model_validate_json, bytes(body))
+        return NewBacktest.model_validate_json(body)
     except ValidationError as error:
-        raise RequestValidationError(error.errors(include_url=False)) from None
+        errors = error.errors(include_url=False, include_input=False)
+        raise RequestValidationError(errors[:_MAX_ERRORS]) from None
 
 
-def _count(limiter: SubmitLimiter, caller: Principal) -> None:
-    owner_id = caller.user_id if isinstance(caller, SessionPrincipal) else caller.account_id
+async def _owner_id(database: GatewayDatabase, caller: Principal) -> UUID:
+    if isinstance(caller, SessionPrincipal):
+        return caller.user_id
+    async with database.owner_transaction(caller) as connection:
+        cursor = await connection.execute("SELECT current_owner_id() AS owner_id")
+        row = await cursor.fetchone()
+    if row is None or row["owner_id"] is None:
+        raise RuntimeError("the API key's Account has no owner")
+    return cast(UUID, row["owner_id"])
+
+
+def _count(limiter: SubmitLimiter, owner_id: UUID) -> None:
     try:
         limiter.count(owner_id)
     except SubmitLimitExceededError as refusal:

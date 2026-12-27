@@ -30,7 +30,9 @@ export function timeAxis(start: number, end: number): TimeAxis {
   const span = end - start
   const step =
     STEPS.find((each) => span / each < MAX_TICKS) ?? Math.ceil(span / MAX_TICKS / DAY) * DAY
-  const first = Math.ceil(start / step) * step
+  // Round in local time, which is what the labels show.
+  const offset = new Date(start).getTimezoneOffset() * MINUTE
+  const first = Math.ceil((start - offset) / step) * step + offset
   const count = Math.max(0, Math.floor((end - first) / step) + 1)
   return {
     ticks: Array.from({ length: count }, (_, index) => first + index * step),

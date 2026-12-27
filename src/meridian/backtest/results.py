@@ -2,10 +2,10 @@
 
 import json
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from decimal import Decimal
 from pathlib import Path
-from typing import Any
+from typing import Any, Self
 
 import polars as pl
 
@@ -114,6 +114,12 @@ class BacktestResult:
     @property
     def records_per_second(self) -> float:
         return self.summary.tape_records / self.elapsed_seconds
+
+    def with_given_params(self, params: Mapping[str, Any]) -> Self:
+        """Fill in the parameters of a strategy that is no dataclass, which it does not tell."""
+        if self.summary.params:
+            return self
+        return replace(self, summary=replace(self.summary, params=dict(params)))
 
     def write(self, directory: Path) -> None:
         """Write the three Parquet files into a new directory.

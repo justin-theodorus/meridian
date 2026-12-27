@@ -54,3 +54,10 @@ class KillsItsProcess(Strategy):
 
     def on_tick(self, tick: Tick, trading: Trading) -> None:
         os._exit(self.status)
+
+
+class PlainStrategy(Strategy):
+    """Not a dataclass, so a Backtest cannot read its parameters from it."""
+
+    def __init__(self, size: float) -> None:
+        self._size = size

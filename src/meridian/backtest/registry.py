@@ -9,6 +9,7 @@ import argparse
 import json
 import math
 import os
+import shlex
 import sys
 import time
 from collections.abc import Sequence
@@ -52,8 +53,19 @@ _FIGURES = (
 )
 
 
-class RegistrationError(Exception):
-    """The gateway did not register a Backtest. Its results are still on disk."""
+# The run itself is at fault, so the gateway may still take the next one.
+_REFUSALS_OF_ONE_RUN = (
+    httpx.codes.REQUEST_ENTITY_TOO_LARGE,
+    httpx.codes.UNPROCESSABLE_ENTITY,
+)
+
+
+class RunRefusedError(Exception):
+    """This run cannot be registered. The next one may be."""
+
+
+class GatewayUnavailableError(Exception):
+    """The gateway takes no run now, or none with this API key."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -62,21 +74,25 @@ class Registry:
     api_key: str = field(repr=False)
     """Of any Account of the User that the Backtests are for."""
 
-    def register(self, directories: Sequence[Path]) -> None:
-        """Register the results in each directory. Raises RegistrationError at the first failure."""
+    def register(self, directories: Sequence[Path]) -> dict[Path, str]:
+        """Register the results in each directory. Returns why, for each one that was not."""
+        failures: dict[Path, str] = {}
         with httpx.Client(
             base_url=self.gateway_url,
-            headers={"Authorization": f"Bearer {self.api_key}"},
+            headers={
+                "Authorization": f"Bearer {self.api_key}",
+                "Content-Type": "application/json",
+            },
             timeout=_REQUEST_TIMEOUT_SECONDS,
         ) as client:
-            for directory in directories:
+            for index, directory in enumerate(directories):
                 try:
-                    registration = read_registration(directory)
-                except (OSError, pl.exceptions.PolarsError) as error:
-                    raise RegistrationError(f"{directory} has no readable results: {error}") from (
-                        error
-                    )
-                _send(client, registration)
+                    _send(client, _encode(directory))
+                except RunRefusedError as error:
+                    failures[directory] = str(error)
+                except GatewayUnavailableError as error:
+                    return failures | dict.fromkeys(directories[index:], str(error))
+        return failures
 
 
 def registry_from_env() -> Registry | None:
@@ -89,6 +105,17 @@ def registry_from_env() -> Registry | None:
         return None
     url, api_key = (required_env(name) for name in names)
     return Registry(require_http_url(url), require_api_key(api_key))
+
+
+def _encode(directory: Path) -> bytes:
+    try:
+        registration = read_registration(directory)
+    except (OSError, pl.exceptions.PolarsError) as error:
+        raise RunRefusedError(f"it has no readable results: {error}") from error
+    try:
+        return json.dumps(registration, allow_nan=False).encode()
+    except ValueError as error:
+        raise RunRefusedError(f"it has a number that JSON cannot hold: {error}") from error
 
 
 def read_registration(directory: Path) -> dict[str, Any]:
@@ -149,11 +176,11 @@ def _curve(directory: Path) -> pl.DataFrame:
     return curve[sorted(rows)]
 
 
-def _send(client: httpx.Client, registration: dict[str, Any]) -> None:
+def _send(client: httpx.Client, registration: bytes) -> None:
     """Retry until there is a clear answer. A repeat of a registration that got through is safe."""
     for delay in (*_RETRY_DELAYS_SECONDS, None):
         try:
-            response = client.post("/v1/backtests", json=registration)
+            response = client.post("/v1/backtests", content=registration)
         except httpx.TransportError as error:
             problem = repr(error)
         else:
@@ -162,10 +189,12 @@ def _send(client: httpx.Client, registration: dict[str, Any]) -> None:
             problem = f"HTTP {response.status_code}: {response.text[:500]}"
             if response.status_code == httpx.codes.TOO_MANY_REQUESTS:
                 delay = delay and _retry_after(response, delay)
+            elif response.status_code in _REFUSALS_OF_ONE_RUN:
+                raise RunRefusedError(f"the gateway refused it with {problem}")
             elif not response.is_server_error:
-                raise RegistrationError(f"the gateway refused it with {problem}")
+                raise GatewayUnavailableError(f"the gateway refused it with {problem}")
         if delay is None:
-            raise RegistrationError(f"the gateway did not take it: {problem}")
+            raise GatewayUnavailableError(f"the gateway did not take it: {problem}")
         time.sleep(delay)
 
 
@@ -192,18 +221,19 @@ def register_all(registry: Registry, directories: Sequence[Path]) -> bool:
         print(
             "The API key travels unencrypted; use https beyond a private network", file=sys.stderr
         )
-    try:
-        registry.register(directories)
-    except RegistrationError as error:
-        print(f"Not registered: {error}", file=sys.stderr)
-        print(
-            "The results are kept. Register them with: python -m meridian.backtest.registry "
-            + " ".join(str(directory) for directory in directories),
-            file=sys.stderr,
-        )
-        return False
-    print(f"registered     {len(directories)} with the gateway")
-    return True
+    failures = registry.register(directories)
+    if len(failures) < len(directories):
+        print(f"registered     {len(directories) - len(failures)} with the gateway")
+    if not failures:
+        return True
+    for directory, reason in failures.items():
+        print(f"Not registered: {directory}: {reason}", file=sys.stderr)
+    print(
+        "The results are kept. Register them with: python -m meridian.backtest.registry "
+        + shlex.join(str(directory) for directory in failures),
+        file=sys.stderr,
+    )
+    return False
 
 
 def main(arguments: Sequence[str] | None = None) -> int:

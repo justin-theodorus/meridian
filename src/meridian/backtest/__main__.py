@@ -79,7 +79,7 @@ def _backtest(options: argparse.Namespace) -> int:
             queue_model=QueueModel[options.queue_model.upper()],
             fee_rates=FeeRates(maker=options.maker_fee, taker=options.taker_fee),
             latency_ns=options.latency_ms,
-        )
+        ).with_given_params(options.params)
         result.write(options.out)
     except (EmptyTapeRangeError, OSError, TapeCorruptError) as error:
         print(error, file=sys.stderr)

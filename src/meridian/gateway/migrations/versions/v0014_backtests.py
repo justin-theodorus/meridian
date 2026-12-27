@@ -16,7 +16,8 @@ def upgrade() -> None:
             -- Of the whole registration, so that a repeat after a lost answer adds nothing.
             content_hash bytea NOT NULL,
             strategy text NOT NULL,
-            params jsonb NOT NULL,
+            -- Not jsonb, which writes a number such as 1e308 out in full.
+            params json NOT NULL,
             symbols text[] NOT NULL,
             tape_start timestamptz NOT NULL,
             tape_end timestamptz NOT NULL,
