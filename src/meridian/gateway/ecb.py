@@ -91,10 +91,12 @@ class EcbRates:
 
     async def _download(self) -> bytes:
         body = b""
-        async with self._http.stream("GET", self._url) as response:
+        # Uncompressed, so that the limit holds for what is kept in memory.
+        headers = {"Accept-Encoding": "identity"}
+        async with self._http.stream("GET", self._url, headers=headers) as response:
             if response.status_code != httpx.codes.OK:
                 raise UnusableRatesError(f"HTTP {response.status_code}")
-            async for chunk in response.aiter_bytes():
+            async for chunk in response.aiter_raw():
                 body += chunk
                 if len(body) > _MAX_BYTES:
                     raise UnusableRatesError("the answer is too long")
@@ -105,7 +107,7 @@ def _parse(document: bytes) -> ReferenceRates:
     try:
         day = ElementTree.fromstring(document).find(f"{_CUBE}/{_CUBE}[@time]")
         published_on = None if day is None else date.fromisoformat(day.attrib["time"])
-    except (ElementTree.ParseError, ValueError) as error:
+    except (ElementTree.ParseError, LookupError, ValueError) as error:  # LookupError: encoding
         raise UnusableRatesError("the answer is not the documented XML") from error
     if day is None or published_on is None:
         raise UnusableRatesError("the answer has no dated rates")

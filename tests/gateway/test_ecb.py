@@ -88,8 +88,9 @@ def test_the_last_rates_stay_while_the_ecb_fails_and_it_is_asked_again(ecb: Fake
         daily_rates({**RATES, "SGD": "0"}),
         daily_rates({**RATES, "SGD": "NaN"}),
         daily_rates() + " " * 70_000,
+        daily_rates().replace("UTF-8", "bogus"),
     ],
-    ids=["empty", "html", "date", "no SGD", "zero", "not a number", "too long"],
+    ids=["empty", "html", "date", "no SGD", "zero", "not a number", "too long", "encoding"],
 )
 def test_an_unusable_answer_gives_no_rates(body: str, ecb: FakeEcb) -> None:
     ecb.body = body
