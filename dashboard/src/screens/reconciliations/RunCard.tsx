@@ -32,7 +32,7 @@ export function RunCard({ isRunning, onRun }: RunCardProps) {
           Pull from the Venue
         </Button>
         <CsvForm isRunning={isRunning} onRun={onRun} />
-        <div role="status">
+        <div role="status" className="empty:-mt-6">
           {isRunning && (
             <span className="flex items-center gap-2 text-muted-foreground">
               <Spinner role="presentation" aria-label={undefined} />

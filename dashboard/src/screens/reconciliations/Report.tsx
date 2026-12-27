@@ -19,13 +19,13 @@ export function Report({ report }: { report: Reconciliation }) {
     <>
       {report.is_clean ? (
         <Alert role="status">
-          <CircleCheck className="text-emerald-700 dark:text-emerald-400" />
+          <CircleCheck className="text-emerald-700! dark:text-emerald-400!" />
           <AlertTitle>Clean: no differences</AlertTitle>
           <Scope report={report} />
         </Alert>
       ) : (
         <Alert role="status">
-          <TriangleAlert className="text-destructive" />
+          <TriangleAlert className="text-destructive!" />
           <AlertTitle className="text-destructive">
             {count(balances.length + fills.length + positions.length, 'difference')}
           </AlertTitle>
@@ -47,15 +47,11 @@ export function Report({ report }: { report: Reconciliation }) {
 function Scope({ report }: { report: Reconciliation }) {
   return (
     <AlertDescription>
-      <p>
-        Compared with {SOURCES[report.source]} on {formatMoment(report.created_at)}, for the time
-        since {formatMoment(report.period_started_at)}.
-      </p>
-      <p>
-        {report.matched_fills === 1 ? '1 fill matches' : `${report.matched_fills} fills match`}.
-        {report.earlier_fills > 0 &&
-          ` ${count(report.earlier_fills, 'earlier fill')} left out, because the Venue grant already includes ${report.earlier_fills === 1 ? 'it' : 'them'}.`}
-      </p>
+      Compared with {SOURCES[report.source]} on {formatMoment(report.created_at)}, for the time
+      since {formatMoment(report.period_started_at)}.{' '}
+      {report.matched_fills === 1 ? '1 fill matches' : `${report.matched_fills} fills match`}.
+      {report.earlier_fills > 0 &&
+        ` ${count(report.earlier_fills, 'earlier fill')} left out, because the Venue grant already includes ${report.earlier_fills === 1 ? 'it' : 'them'}.`}
     </AlertDescription>
   )
 }
