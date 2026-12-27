@@ -56,7 +56,11 @@ function StateBadge({ name, state, isOutdated }: StateBadgeProps) {
     return <Badge variant="outline">{name}: unknown</Badge>
   }
   return (
-    <Badge variant={state.is_engaged ? 'destructive' : isOutdated ? 'outline' : 'secondary'}>
+    <Badge
+      variant={state.is_engaged ? 'destructive' : isOutdated ? 'outline' : 'secondary'}
+      // A long state wraps on a phone, where one line would be cut off.
+      className="h-auto min-h-5 shrink whitespace-normal"
+    >
       {name}: {state.is_engaged ? 'engaged' : 'released'}
       {state.engaged_at && ` since ${formatMoment(state.engaged_at)}`}
       {isOutdated && ' (may be out of date)'}
@@ -91,7 +95,7 @@ const DIALOGS: Record<KillSwitchAction, DialogText> = {
     icon: Play,
     title: 'Release the Kill switch?',
     description:
-      'This Account can place Orders again, and so can its Bots, unless the global Kill switch is engaged. Canceled Orders do not come back.',
+      'This Account can place Orders again, and so can its Bots, unless the global Kill switch is engaged. Canceled Orders do not come back. Release it only once no Order is open, or some may stay open.',
     confirm: 'Release',
     confirmVariant: 'default',
   },
