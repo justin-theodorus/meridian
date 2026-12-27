@@ -98,6 +98,19 @@ def test_a_run_that_is_refused_does_not_keep_the_others_of_a_sweep_out(
     assert output.err.endswith(f"meridian.backtest.registry {tmp_path / 'run' / '1'}\n")
 
 
+def test_the_finished_runs_of_a_sweep_are_registered_when_a_strategy_fails(
+    gateway: FakeRegistry, command: list[str]
+) -> None:
+    strategy = ["--strategy", "sweep_strategies:DividesByItsParameter"]
+    sweep = ["--sweep", '{"divisor": [1, 0]}', "--processes", "1"]
+
+    with pytest.raises(ZeroDivisionError):
+        main([*command, *strategy, *sweep])
+
+    [body] = gateway.bodies
+    assert json.loads(body)["params"] == {"divisor": 1}
+
+
 PLAIN_STRATEGY = "sweep_strategies:PlainStrategy"
 
 

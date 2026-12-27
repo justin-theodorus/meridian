@@ -56,6 +56,14 @@ class KillsItsProcess(Strategy):
         os._exit(self.status)
 
 
+@dataclass
+class DividesByItsParameter(Strategy):
+    divisor: int
+
+    def on_tick(self, tick: Tick, trading: Trading) -> None:
+        _ = 1 / self.divisor
+
+
 class PlainStrategy(Strategy):
     """Not a dataclass, so a Backtest cannot read its parameters from it."""
 

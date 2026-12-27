@@ -44,10 +44,12 @@ def main(arguments: Sequence[str] | None = None) -> int:
     except (MissingSettingError, ValueError) as error:
         print(error, file=sys.stderr)
         return 1
-    status = _backtest(options) if options.sweep is None else _sweep(options)
-    # Also after a sweep that failed, for the runs that finished.
-    finished = [file.parent for file in sorted(options.out.glob(f"**/{SUMMARY_FILE}"))]
-    is_registered = _register(registry, finished)
+    try:
+        status = _backtest(options) if options.sweep is None else _sweep(options)
+    finally:
+        # Also for the finished runs of a sweep that failed, even by a strategy's own error.
+        finished = [file.parent for file in sorted(options.out.glob(f"**/{SUMMARY_FILE}"))]
+        is_registered = _register(registry, finished)
     return status if is_registered else 1
 
 
