@@ -51,8 +51,9 @@ What makes the comparison as fair as it can be:
 - **One difference between the replays.** Both use the same Tape and the same arrivals, so only
   the Queue model tells their fills apart.
 - **Only Orders that rested in both markets judge the Queue models.** One that filled on arrival in
-  either says nothing about its queue. On arrival means before the testnet's answer came, in both
-  markets.
+  either says nothing about its queue. On arrival means before the testnet's answer came, or at
+  another price than the Order's limit, which a resting Order never gets. The rule is the same in
+  both markets.
 - **The same hour for each Order.** The mismatch looks at the hour after an Order's arrival, so that
   an Order sent early in the run weighs as much as one sent late. Orders from the last hour of the
   comparison are not used for the answer.
@@ -69,6 +70,8 @@ What stays unfair:
 - An Order that filled after a wait shorter than the testnet's answer cannot be told from one that
   filled on arrival, so it is left out. If one Queue model has many more fills on arrival than the
   other in the table of the run, the answer misses that part of their difference.
+- If Binance's clock is ahead of the gateway's, an Order that filled on arrival at exactly its limit
+  can look as if it had rested, and then it judges the Queue models too.
 - An Order that was canceled counts as open until the gateway learned of it.
 - An Order that was canceled at the testnet stays open in the Simulator. Its own later fills are
   left out, but it can still take trades from the Bot's other Orders.

@@ -33,8 +33,10 @@ class Outcome:
 
     fills: tuple[Fill, ...]
     filled_on_arrival: bool
-    """Filled before the testnet's answer came, which is as exactly as an arrival is known. The same
-    time counts in both markets, or quick fills would be left out of only one."""
+    """Filled before the testnet's answer came, which is as exactly as an arrival is known, or at
+    another price than its limit, which a resting Order never does. The price needs no clock, and
+    the testnet's can be ahead of the gateway's. Every fill of an IOC Order counts, because it never
+    rests. The same rule counts in both markets, or quick fills would be left out of only one."""
 
     @property
     def filled_quantity(self) -> int:
@@ -236,7 +238,12 @@ def _compared(
 
     def outcome(fills: Sequence[Fill]) -> Outcome:
         counted = tuple(each for each in fills if each.at_ns <= end_ns)
-        return Outcome(counted, bool(counted) and counted[0].at_ns <= order.answered_ns)
+        never_rests = order.submit.time_in_force is TimeInForce.IOC
+        on_arrival = any(
+            never_rests or each.at_ns <= order.answered_ns or each.price != order.submit.price
+            for each in counted
+        )
+        return Outcome(counted, on_arrival)
 
     return ComparedOrder(
         order=order,

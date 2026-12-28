@@ -341,6 +341,29 @@ def test_a_simulated_fill_before_the_answer_counts_as_on_arrival_too(tmp_path: P
     assert not compared.rested
 
 
+@pytest.mark.parametrize(
+    ("order", "price", "is_on_arrival"),
+    [
+        ({}, "98", True),
+        ({}, "99", False),
+        ({"side": "SELL", "price": "101"}, "102", True),
+        ({"price": None, "time_in_force": "IOC"}, "101", True),
+        ({"time_in_force": "IOC"}, "99", True),
+    ],
+    ids=["better than the limit", "at the limit", "sell", "market order", "IOC at the limit"],
+)
+def test_a_fill_stamped_after_the_answer_is_on_arrival_unless_it_could_have_rested(
+    order: dict[str, Any], price: str, is_on_arrival: bool, tmp_path: Path
+) -> None:
+    """The testnet's clock can be ahead of the gateway's."""
+    at = START + 0.5
+
+    [compared] = compare_one(tmp_path, live_order(1, at, (at + 0.2, price, "1"), **order)).orders
+
+    assert compared.testnet.filled_on_arrival is is_on_arrival
+    assert compared.rested is not is_on_arrival
+
+
 def test_a_timing_error_weighs_the_same_early_and_late_in_the_run(tmp_path: Path) -> None:
     comparison = compare_run(rounds_filled_after([LATE] * 12), market(tmp_path, 12))
 

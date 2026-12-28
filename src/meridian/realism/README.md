@@ -10,7 +10,10 @@ about realism.
 ## Making the real report
 
 This needs a machine that reaches Binance and whose clock is synchronized (`chronyc tracking` on
-Linux). Arrivals, the Tape and the testnet's fills are lined up by the clock.
+Linux, `sntp time.apple.com` on macOS). Arrivals, the Tape and the testnet's fills are lined up by
+the clock. The testnet answers in about a tenth of a second, so a clock that is that far behind
+already makes fills on arrival look later than the answer. The report still recognizes those at
+another price than the Order's limit, but not those at the limit.
 
 1. **Record the public feed**, from before the Bot starts until after it has stopped. Skip this if
    a recorder already runs, and use its Tape. The live Simulator's Tape is no substitute, because
