@@ -64,14 +64,15 @@ def moment(seconds: float) -> str:
 def live_order(
     number: int,
     arrives: float,
-    *fills: tuple[float, str, str],
+    *fills: tuple[float, str, str] | tuple[float, str, str, bool],
     end: tuple[float, str, str | None] | None = None,
     taken: bool = True,
     **changes: Any,
 ) -> History:
     """What the gateway tells of an Order sent and answered 50 ms around its arrival.
 
-    A fill is its time, price and quantity, and an end is its time, status and reason.
+    A fill is its time, price, quantity and, unless it was saved before the gateway kept that,
+    whether the Order was the maker. An end is its time, status and reason.
     """
     order_id = str(UUID(int=number))
     order = {
@@ -96,7 +97,7 @@ def live_order(
     messages: History = [changed(arrives - 0.05, "PENDING_SEND")]
     if taken:
         messages.append(changed(arrives + 0.05, "ACCEPTED"))
-    for at, price, quantity in fills:
+    for at, price, quantity, *flag in fills:
         fill = {
             "venue_fill_id": f"{number}-{at}",
             "order_id": order_id,
@@ -107,6 +108,7 @@ def live_order(
             "fee": "0",
             "fee_asset": "USDT",
             "filled_at": moment(at),
+            **({"is_maker": flag[0]} if flag else {}),
         }
         messages.append(FillMessage.model_validate({"cursor": "1", "fill": fill}))
     if end is not None:
@@ -333,12 +335,28 @@ def test_a_fill_never_comes_before_the_arrival() -> None:
     assert order.fills[0].at_ns == order.arrival_ns
 
 
-def test_a_simulated_fill_before_the_answer_counts_as_on_arrival_too(tmp_path: Path) -> None:
+def test_an_order_that_rests_in_the_simulator_and_fills_before_the_answer_has_rested(
+    tmp_path: Path,
+) -> None:
     at_once: Record = (int((START + 0.52) * SECOND), trade(Side.SELL, "98", "1"))
 
     [compared] = compare_one(tmp_path, live_order(1, START + 0.5), at_once).orders
 
-    assert not compared.rested
+    for outcome in compared.simulated.values():
+        assert outcome.fills[-1].at_ns < compared.order.answered_ns
+        assert not outcome.filled_on_arrival
+    assert compared.rested
+
+
+def test_a_resting_order_that_another_own_order_fills_has_rested(tmp_path: Path) -> None:
+    resting = live_order(1, START + 0.5, price="100")
+    crossing = live_order(2, START + 0.52, side="SELL", price="100")
+
+    first, second = compare_run(run_of(resting, crossing), market(tmp_path, 1)).orders
+
+    assert all(each.fills and not each.filled_on_arrival for each in first.simulated.values())
+    assert all(each.filled_on_arrival for each in second.simulated.values())
+    assert (first.rested, second.rested) == (True, False)
 
 
 @pytest.mark.parametrize(
@@ -362,6 +380,44 @@ def test_a_fill_stamped_after_the_answer_is_on_arrival_unless_it_could_have_rest
 
     assert compared.testnet.filled_on_arrival is is_on_arrival
     assert compared.rested is not is_on_arrival
+
+
+@pytest.mark.parametrize(
+    ("fills", "is_on_arrival"),
+    [
+        ([(0.2, "99", "1", False)], True),
+        ([(0.01, "99", "1", True)], False),
+        ([(0.2, "99", "0.5", False), (3, "99", "0.5", True)], True),
+        ([(0.2, "99", "0.5", True), (3, "98", "0.5")], True),
+        ([(0.2, "99", "0.5", True), (3, "99", "0.5")], False),
+    ],
+    ids=[
+        "taker at the limit after the answer",
+        "maker before the answer",
+        "taker, then maker",
+        "maker, then unknown at another price",
+        "maker, then unknown at the limit",
+    ],
+)
+def test_what_the_testnet_says_of_a_fill_decides_whether_it_was_on_arrival(
+    fills: list[Any], is_on_arrival: bool, tmp_path: Path
+) -> None:
+    at = START + 0.5
+    history = live_order(1, at, *((at + wait, *rest) for wait, *rest in fills))
+
+    [compared] = compare_one(tmp_path, history).orders
+
+    assert compared.testnet.filled_on_arrival is is_on_arrival
+    assert compared.rested is not is_on_arrival
+
+
+def test_the_report_counts_the_fills_that_say_maker_or_taker(tmp_path: Path) -> None:
+    at = START + 0.5
+    history = live_order(1, at, (at + 1, "99", "0.5"), (at + 2, "99", "0.5", True))
+
+    report = render_report(compare_one(tmp_path, history))
+
+    assert "| Testnet fills that say maker or taker | 1 of 2 |" in report
 
 
 def test_a_timing_error_weighs_the_same_early_and_late_in_the_run(tmp_path: Path) -> None:

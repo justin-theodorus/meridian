@@ -124,6 +124,7 @@ def test_one_command_reports_on_a_finished_run(
     assert sum(counted) == placed
     assert counted[0] >= ORDERS
     assert "| Orders filled in full in both markets |  | 12 | 12 |" in report
+    assert "| Testnet fills that say maker or taker | 12 of 12 |" in report
     assert trader.account_id not in report
 
 

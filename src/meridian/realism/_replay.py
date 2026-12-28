@@ -65,7 +65,7 @@ def replay_orders(
         while (update := replay.advance(deadline_ns)) is not None:
             for fill in update.fills:
                 fills[ids[fill.order_id]].append(
-                    Fill(update.timestamp_ns, fill.price, fill.quantity)
+                    Fill(update.timestamp_ns, fill.price, fill.quantity, is_maker=True)
                 )
 
     for order in orders:
@@ -83,8 +83,9 @@ def replay_orders(
         for event in events:
             if isinstance(event, OrderFilled):
                 # An own order resting on the other side is filled by the same match.
+                is_maker = event.order_id != accepted.order_id
                 fills[ids[event.order_id]].append(
-                    Fill(order.arrival_ns, event.price, event.quantity)
+                    Fill(order.arrival_ns, event.price, event.quantity, is_maker)
                 )
     replay_until(_NEVER_NS)
     return Replay(

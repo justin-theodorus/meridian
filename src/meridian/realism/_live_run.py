@@ -21,6 +21,8 @@ class Fill:
     at_ns: int
     price: int
     quantity: int
+    is_maker: bool | None = None
+    """Whether the Order rested before this fill. None if the testnet's is unknown."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -70,7 +72,7 @@ def live_run(
         else:
             fill = message.fill
             fills.setdefault(fill.order_id, []).append(
-                Fill(fill.filled_ns, fill.price, fill.quantity)
+                Fill(fill.filled_ns, fill.price, fill.quantity, fill.is_maker)
             )
     in_range = [
         _live_order(changes, fills.get(order_id, []))

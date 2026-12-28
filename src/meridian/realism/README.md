@@ -12,8 +12,10 @@ about realism.
 This needs a machine that reaches Binance and whose clock is synchronized (`chronyc tracking` on
 Linux, `sntp time.apple.com` on macOS). Arrivals, the Tape and the testnet's fills are lined up by
 the clock. The testnet answers in about a tenth of a second, so a clock that is that far behind
-already makes fills on arrival look later than the answer. The report still recognizes those at
-another price than the Order's limit, but not those at the limit.
+already makes fills on arrival look later than the answer. The report does not need the clock to
+recognize them, because the testnet says of each fill whether the Order was the maker or the taker.
+Fills that the gateway saved before it kept that do not say; of those, the report recognizes only
+the ones at another price than the Order's limit. The table of the run counts how many fills say.
 
 1. **Record the public feed**, from before the Bot starts until after it has stopped. Skip this if
    a recorder already runs, and use its Tape. The live Simulator's Tape is no substitute, because
