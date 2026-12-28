@@ -1,12 +1,12 @@
 # Accounts on an external Venue are funded only by the Venue, and Venue resets are booked, not reconciled away
 
-An Account routed to the Binance testnet can only hold what the testnet grants it, so it never receives Cash movements or FX conversions, and SGD and IDR exist only in Simulator-routed Accounts. This keeps Reconciliation strict: every Asset in an external Account must match the Venue exactly. When the testnet resets, a Journal entry closes the old balances against the Funding account and opens the new Venue grant, open Orders become CANCELED with reason "venue reset", and a new Reconciliation period starts. Without this, the first unannounced reset would report drift that no bug caused.
+An Account routed to the Binance testnet can only hold what the testnet grants it, so it never receives Cash movements or FX conversions. This keeps Reconciliation strict: every Asset in an external Account must match the Venue exactly. When the testnet resets, a Journal entry closes the old balances against the Funding account and opens the new Venue grant, open Orders become CANCELED with reason "venue reset", and a new Reconciliation period starts. Without this, the first unannounced reset would report drift that no bug caused.
 
 ## What may back an Account
 
 A Venue account backs at most one Account. Two Accounts on it would each take its full balance as their Venue grant, and neither could match the Venue once one of them trades. The testnet's `uid` tells Venue accounts apart, because one Venue account can have several API keys. It is stored with the Account under a unique constraint, which holds across Users and when two creations race. The refusal is the same whoever owns the other Account. Accounts created before the ID was stored have none and are not covered, because a migration cannot ask the testnet for it. An Account is never deleted, so it keeps its Venue account for good, also after its API key is revoked.
 
-A Venue account that holds SGD or IDR cannot back an Account. Leaving that Asset out of the Venue grant would hide a difference from the Venue, and taking it in would break the rule above. This is checked only at creation, so a Venue reset that grants either is still booked as it is.
+Whatever the Venue account holds goes into the opening Venue grant, SGD and IDR included, as it does after a Venue reset. An earlier version of this decision kept both to Simulator-routed Accounts and refused a Venue account that held either. But a new testnet account can come with IDR, so the refusal kept Users from creating an Account, and it protected nothing. Leaving the Asset out of the Venue grant instead would hide a difference from the Venue.
 
 ## Recognizing a Venue reset
 

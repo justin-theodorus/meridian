@@ -103,7 +103,7 @@ def fill_id(trade: dict[str, Any]) -> str:
 def test_clean_account_reconciles_with_zero_differences(
     run_gateway: RunGateway, fake_binance: FakeBinance, book: Callable[[], None]
 ) -> None:
-    fake_binance.hold(BTC="1", USDT="100000", BNB="1", ETH="3")
+    fake_binance.hold(BTC="1", USDT="100000", BNB="1", ETH="3", IDR="10000", SGD="2.5")
     with run_gateway() as trader:
         trade(trader, fake_binance, "BUY", "0.5", price="60000.01", fee="0.0005", fee_asset="BTC")
         trade(

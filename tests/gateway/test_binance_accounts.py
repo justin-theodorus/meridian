@@ -14,6 +14,7 @@ from meridian.gateway.venue import VenueCredentials
 
 from .conftest import MASTER_KEY, GatewayDatabaseUrls
 from .fake_binance import API_KEY, API_SECRET, BINANCE_ACCOUNT, FakeBinance
+from .saved_events import outbox
 
 
 @pytest.fixture
@@ -182,6 +183,22 @@ def test_opening_grant_holds_every_asset_free_and_locked(
         "account_id": account_id,
         "balances": {"BTC": "1.00000000", "USDT": "10000.00000000"},
     }
+
+
+def test_zero_balance_that_the_testnet_reports_is_not_in_the_opening_grant(
+    client: TestClient, fake_binance: FakeBinance, database: GatewayDatabaseUrls
+) -> None:
+    # Scripted, because the fake leaves zero balances out when asked to.
+    fake_binance.next_answer = (
+        200,
+        b'{"uid": 1, "balances": [{"asset": "BTC", "free": "1", "locked": "0"},'
+        b' {"asset": "SGD", "free": "0.00", "locked": "0.00"}]}',
+    )
+
+    assert client.post("/v1/accounts", json=BINANCE_ACCOUNT).status_code == 201
+
+    [event] = outbox(database, "fills")
+    assert (event["event_type"], event["balances"]) == ("venue_granted", {"BTC": "1"})
 
 
 def test_simulator_account_has_no_grant(client: TestClient, database: GatewayDatabaseUrls) -> None:

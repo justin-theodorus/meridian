@@ -16,9 +16,6 @@ from meridian.gateway.binance_testnet import BinanceTestnet, Holdings, VenueUnav
 from meridian.gateway.database import AccountNotFoundError, GatewayDatabase
 from meridian.gateway.venue import Venue, VenueCredentials
 
-SIMULATOR_ONLY_ASSETS = ("SGD", "IDR")
-"""What an Account on an external Venue never holds (ADR 0007)."""
-
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/v1/accounts", tags=["accounts"])
 
@@ -98,8 +95,8 @@ async def create_account(
     An external Venue must accept the Venue credentials first. What the Venue account holds then
     becomes the Account's opening Venue grant.
 
-    A Venue account that already backs an Account, or that holds SGD or IDR, answers 409. A User who
-    has Venue credentials checked too often gets 429 with a Retry-After header.
+    A Venue account that already backs an Account answers 409. A User who has Venue credentials
+    checked too often gets 429 with a Retry-After header.
     """
     account_id = uuid4()
     encrypted: bytes | None = None
@@ -111,7 +108,7 @@ async def create_account(
         )
         _count_check(limiter, caller.user_id)
         holdings = await binance_testnet.holdings(credentials)
-        _require_usable(holdings)
+        _require_venue_account_id(holdings)
         encrypted = vault.seal(account_id, credentials)
     return await _save_account(
         database, caller.user_id, account_id, body.venue, encrypted, holdings
@@ -167,18 +164,10 @@ def _count_check(limiter: SubmitLimiter, user_id: UUID) -> None:
         ) from None
 
 
-def _require_usable(holdings: Holdings) -> None:
-    """Refuse a Venue account that cannot back an Account."""
+def _require_venue_account_id(holdings: Holdings) -> None:
     if holdings.venue_account_id is None:
         logger.error("The Venue did not say which Venue account the credentials belong to")
         raise VenueUnavailableError("account information without the Venue account's ID")
-    held = [asset for asset in SIMULATOR_ONLY_ASSETS if asset in holdings.totals]
-    if held:
-        raise HTTPException(
-            status.HTTP_409_CONFLICT,
-            f"The Venue account holds {' and '.join(held)}, "
-            "which an Account on an external Venue cannot",
-        )
 
 
 @router.get("/{account_id}")

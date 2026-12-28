@@ -21,6 +21,7 @@ from meridian.gateway.venue import VenueCredentials
 
 from .conftest import GatewayDatabaseUrls
 from .fake_binance import API_KEY, BINANCE_ACCOUNT, FakeBinance
+from .saved_events import outbox
 
 CHECKS = 3
 # Long enough that nothing refills while a test runs.
@@ -134,40 +135,19 @@ def test_testnet_account_id_is_in_no_response(
 
 
 @pytest.mark.parametrize("asset", ["SGD", "IDR"])
-@pytest.mark.parametrize(("free", "locked"), [("0.01", "0"), ("0", "5")])
-def test_testnet_account_with_a_fiat_balance_is_refused(
-    free: str,
-    locked: str,
+def test_fiat_on_a_testnet_account_is_part_of_the_opening_grant(
     asset: str,
     signed_in: Callable[[str], TestClient],
     fake_binance: FakeBinance,
     database: GatewayDatabaseUrls,
 ) -> None:
-    client = signed_in("alice")
-    held = fake_binance.balances
-    fake_binance.balances = [*held, {"asset": asset, "free": free, "locked": locked}]
+    fake_binance.balances = [{"asset": asset, "free": "9999.5", "locked": "0.5"}]
 
-    refused = client.post("/v1/accounts", json=BINANCE_ACCOUNT)
+    created = signed_in("alice").post("/v1/accounts", json=BINANCE_ACCOUNT)
 
-    assert refused.status_code == 409
-    assert refused.json() == {
-        "detail": f"The Venue account holds {asset}, which an Account on an external Venue cannot"
-    }
-    assert saved(database) == (0, 0, 0)
-    # The refusal does not take the testnet account either.
-    fake_binance.balances = held
-    assert client.post("/v1/accounts", json=BINANCE_ACCOUNT).status_code == 201
-
-
-def test_zero_fiat_balance_is_no_balance(
-    signed_in: Callable[[str], TestClient], fake_binance: FakeBinance
-) -> None:
-    fake_binance.next_answer = (
-        200,
-        b'{"uid": 1, "balances": [{"asset": "SGD", "free": "0.00", "locked": "0.00"}]}',
-    )
-
-    assert signed_in("alice").post("/v1/accounts", json=BINANCE_ACCOUNT).status_code == 201
+    assert created.status_code == 201
+    [event] = outbox(database, "fills")
+    assert (event["event_type"], event["balances"]) == ("venue_granted", {asset: "10000.0"})
 
 
 def test_user_over_the_credential_check_limit_is_refused_without_calling_binance(
