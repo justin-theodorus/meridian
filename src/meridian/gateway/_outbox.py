@@ -45,7 +45,7 @@ async def record_new_fill(connection: Connection, account_id: UUID, fill_id: UUI
     cursor = await connection.execute(
         """
         SELECT f.order_id, f.account_id, o.symbol, o.side, f.venue, f.venue_fill_id, f.price,
-               f.quantity, f.fee, f.fee_asset, f.filled_at, o.traceparent
+               f.quantity, f.fee, f.fee_asset, f.filled_at, f.is_maker, o.traceparent
         FROM fills f JOIN orders o ON o.id = f.order_id
         WHERE f.id = %s AND f.account_id = %s
         """,

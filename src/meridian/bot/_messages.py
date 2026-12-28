@@ -135,6 +135,8 @@ class Fill(_Message):
     fee: Decimal
     fee_asset: str
     filled_at: datetime
+    is_maker: bool | None = None
+    """None if the Venue did not say. An older gateway leaves it out."""
 
     @property
     def filled_ns(self) -> int:

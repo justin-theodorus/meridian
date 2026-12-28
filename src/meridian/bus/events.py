@@ -89,6 +89,9 @@ class FillEvent(_Event):
     fee: Amount
     fee_asset: Name
     filled_at: datetime
+    is_maker: bool | None = None
+    """Whether the Order rested before this fill. None if the Venue did not say, and absent from
+    events published before the gateway kept it."""
 
 
 class VenueGrantEvent(_Event):

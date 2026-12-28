@@ -95,6 +95,28 @@ def test_fills_are_recorded_with_the_fee_asset_each_was_charged_in(
     assert [event["fee_asset"] for event in announced] == ["BNB", "BTC"]
 
 
+@pytest.mark.parametrize("is_streamed", [True, False], ids=["stream", "trade history"])
+def test_fills_keep_whether_the_order_was_the_maker(
+    is_streamed: bool,
+    run_gateway: RunGateway,
+    fake_binance: FakeBinance,
+    database: GatewayDatabaseUrls,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("meridian.gateway._binance_route.RECONNECT_SECONDS", 0.3)
+    with run_gateway() as trader:
+        ref = place(trader, fake_binance)
+        if not is_streamed:
+            fake_binance.disconnect()
+        for is_maker in (False, True, None):
+            fake_binance.fill(ref.venue_client_order_id, "0.5", is_maker=is_maker)
+        wait_for(trader, ref, "FILLED", "1.5")
+
+    assert [fill["is_maker"] for fill in recorded_fills(database, ref)] == [False, True, None]
+    announced = [event for event in outbox(database, "fills") if "venue_fill_id" in event]
+    assert [event["is_maker"] for event in announced] == [False, True, None]
+
+
 @pytest.mark.parametrize("is_announced", [True, False])
 def test_what_happened_while_the_stream_was_down_is_recorded_once(
     is_announced: bool,

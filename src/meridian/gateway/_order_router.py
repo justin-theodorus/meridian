@@ -464,8 +464,8 @@ async def _record_fill(
     inserted = await connection.execute(
         """
         INSERT INTO fills (order_id, account_id, venue, venue_fill_id, price, quantity, fee,
-                           fee_asset, filled_at)
-        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+                           fee_asset, filled_at, is_maker)
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
         ON CONFLICT (venue, venue_fill_id) DO NOTHING RETURNING id
         """,
         (
@@ -478,6 +478,7 @@ async def _record_fill(
             fill.fee,
             fill.fee_asset,
             fill.filled_at,
+            fill.is_maker,
         ),
     )
     new_fill = await inserted.fetchone()

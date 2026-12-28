@@ -66,6 +66,8 @@ class Fill(BaseModel):
     fee: Amount
     fee_asset: str
     filled_at: datetime
+    is_maker: bool | None
+    """None if the Venue did not say, or if the fill is from before the gateway kept it."""
 
 
 class LivePosition(BaseModel):
@@ -295,7 +297,7 @@ async def _read_snapshot(connection: Connection, account_id: UUID) -> tuple[int,
     await fills.execute(
         """
         SELECT f.venue_fill_id, f.order_id, o.symbol, o.side, f.price, f.quantity, f.fee,
-               f.fee_asset, f.filled_at
+               f.fee_asset, f.filled_at, f.is_maker
         FROM fills f JOIN orders o ON o.id = f.order_id
         WHERE f.account_id = %s ORDER BY f.recorded_at DESC, f.id DESC LIMIT %s
         """,

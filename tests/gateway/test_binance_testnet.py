@@ -153,11 +153,14 @@ def test_order_is_filled_and_its_fees_are_recorded_as_charged(
     assert order["status"] == "FILLED"
     assert sum(fill["quantity"] for fill in fills) == Decimal("0.001")
     # What the testnet says that it charged, which the gateway learned another way.
-    assert [(fill["venue_fill_id"], fill["fee"], fill["fee_asset"]) for fill in fills] == [
-        (fill_id, trade.fee, trade.fee_asset)
+    assert [
+        (fill["venue_fill_id"], fill["fee"], fill["fee_asset"], fill["is_maker"]) for fill in fills
+    ] == [
+        (fill_id, trade.fee, trade.fee_asset, trade.is_maker)
         for fill_id, trade in trades.items()
         if trade.order_id == order["orderId"]
     ]
+    assert {fill["is_maker"] for fill in fills} == {False}
     assert {fill["fee_asset"] for fill in fills} <= balances.keys()
 
 

@@ -181,6 +181,22 @@ def test_redelivered_fill_is_booked_once(ledger: LedgerService, account_id: UUID
     assert ledger.balances(account_id)["USDT"].realized_pnl == Decimal(10)
 
 
+def test_fill_is_booked_the_same_with_and_without_the_maker_flag(
+    ledger: LedgerService, account_id: UUID
+) -> None:
+    flagged = fill(account_id, "BUY", "1", "100").model_copy(update={"is_maker": True})
+    unflagged = flagged.model_dump_json(exclude={"is_maker"}).encode()
+    old = fill(account_id, "SELL", "1", "110").model_dump_json(exclude={"is_maker"}).encode()
+
+    ledger.book([flagged])
+    ledger.deliver_raw(account_id, unflagged)
+    ledger.deliver_raw(account_id, old)
+    ledger.wait_until_caught_up()
+
+    assert ledger.holdings(account_id) == {"BTC": Decimal(0), "USDT": Decimal(10)}
+    assert ledger.entry_count(account_id) == 2
+
+
 def test_ledger_killed_while_booking_catches_up_without_double_booking(
     ledger: LedgerService, account_id: UUID
 ) -> None:

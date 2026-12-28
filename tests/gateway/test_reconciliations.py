@@ -87,7 +87,7 @@ def report_of(response: Response) -> dict[str, Any]:
     return report
 
 
-def trade(trader: Trader, fake: FakeBinance, side: str, quantity: str, **fill: str) -> str:
+def trade(trader: Trader, fake: FakeBinance, side: str, quantity: str, **fill: Any) -> str:
     """Fill a whole Order, and return the Venue fill ID."""
     ref = trader.place(LIMIT_BUY | {"side": side, "quantity": quantity})
     wait_until(lambda: fake.streams > 0, "the user data stream")

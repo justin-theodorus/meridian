@@ -351,6 +351,7 @@ def _fill(ref: VenueOrderRef, trade: Trade) -> FillReported:
         fee=trade.fee,
         fee_asset=trade.fee_asset,
         filled_at=trade.traded_at,
+        is_maker=trade.is_maker,
     )
 
 

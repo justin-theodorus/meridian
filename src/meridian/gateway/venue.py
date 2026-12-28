@@ -85,6 +85,8 @@ class FillReported:
     fee: Decimal
     fee_asset: str
     filled_at: datetime
+    is_maker: bool | None = None
+    """Whether the Order rested before this fill, or None if the Venue does not say."""
 
 
 @dataclass(frozen=True, slots=True)

@@ -79,7 +79,7 @@ def wait_for(
 def recorded_fills(database: GatewayDatabaseUrls, ref: VenueOrderRef) -> list[dict[str, Any]]:
     with psycopg.connect(database.owner, row_factory=psycopg.rows.dict_row) as connection:
         return connection.execute(
-            "SELECT venue_fill_id, price, quantity, fee, fee_asset FROM fills "
+            "SELECT venue_fill_id, price, quantity, fee, fee_asset, is_maker FROM fills "
             "WHERE order_id = %s ORDER BY filled_at, length(venue_fill_id), venue_fill_id",
             (ref.venue_client_order_id,),
         ).fetchall()

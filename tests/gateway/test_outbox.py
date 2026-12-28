@@ -120,6 +120,7 @@ def test_every_order_and_fill_change_is_written_to_the_outbox(
         "fee": "0.01",
         "fee_asset": "USDT",
         "filled_at": fills[0]["filled_at"],
+        "is_maker": None,
     }
     assert isinstance(decode_event(json.dumps(last).encode()), OrderEvent)
     assert isinstance(decode_event(json.dumps(fills[0]).encode()), FillEvent)

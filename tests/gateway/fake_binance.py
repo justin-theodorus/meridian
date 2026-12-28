@@ -181,7 +181,9 @@ class FakeBinance(ThreadingHTTPServer):
         price: str = MARKET_PRICE,
         fee: str = "0.00100000",
         fee_asset: str = "BNB",
+        is_maker: bool | None = True,
     ) -> dict[str, Any]:
+        """A resting order's fill by default. With None the testnet does not say which it was."""
         with self._lock:
             order = self.order(client_order_id)
             order.executed += Decimal(quantity)
@@ -196,6 +198,7 @@ class FakeBinance(ThreadingHTTPServer):
                 "commissionAsset": fee_asset,
                 "time": _now_ms(),
                 "isBuyer": order.parameters["side"] == "BUY",
+                **({} if is_maker is None else {"isMaker": is_maker}),
             }
             order.trades.append(trade)
             if self.settles_fills:
@@ -339,7 +342,9 @@ class FakeBinance(ThreadingHTTPServer):
         if order.parameters["type"] == "MARKET":
             is_buy = order.parameters["side"] == "BUY"
             asset = order.symbol.removesuffix("USDT") if is_buy else "USDT"
-            self.fill(order.client_order_id, parameters["quantity"], fee_asset=asset)
+            self.fill(
+                order.client_order_id, parameters["quantity"], fee_asset=asset, is_maker=False
+            )
         return scripted or _ok({"symbol": order.symbol, "orderId": order.order_id})
 
     def _query(self, api_key: str, parameters: Mapping[str, str]) -> Answer:
@@ -443,6 +448,7 @@ class FakeBinance(ThreadingHTTPServer):
             "N": trade.get("commissionAsset"),
             "T": trade.get("time", _now_ms()),
             "t": trade.get("id", -1),
+            "m": trade.get("isMaker") if trade else False,
             **({"eR": order.expiry_reason} if order.expiry_reason else {}),
             **changes,
         }

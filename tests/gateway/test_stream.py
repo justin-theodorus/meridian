@@ -17,6 +17,7 @@ from websockets.sync.client import connect
 
 from meridian.gateway import GatewaySettings, _stream, create_app
 from meridian.gateway._account_changes import AccountChanges
+from meridian.gateway.cli import main
 from meridian.gateway.venue import Venue
 
 from .account_stream import events, following, streaming
@@ -70,6 +71,47 @@ def test_new_stream_starts_with_open_orders_recent_fills_and_positions(
         "unrealized_pnl": "0",
         "daily_pnl": "0",
     }
+
+
+def test_fills_say_whether_the_order_was_the_maker(trader: Trader, fake_venue: FakeVenue) -> None:
+    ref = trader.place()
+    for is_maker in (False, True, None):
+        fake_venue.fill(ref, "0.5", is_maker=is_maker)
+
+    with following(trader) as stream:
+        snapshot = stream.next()
+    with following(trader, after="0") as stream:
+        replayed = [stream.until("fill")[-1]["fill"] for _ in range(3)]
+
+    assert [fill["is_maker"] for fill in snapshot["fills"]] == [False, True, None]
+    assert replayed == snapshot["fills"]
+
+
+def test_fills_from_before_the_maker_flag_survive_the_upgrade(
+    run_gateway: RunGateway,
+    fake_venue: FakeVenue,
+    database: GatewayDatabaseUrls,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    with run_gateway() as [trader]:
+        ref = trader.place()
+        fake_venue.fill(ref, "0.5")
+    with psycopg.connect(database.owner) as connection:  # Back to what the release before it left.
+        connection.execute("ALTER TABLE fills DROP COLUMN is_maker")
+        connection.execute("UPDATE alembic_version SET version_num = '0014'")
+        connection.execute("UPDATE outbox SET payload = (payload::jsonb - 'is_maker')::text")
+    monkeypatch.setenv("MERIDIAN_GATEWAY_OWNER_DATABASE_URL", database.owner)
+
+    assert main(["migrate"]) == 0
+
+    with run_gateway() as [trader]:
+        fake_venue.fill(ref, "1", is_maker=True)
+        with following(trader) as stream:
+            fills = stream.next()["fills"]
+        with following(trader, after="0") as stream:
+            replayed = [stream.until("fill")[-1]["fill"] for _ in range(2)]
+    assert [(fill["quantity"], fill["is_maker"]) for fill in fills] == [("0.5", None), ("1", True)]
+    assert replayed == fills
 
 
 def test_order_changes_and_fills_arrive_in_the_order_they_happened(

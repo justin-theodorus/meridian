@@ -119,6 +119,8 @@ class Trade(BaseModel):
     fee: Decimal = Field(alias="commission")
     fee_asset: str = Field(alias="commissionAsset", min_length=1)
     is_buyer: bool = Field(alias="isBuyer")
+    is_maker: bool | None = Field(alias="isMaker", default=None)
+    """Optional, because a fill must be recorded even if the testnet leaves this out."""
     traded_at: AwareDatetime = Field(alias="time")
 
 
@@ -142,6 +144,7 @@ class ExecutionReport(BaseModel):
     cumulative_quantity: Decimal = Field(alias="z")
     fee: Decimal = Field(alias="n")
     fee_asset: str | None = Field(alias="N")
+    is_maker: bool | None = Field(alias="m", default=None)
     transaction_time: AwareDatetime = Field(alias="T")
 
     @property
@@ -162,6 +165,7 @@ class ExecutionReport(BaseModel):
                 "commission": self.fee,
                 "commissionAsset": self.fee_asset,
                 "isBuyer": self.side == Side.BUY,
+                "isMaker": self.is_maker,
                 "time": self.transaction_time,
             }
         )
