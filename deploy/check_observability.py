@@ -154,6 +154,16 @@ def check_stack(grafana: Grafana, order_id: str) -> None:
                 partial(has_data, expression),
                 f"'{panel['title']}' {target['refId']} has data",
             )
+
+    def slos_of(metric: str) -> set[str]:
+        return {each["metric"]["slo"] for each in grafana.query(metric)}
+
+    wait_until(
+        lambda: (
+            slos_of("meridian:slo_budget_left:ratio") == slos_of("meridian:slo_objective:ratio")
+        ),
+        "every SLO has an error budget",
+    )
     if "# TYPE" in grafana.read_without_sign_in("/metrics"):
         sys.exit("observability: Grafana serves its metrics without a sign-in")
     if boards["services"]["uid"] in grafana.read_without_sign_in("/api/search"):
