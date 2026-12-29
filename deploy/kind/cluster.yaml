@@ -1,0 +1,13 @@
+# The kind cluster of stack.sh, which adds the port of this machine that leads to the gateway.
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+networking:
+  # Its NAT keeps no requests, unlike a proxy (ADR 0022). Fixed, because the default will change.
+  kubeProxyMode: iptables
+nodes:
+  - role: control-plane
+    image: kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
+    extraPortMappings:
+      # The nodePort of the Service gateway-public. Nothing else is reachable from outside.
+      - containerPort: 30080
+        listenAddress: 127.0.0.1

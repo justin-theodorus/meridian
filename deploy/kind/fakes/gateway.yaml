@@ -1,0 +1,20 @@
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: gateway
+spec:
+  template:
+    spec:
+      containers:
+        - name: gateway
+          command: [uvicorn, --factory, "fake_testnet_gateway:create_app", --app-dir, /chaos, --host, 0.0.0.0, --port, "8000"]
+          env:
+            # So that a script can sign in with curl, which keeps no Secure cookie over plain HTTP.
+            - { name: MERIDIAN_GATEWAY_COOKIE_SECURE, value: "false" }
+            - { name: FAKE_TESTNET_URL, value: "http://fake-testnet:9100" }
+            - { name: FAKE_TESTNET_STREAM_URL, value: "ws://fake-testnet:9101/ws-api/v3" }
+          volumeMounts:
+            - { name: fake-testnet-gateway, mountPath: /chaos }
+      volumes:
+        - name: fake-testnet-gateway
+          configMap: { name: fake-testnet-gateway }

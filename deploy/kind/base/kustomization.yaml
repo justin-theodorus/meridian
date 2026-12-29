@@ -1,0 +1,18 @@
+# The stack of compose.yaml in Kubernetes, without observability. stack.sh applies it in the order
+# of the label `stage` and creates the secrets it names.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: meridian
+resources:
+  - namespace.yaml
+  - databases.yaml
+  - redpanda.yaml
+  - setup-jobs.yaml
+  - ledger.yaml
+  - simulator.yaml
+  - gateway.yaml
+configMapGenerator:
+  - name: gateway-db-roles
+    files: [../../gateway-db/10-roles.sql]
+  - name: ledger-db-roles
+    files: [../../ledger-db/10-roles.sql]
