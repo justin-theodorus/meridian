@@ -71,8 +71,8 @@ native module, and the stack's images must come from the same commit.
 
    `--project` is the Compose project to break. For a kind cluster give `--kind <cluster>` instead,
    which is `meridian` unless `MERIDIAN_KIND_CLUSTER` named another. `--target` names the machine and markets in the
-   results, which are never added up across targets. `--rounds` (3), `--seconds` of trading after
-   each round (5), `--bots` per Account (2), `--orders-per-second` per Bot (2), `--symbol`,
+   results, which are never added up across targets. `--rounds` (3), `--seconds` of trading in
+   each round once every Venue has recovered (5), `--bots` per Account (2), `--orders-per-second` per Bot (2), `--symbol`,
    `--quantity` and `--out` are optional. `MERIDIAN_GATEWAY_URL` is needed only if the gateway is
    not reachable where Docker publishes its port.
 
@@ -98,14 +98,21 @@ After the last round the Bots stop, every Order still open is canceled, and the 
 - **Orders.** Each submit became at most one Order, each Order a Bot was told of is still there, and
   each has ended. One that was rejected because the Simulator was warming up is no difference.
 - **The faults themselves.** A run in which no fault struck while an Order was under way fails,
-  because it shows nothing. So does one in which no new Order was filled and booked after a repair.
+  because it shows nothing. So does one in which a Venue did not recover before the round ended. A
+  round goes on for up to 2 minutes until every Venue has, so that a Simulator that has started
+  again has time to get a current book.
 
 ## Results
 
 Each run leaves a JSON file in `data/chaos/`, and `report.md` there is written again over all of
 them. The benchmark page takes its tables: Orders, duplicate fills, differences and the time to
-recover, per target. The recovery time is from the start of the repair until a fill of a new Order
-is booked, so it includes the start of the container. Compose and kind stacks need targets of
-different names, because they measure it differently.
+recover, per target.
+
+The recovery time is measured for each Venue the Bots trade on: from the start of the repair until a
+fill of a new Order there is booked, so it includes the start of the container. The time of a fault
+is that of its slowest Venue, because the others may trade on through it. The JSON file has them all.
+A Venue that did not recover is named in the report. Files from before the time was measured per
+Venue have one for whichever Venue was first, which the report leaves out.
+Compose and kind stacks need targets of different names, because they measure it differently.
 
 Numbers from the fakes show that the mechanisms work. They say nothing about a real market's speed.

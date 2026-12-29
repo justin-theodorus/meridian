@@ -49,6 +49,9 @@ _TOXIPROXY_GATEWAY_PORT = 8000
 _GATEWAY_PORT = 8000
 WARM_UP_TIMEOUT_SECONDS = 60
 _WARM_UP_ORDERS_PER_BOT = 3
+RECOVERY_TIMEOUT_SECONDS = 120
+"""How long a round goes on for a Venue that has not recovered."""
+_RECOVERY_POLL_SECONDS = 1
 SETTLE_TIMEOUT_SECONDS = 180
 _SETTLE_POLL_SECONDS = 2
 # The gateway makes three comparisons, each of which reads the testnet's whole trade history.
@@ -71,7 +74,7 @@ class Plan:
     pace: Pace
     rounds: int
     trade_seconds: float
-    """How long to trade after each round's repair."""
+    """How long to trade in each round once every Venue has recovered."""
     gateway_url: str | None = None
     """Where this machine reaches the gateway, if not where the stack publishes its port."""
 
@@ -96,6 +99,13 @@ async def run_scenario(name: str, plan: Plan) -> RunResult:
 
 
 @dataclass(frozen=True, slots=True)
+class _Round:
+    faults: Sequence[Fault]
+    ended_at: datetime
+    """By the stack's clock."""
+
+
+@dataclass(frozen=True, slots=True)
 class _Findings:
     orders: Sequence[OrderRecord] = ()
     """Those of this run."""
@@ -109,9 +119,9 @@ class _Findings:
 async def _run(name: str, plan: Plan, target: Target, gateway_url: str) -> RunResult:
     venues = await _require_own_accounts(target.stack, gateway_url, plan.accounts)
     started_at = datetime.now(UTC)
-    faults, problems = await _trade(name, plan, target)
+    rounds, problems = await _trade(name, plan, target, venues)
     try:
-        findings = await _check(target, gateway_url, plan.accounts, venues, faults, started_at)
+        findings = await _check(target, gateway_url, plan.accounts, venues, rounds, started_at)
     except Exception as error:
         # A run that could not be checked is recorded too, as failed.
         logger.exception("The checks after the scenario %s did not go through", name)
@@ -149,25 +159,54 @@ async def _require_own_accounts(
     return await _venues(gateway_url, accounts)
 
 
-async def _trade(name: str, plan: Plan, target: Target) -> tuple[list[Fault], list[str]]:
-    """Strike every round while the Bots trade. Returns the faults, and why it ended early if so."""
-    faults: list[Fault] = []
+async def _trade(
+    name: str, plan: Plan, target: Target, venues: Mapping[UUID, str]
+) -> tuple[list[_Round], list[str]]:
+    """Strike every round while the Bots trade. Returns the rounds, and why it ended early if so."""
+    rounds: list[_Round] = []
     try:
         async with target.bots.running():
             try:
                 await _warm_up(target.bots, len(plan.accounts) * plan.pace.bots_per_account)
                 for round_number in range(plan.rounds):
                     logger.info("%s: round %d of %d", name, round_number + 1, plan.rounds)
-                    faults += await SCENARIOS[name].strike(target, round_number)
-                    await asyncio.sleep(plan.trade_seconds)
+                    faults = await SCENARIOS[name].strike(target, round_number)
+                    try:
+                        await _await_recovery(target, faults, venues)
+                        await asyncio.sleep(plan.trade_seconds)
+                    finally:
+                        rounds.append(_Round(faults, target.now()))
             finally:
                 await _repair(target)
             await target.bots.stop()
     except Exception as error:
         # The checks matter most when something went wrong.
         logger.exception("The scenario %s did not go through", name)
-        return faults, [_failure("the scenario", error)]
-    return faults, []
+        return rounds, [_failure("the scenario", error)]
+    return rounds, []
+
+
+async def _await_recovery(
+    target: Target, faults: Sequence[Fault], venues: Mapping[UUID, str]
+) -> None:
+    """Let the Bots trade until every Venue has recovered from the faults, or time is up.
+
+    A Simulator that has started again rejects Orders until it has a current book.
+    """
+    deadline = time.monotonic() + RECOVERY_TIMEOUT_SECONDS
+    while True:
+        target.bots.raise_failure()
+        gateway = await read_gateway(target.stack, venues)
+        ledger = await read_ledger(target.stack, venues)
+        round_so_far = _Round(faults, target.now())
+        results = _fault_results(round_so_far, gateway, ledger, venues)
+        if all(result.recovery_seconds is not None for result in results):
+            return
+        if time.monotonic() > deadline:
+            waiting = {venue for result in results for venue in result.unrecovered_venues}
+            logger.warning("Not recovered in time: %s", ", ".join(sorted(waiting)))
+            return
+        await asyncio.sleep(_RECOVERY_POLL_SECONDS)
 
 
 async def _check(
@@ -175,7 +214,7 @@ async def _check(
     gateway_url: str,
     accounts: Sequence[ChaosAccount],
     venues: Mapping[UUID, str],
-    faults: Sequence[Fault],
+    rounds: Sequence[_Round],
     started_at: datetime,
 ) -> _Findings:
     """Let the stack settle, then compare everything the gateway, the Ledger and the Venues say."""
@@ -196,7 +235,9 @@ async def _check(
     keys = {submit.idempotency_key for submit in submits}
     orders = [each for each in gateway.orders if each.idempotency_key in keys]
     ids = {order.id for order in orders}
-    results = [_fault_result(fault, gateway, ledger) for fault in faults]
+    results = [
+        result for each in rounds for result in _fault_results(each, gateway, ledger, venues)
+    ]
     return _Findings(
         orders=orders,
         fills=sum(fill.order_id in ids for fill in gateway.fills),
@@ -216,14 +257,21 @@ def _failure(what: str, error: Exception) -> str:
     return f"{what} did not go through: {type(error).__name__}, which the log explains"
 
 
-def _fault_result(fault: Fault, gateway: GatewayRecords, ledger: LedgerRecords) -> FaultResult:
+def _fault_results(
+    of_round: _Round, gateway: GatewayRecords, ledger: LedgerRecords, venues: Mapping[UUID, str]
+) -> list[FaultResult]:
     records = (gateway.orders, gateway.fills, ledger.fills)
-    return FaultResult(
-        what=fault.what,
-        struck_at=fault.struck_at,
-        orders_under_way=len(under_way(*records, fault.struck_at)),
-        recovery_seconds=seconds_to_recover(*records, fault.repaired_at),
-    )
+    return [
+        FaultResult(
+            what=fault.what,
+            struck_at=fault.struck_at,
+            orders_under_way=len(under_way(*records, fault.struck_at)),
+            recovery_seconds_by_venue=seconds_to_recover(
+                *records, set(venues.values()), fault.repaired_at, of_round.ended_at
+            ),
+        )
+        for fault in of_round.faults
+    ]
 
 
 async def _database_clock_offset(stack: Stack) -> timedelta:

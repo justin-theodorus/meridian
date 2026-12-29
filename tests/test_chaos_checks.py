@@ -322,15 +322,35 @@ def test_orders_under_way_are_unacknowledged_or_have_an_unbooked_fill() -> None:
 
 
 def test_recovery_is_measured_on_orders_from_after_the_repair() -> None:
-    new = order(created_at=at(3))
+    records = ([order(created_at=at(3))], [fill()], [booked(booked_at=at(5))], ["simulator"])
 
-    assert seconds_to_recover([new], [fill()], [booked(booked_at=at(5))], at(2)) == 3
-    assert seconds_to_recover([new], [fill()], [booked(booked_at=at(5))], at(4)) is None
+    assert seconds_to_recover(*records, at(2), at(9)) == {"simulator": 3}
+    assert seconds_to_recover(*records, at(4), at(9)) == {"simulator": None}
+    assert seconds_to_recover(*records, at(2), at(4)) == {"simulator": None}
 
 
-def struck(*, under_way: int = 1, recovery: float | None = 1.0) -> FaultResult:
+def test_a_venue_that_trades_on_does_not_hide_that_another_is_down() -> None:
+    other = UUID(int=11)
+    orders = [order(created_at=at(2)), order(other, created_at=at(2))]
+    on_testnet = fill("t", venue="binance_testnet").model_copy(update={"order_id": other})
+    booked_there = booked("t", booked_at=at(2.1))
+    venues = ["simulator", "binance_testnet"]
+
+    down = seconds_to_recover(orders, [on_testnet], [booked_there], venues, at(2), at(9))
+    back = seconds_to_recover(
+        orders, [on_testnet, fill()], [booked_there, booked(booked_at=at(8))], venues, at(2), at(9)
+    )
+
+    assert down == {"binance_testnet": 0.1, "simulator": None}
+    assert back == {"binance_testnet": 0.1, "simulator": 6}
+
+
+def struck(*, under_way: int = 1, simulator: float | None = 1.0) -> FaultResult:
     return FaultResult(
-        what="killed it", struck_at=START, orders_under_way=under_way, recovery_seconds=recovery
+        what="killed it",
+        struck_at=START,
+        orders_under_way=under_way,
+        recovery_seconds_by_venue={"binance_testnet": 0.1, "simulator": simulator},
     )
 
 
@@ -338,6 +358,7 @@ def test_a_run_must_strike_mid_order_and_trade_again_after_each_repair() -> None
     assert fault_problems([struck(), struck(under_way=0)]) == []
     assert fault_problems([]) == ["no fault struck"]
     assert "shows nothing" in fault_problems([struck(under_way=0)])[0]
-    assert fault_problems([struck(), struck(recovery=None)]) == [
-        "no Order submitted after the repair was filled and booked: killed it"
+    assert fault_problems([struck(), struck(simulator=None)]) == [
+        "simulator did not recover: no Order submitted there after the repair was filled and "
+        "booked before the round ended: killed it"
     ]

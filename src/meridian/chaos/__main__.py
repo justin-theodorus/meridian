@@ -166,7 +166,10 @@ def _parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--rounds", type=_positive(int), default=3, help="faults per scenario")
     parser.add_argument(
-        "--seconds", type=_positive(float), default=5.0, help="of trading after each round"
+        "--seconds",
+        type=_positive(float),
+        default=5.0,
+        help="of trading in each round after recovery",
     )
     parser.add_argument("--bots", type=_positive(int), default=2, help="per Account")
     parser.add_argument("--orders-per-second", type=_positive(float), default=2.0, help="per Bot")

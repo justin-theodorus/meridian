@@ -180,13 +180,26 @@ def seconds_to_recover(
     orders: Sequence[OrderRecord],
     fills: Sequence[FillRecord],
     booked: Sequence[BookedFill],
+    venues: Collection[str],
     repaired_at: datetime,
-) -> float | None:
-    """Until the first fill of an Order submitted after the repair was booked. None if none was."""
+    round_ended_at: datetime,
+) -> dict[str, float | None]:
+    """For each Venue, until the first fill of an Order submitted there after the repair was booked.
+
+    None if none was before the round ended. One Venue trades on while another is down, so they are
+    never taken together.
+    """
     new = {order.id for order in orders if order.created_at >= repaired_at}
-    names = {fill.venue_fill_id for fill in fills if fill.order_id in new}
-    booked_at = [fill.booked_at for fill in booked if fill.venue_fill_id in names]
-    return (min(booked_at) - repaired_at).total_seconds() if booked_at else None
+    venue_of = {fill.venue_fill_id: fill.venue for fill in fills if fill.order_id in new}
+    first: dict[str, datetime] = {}
+    for fill in booked:
+        venue = venue_of.get(fill.venue_fill_id)
+        if venue is not None and fill.booked_at <= round_ended_at:
+            first[venue] = min(first.get(venue, fill.booked_at), fill.booked_at)
+    return {
+        venue: (first[venue] - repaired_at).total_seconds() if venue in first else None
+        for venue in sorted(venues)
+    }
 
 
 def fault_problems(faults: Sequence[FaultResult]) -> list[str]:
@@ -203,9 +216,10 @@ def fault_problems(faults: Sequence[FaultResult]) -> list[str]:
             else ["no fault struck while an Order was under way, so the run shows nothing"]
         ),
         *(
-            f"no Order submitted after the repair was filled and booked: {fault.what}"
+            f"{venue} did not recover: no Order submitted there after the repair was filled and "
+            f"booked before the round ended: {fault.what}"
             for fault in faults
-            if fault.recovery_seconds is None
+            for venue in fault.unrecovered_venues
         ),
     ]
 
