@@ -147,7 +147,9 @@ def _parser() -> argparse.ArgumentParser:
 
     knee = commands.add_parser("knee", help="find the rate at which p99 order-to-ack is too slow")
     knee.add_argument("--first-rate", type=_positive(float), default=25.0)
-    knee.add_argument("--highest-rate", type=_positive(float), default=2000.0)
+    knee.add_argument(
+        "--highest-rate", type=_positive(float), help="by default as the submit limits allow"
+    )
     knee.add_argument("--seconds", type=_positive(float), default=60.0, help="of each rate")
 
     for command in (provision_, run, knee):

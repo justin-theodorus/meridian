@@ -50,6 +50,8 @@ from meridian.loadtest._traffic import (
 GATEWAY_PORT = 8000
 _READY_TIMEOUT_SECONDS = 60
 _POLL_SECONDS = 1.0
+_SHARE_OF_LIMIT = 0.9
+"""Of what the Bots may submit together, for the highest rate of a search that names none."""
 _LEAD_SECONDS = 0.5
 """Until the first Order is due, so that the schedule is not late from the start."""
 KNEE_PRECISION = 1.1
@@ -84,6 +86,7 @@ class _Session:
     stack: Stack
     bots: Bots
     submit_limit: tuple[int, int]
+    highest_rate: float
 
     @property
     def bot_count(self) -> int:
@@ -107,7 +110,7 @@ async def sustain(plan: Plan, rate: float) -> LoadResult:
     return _result(plan, session, started_at, [step], is_search=False)
 
 
-async def find_knee(plan: Plan, first_rate: float, highest_rate: float) -> LoadResult:
+async def find_knee(plan: Plan, first_rate: float, highest_rate: float | None) -> LoadResult:
     """Double the rate until the stack misses the target, then halve the range it is in."""
     started_at = datetime.now(UTC)
     steps: list[Step] = []
@@ -115,7 +118,7 @@ async def find_knee(plan: Plan, first_rate: float, highest_rate: float) -> LoadR
         rate: float | None = first_rate
         while rate is not None:
             steps.append(await _step(session, rate, is_guarded=False))
-            rate = next_rate(steps, highest_rate)
+            rate = next_rate(steps, session.highest_rate)
     return _result(plan, session, started_at, steps, is_search=True)
 
 
@@ -136,7 +139,8 @@ def next_rate(steps: Sequence[Step], highest_rate: float) -> float | None:
 
 
 @asynccontextmanager
-async def _session(plan: Plan, highest_rate: float) -> AsyncIterator[_Session]:
+async def _session(plan: Plan, highest_rate: float | None) -> AsyncIterator[_Session]:
+    """Connect the Bots, for rates up to `highest_rate` or as high as their submit limits allow."""
     stack, gateway_url = await find_gateway(plan.project, plan.gateway_url)
     account_ids = [account.id for account in plan.accounts]
     venues = await read_venues(stack, account_ids)
@@ -146,7 +150,10 @@ async def _session(plan: Plan, highest_rate: float) -> AsyncIterator[_Session]:
         )
     limit, window_seconds = submit_limit = await read_submit_limit(stack)
     bot_count = len(plan.accounts) - SPARE_ACCOUNTS
-    if highest_rate / bot_count >= limit / window_seconds:
+    allowed_rate = bot_count * limit / window_seconds
+    if highest_rate is None:
+        highest_rate = _SHARE_OF_LIMIT * allowed_rate
+    if highest_rate >= allowed_rate:
         raise LoadTestError(
             f"{bot_count} Bots cannot submit {highest_rate:g} Orders a second within their submit "
             f"limit of {limit} in {window_seconds} s each; provision more Bots or lower the rate"
@@ -154,7 +161,7 @@ async def _session(plan: Plan, highest_rate: float) -> AsyncIterator[_Session]:
     runaway_rate = RUNAWAY_FACTOR * limit / window_seconds
     allow_connections(len(plan.accounts), highest_rate + runaway_rate)
     async with Bots(gateway_url, plan.accounts, plan.instruction, Clock()) as bots:
-        session = _Session(plan, stack, bots, submit_limit)
+        session = _Session(plan, stack, bots, submit_limit, highest_rate)
         await _wait_until_trading(session)
         if await _settle(session) is None:
             raise LoadTestError("the stack is still busy with earlier Orders of these Accounts")
