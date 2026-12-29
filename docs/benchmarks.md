@@ -234,19 +234,19 @@ Bots trade while parts of the system are killed, frozen, restarted or cut off. A
 must exist once, and the books must match the exchange. These runs were on the stack with the real
 Binance feed, one Account on the real Binance testnet and two on the Simulator.
 
-**Result: <!-- chaos.totals -->0 duplicates and 0 differences over 4,580 Orders, 2,834 fills and 30 faults<!-- /chaos.totals -->.**
+**Result: <!-- chaos.totals -->0 duplicates and 0 differences over 4,492 Orders, 2,774 fills and 30 faults<!-- /chaos.totals -->.**
 
 <!-- chaos.compose -->
 
 | Scenario | Faults | Orders | Under way when a fault struck | Fills | Placed or booked twice | Differences | Recovery, median and longest |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| `kill-gateway` | 3 | 254 | 30 | 173 | 0 | 0 | 4.9 s, 5.4 s |
-| `kill-ledger` | 3 | 543 | 30 | 367 | 0 | 0 | 6.9 s, 7.1 s |
-| `kill-simulator` | 3 | 436 | 137 | 213 | 0 | 0 | 3.0 s, 3.4 s |
-| `freeze-simulator` | 3 | 410 | 75 | 278 | 0 | 0 | 3.5 s, 3.9 s |
-| `restart-redpanda` | 3 | 1,731 | 654 | 986 | 0 | 0 | 12.8 s, 12.8 s |
-| `drop-network` | 12 | 876 | 233 | 590 | 0 | 0 | 1.2 s, 7.7 s |
-| `delay-network` | 3 | 330 | 32 | 227 | 0 | 0 | 0.7 s, 1.0 s |
+| `kill-gateway` | 3 | 234 | 24 | 162 | 0 | 0 | 4.6 s, 5.4 s |
+| `kill-ledger` | 3 | 538 | 37 | 365 | 0 | 0 | 6.8 s, 6.8 s |
+| `kill-simulator` | 3 | 407 | 138 | 194 | 0 | 0 | 2.7 s, 2.8 s |
+| `freeze-simulator` | 3 | 401 | 73 | 272 | 0 | 0 | 3.3 s, 3.4 s |
+| `restart-redpanda` | 3 | 1,732 | 670 | 985 | 0 | 0 | 11.6 s, 11.7 s |
+| `drop-network` | 12 | 877 | 236 | 589 | 0 | 0 | 1.2 s, 2.5 s |
+| `delay-network` | 3 | 303 | 39 | 207 | 0 | 0 | 0.5 s, 0.6 s |
 
 Measured on 2026-12-29.
 
@@ -282,19 +282,24 @@ The same check while Kubernetes pods are killed ([#54](https://github.com/justin
 
 | Scenario | Faults | Orders | Under way when a fault struck | Fills | Placed or booked twice | Differences | Recovery, median and longest |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| `kill-gateway` | 3 | 283 | 47 | 193 | 0 | 0 | 10.7 s, 10.7 s |
-| `kill-ledger` | 3 | 563 | 38 | 381 | 0 | 0 | 10.2 s, 10.2 s |
-| `kill-simulator` | 3 | 1,150 | 87 | 732 | 0 | 0 | 31.3 s, 32.1 s |
-| `freeze-simulator` | 3 | 319 | 97 | 220 | 0 | 0 | 10.7 s, 10.7 s |
-| `restart-redpanda` | 3 | 3,210 | 1,300 | 1,814 | 0 | 0 | 14.9 s, 31.0 s |
+| `kill-gateway` | 3 | 305 | 57 | 209 | 0 | 0 | 10.7 s, 10.7 s |
+| `kill-ledger` | 3 | 579 | 41 | 392 | 0 | 0 | 10.1 s, 10.1 s |
+| `kill-simulator` | 3 | 418 | 84 | 230 | 0 | 0 | 4.0 s, 4.3 s |
+| `freeze-simulator` | 3 | 342 | 101 | 235 | 0 | 0 | 10.7 s, 11.7 s |
+| `restart-redpanda` | 3 | 3,393 | 1,388 | 2,026 | 0 | 0 | 30.9 s, 34.8 s |
 
 Measured on 2026-12-29.
 
 <!-- /chaos.kind -->
 
 Here the clock starts when the pod dies, because Kubernetes replaces it by itself, so these times do not
-compare with those above. Most of the 31 seconds after `kill-simulator` is the gateway, which waits that
-long for an answer from the address of the dead pod before it tries again.
+compare with those above.
+
+- **`kill-simulator` took 31.3 seconds before a fix.** The gateway waited that long to connect to the
+  address of the dead pod. It now gives up after 2 seconds and tries again
+  ([#109](https://github.com/justin-theodorus/meridian/pull/109)).
+- **`restart-redpanda` takes either about 12 to 15 seconds or more than 30.** We have not looked into
+  why.
 
 ## Realism
 
