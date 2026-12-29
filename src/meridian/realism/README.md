@@ -4,8 +4,8 @@ Compares what the Binance testnet did with a Bot's Orders with what the Simulato
 Orders under each Queue model. The report explains its numbers and what they cannot show. ADR 0018
 has the reasons behind the comparison.
 
-**No real report has been made yet.** The tests run on a fake testnet, and their numbers say nothing
-about realism.
+The findings of two real runs are in [`docs/realism-report.md`](../../../docs/realism-report.md).
+The tests run on a fake testnet, and their numbers say nothing about realism.
 
 ## Making the real report
 
@@ -102,6 +102,6 @@ the ones at another price than the Order's limit. The table of the run counts ho
 `report.md` is the report and `orders.parquet` has one row per Order. If the gateway is on another
 machine than the Tape, reach it through an SSH tunnel; the API key is sent unencrypted over http.
 
-To publish the result, commit `report.md` as `docs/realism-report.md`, and close issue #53 with its
-answer. Then cancel what is still open, for example with the Account's Kill switch,
-`unset MERIDIAN_API_KEY`, and revoke that key and the one made on the testnet's site.
+To publish the result, add it to `docs/realism-report.md`. Then cancel what is still open, for
+example with the Account's Kill switch, `unset MERIDIAN_API_KEY`, and revoke that key and the one
+made on the testnet's site.
