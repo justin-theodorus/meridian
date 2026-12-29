@@ -278,87 +278,188 @@
       "runs": [
         {
           "scenario": "kill-gateway",
-          "orders": 74,
-          "fills": 53,
-          "orders_under_way": 11,
-          "faults": 1,
-          "recovery_seconds": null,
-          "duplicate_fills": 0,
-          "differences": 0
-        },
-        {
-          "scenario": "kill-gateway",
-          "orders": 176,
-          "fills": 121,
-          "orders_under_way": 32,
+          "orders": 254,
+          "fills": 173,
+          "orders_under_way": 30,
           "faults": 3,
-          "recovery_seconds": null,
+          "recovery_seconds": [
+            4.5,
+            4.9,
+            5.4
+          ],
           "duplicate_fills": 0,
           "differences": 0
         },
         {
           "scenario": "kill-ledger",
-          "orders": 351,
-          "fills": 240,
-          "orders_under_way": 251,
+          "orders": 543,
+          "fills": 367,
+          "orders_under_way": 30,
           "faults": 3,
-          "recovery_seconds": null,
+          "recovery_seconds": [
+            6.9,
+            6.8,
+            7.1
+          ],
           "duplicate_fills": 0,
           "differences": 0
         },
         {
           "scenario": "kill-simulator",
-          "orders": 424,
-          "fills": 198,
-          "orders_under_way": 149,
+          "orders": 436,
+          "fills": 213,
+          "orders_under_way": 137,
           "faults": 3,
-          "recovery_seconds": null,
+          "recovery_seconds": [
+            3.4,
+            3.0,
+            3.0
+          ],
           "duplicate_fills": 0,
           "differences": 0
         },
         {
           "scenario": "freeze-simulator",
-          "orders": 408,
-          "fills": 274,
-          "orders_under_way": 79,
+          "orders": 410,
+          "fills": 278,
+          "orders_under_way": 75,
           "faults": 3,
-          "recovery_seconds": null,
+          "recovery_seconds": [
+            3.4,
+            3.5,
+            3.9
+          ],
           "duplicate_fills": 0,
           "differences": 0
         },
         {
           "scenario": "restart-redpanda",
-          "orders": 1433,
-          "fills": 796,
-          "orders_under_way": 953,
+          "orders": 1731,
+          "fills": 986,
+          "orders_under_way": 654,
           "faults": 3,
-          "recovery_seconds": null,
+          "recovery_seconds": [
+            1.8,
+            12.8,
+            12.8
+          ],
           "duplicate_fills": 0,
           "differences": 0
         },
         {
           "scenario": "drop-network",
-          "orders": 888,
-          "fills": 597,
-          "orders_under_way": 219,
+          "orders": 876,
+          "fills": 590,
+          "orders_under_way": 233,
           "faults": 12,
-          "recovery_seconds": null,
+          "recovery_seconds": [
+            1.3,
+            1.1,
+            7.7,
+            0.6,
+            0.2,
+            1.2,
+            2.4,
+            1.5,
+            0.7,
+            1.2,
+            2.4,
+            1.3
+          ],
           "duplicate_fills": 0,
           "differences": 0
         },
         {
           "scenario": "delay-network",
-          "orders": 252,
-          "fills": 174,
-          "orders_under_way": 34,
+          "orders": 330,
+          "fills": 227,
+          "orders_under_way": 32,
           "faults": 3,
-          "recovery_seconds": null,
+          "recovery_seconds": [
+            0.6,
+            1.0,
+            0.7
+          ],
           "duplicate_fills": 0,
           "differences": 0
         }
       ]
     },
-    "kind": null
+    "kind": {
+      "measured_on": "2026-12-29",
+      "runs": [
+        {
+          "scenario": "kill-gateway",
+          "orders": 283,
+          "fills": 193,
+          "orders_under_way": 47,
+          "faults": 3,
+          "recovery_seconds": [
+            10.7,
+            10.7,
+            10.6
+          ],
+          "duplicate_fills": 0,
+          "differences": 0
+        },
+        {
+          "scenario": "kill-ledger",
+          "orders": 563,
+          "fills": 381,
+          "orders_under_way": 38,
+          "faults": 3,
+          "recovery_seconds": [
+            10.2,
+            10.1,
+            10.2
+          ],
+          "duplicate_fills": 0,
+          "differences": 0
+        },
+        {
+          "scenario": "kill-simulator",
+          "orders": 1150,
+          "fills": 732,
+          "orders_under_way": 87,
+          "faults": 3,
+          "recovery_seconds": [
+            31.3,
+            31.3,
+            32.1
+          ],
+          "duplicate_fills": 0,
+          "differences": 0
+        },
+        {
+          "scenario": "freeze-simulator",
+          "orders": 319,
+          "fills": 220,
+          "orders_under_way": 97,
+          "faults": 3,
+          "recovery_seconds": [
+            10.6,
+            10.7,
+            10.7
+          ],
+          "duplicate_fills": 0,
+          "differences": 0
+        },
+        {
+          "scenario": "restart-redpanda",
+          "orders": 3210,
+          "fills": 1814,
+          "orders_under_way": 1300,
+          "faults": 3,
+          "recovery_seconds": [
+            31.0,
+            14.9,
+            14.5
+          ],
+          "duplicate_fills": 0,
+          "differences": 0
+        }
+      ]
+    }
   },
   "realism": [
     {

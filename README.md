@@ -58,9 +58,9 @@ too. "p99" is the time that 99 of 100 stay under.
 
 | What is claimed | Measured | How it is measured |
 | --- | --- | --- |
-| No Order is placed twice, and the books match the exchange, while parts of the system are killed or cut off | [0 duplicates and 0 differences over 4,006 Orders, 2,453 fills and 31 faults](docs/benchmarks.md#chaos-on-the-stack) | [code](src/meridian/chaos/README.md) |
-| How soon trading goes on after the gateway is killed | [**not measured yet**](docs/benchmarks.md#chaos-on-the-stack) | [code](src/meridian/chaos/README.md) |
-| The same check, with Kubernetes pods killed | [**not measured yet**](docs/benchmarks.md#chaos-on-kubernetes) | [code](src/meridian/chaos/README.md) |
+| No Order is placed twice, and the books match the exchange, while parts of the system are killed or cut off | [0 duplicates and 0 differences over 4,580 Orders, 2,834 fills and 30 faults](docs/benchmarks.md#chaos-on-the-stack) | [code](src/meridian/chaos/README.md) |
+| How soon trading goes on after the gateway is killed | [4.9 s in the median, 5.4 s at most](docs/benchmarks.md#chaos-on-the-stack) | [code](src/meridian/chaos/README.md) |
+| The same check, with Kubernetes pods killed | [0 duplicates and 0 differences over 5,525 Orders, 3,340 fills and 15 faults](docs/benchmarks.md#chaos-on-kubernetes) | [code](src/meridian/chaos/README.md) |
 | An Order is confirmed within 50 ms in 99 of 100 cases, but only at a low rate | [up to 62.5 Orders a second; the goal of 500 was **missed**](docs/benchmarks.md#load-test) | [code](src/meridian/loadtest/README.md) |
 | One Bot cannot reach another's Account, also under load | [2,344 of 2,344 attempts refused](docs/benchmarks.md#load-test) | [code](src/meridian/loadtest/README.md) |
 | The C++ engine replays recorded market data fast | [2.91 million records a second (busy laptop)](docs/benchmarks.md#engine) | [code](cpp/benchmarks/README.md) |
@@ -83,8 +83,6 @@ Still to come:
 - a repeat of every number marked as measured on a busy laptop
 - the recorder's coverage over 7 days
 - a Backtest over those 7 days
-- the time to recover from each fault
-- chaos runs that kill Kubernetes pods
 
 <!-- /claims.pending -->
 

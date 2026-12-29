@@ -159,15 +159,15 @@ much per running day. Nothing deletes either, so an Operator has to.
 
 ### What it survives
 
-Shown by the [chaos runs](benchmarks.md#chaos-on-the-stack) on real market data and the real testnet: <!-- chaos.totals -->0 duplicates and 0 differences over 4,006 Orders, 2,453 fills and 31 faults<!-- /chaos.totals -->.
+Shown by the [chaos runs](benchmarks.md#chaos-on-the-stack) on real market data and the real testnet: <!-- chaos.totals -->0 duplicates and 0 differences over 4,580 Orders, 2,834 fills and 30 faults<!-- /chaos.totals -->.
 
 | What fails | What happens | Runbook |
 | --- | --- | --- |
-| The gateway dies between saving and sending | It asks the exchange before sending again. Trading is back after: <!-- chaos.gateway -->**not measured yet**<!-- /chaos.gateway --> | [kill-gateway](runbooks/kill-gateway.md) |
-| The Ledger dies | Trading goes on and the books catch up, once the bus has given up on the dead one. Time until then: <!-- chaos.ledger -->**not measured yet**<!-- /chaos.ledger --> | [kill-ledger](runbooks/kill-ledger.md) |
+| The gateway dies between saving and sending | It asks the exchange before sending again. Trading is back after: <!-- chaos.gateway -->4.9 s in the median, 5.4 s at most<!-- /chaos.gateway --> | [kill-gateway](runbooks/kill-gateway.md) |
+| The Ledger dies | Trading goes on and the books catch up, once the bus has given up on the dead one. Time until then: <!-- chaos.ledger -->6.9 s in the median, 7.1 s at most<!-- /chaos.ledger --> | [kill-ledger](runbooks/kill-ledger.md) |
 | The Simulator dies | It rebuilds itself from its Tape; the gateway drops the fills it already has | [kill-simulator](runbooks/kill-simulator.md) |
 | The Simulator hangs and the gateway is replaced meanwhile | Submits of the old gateway are refused, however late they arrive | [freeze-simulator](runbooks/freeze-simulator.md) |
-| The bus restarts | Events wait in the gateway's database. Back after: <!-- chaos.redpanda -->**not measured yet**<!-- /chaos.redpanda --> | [restart-redpanda](runbooks/restart-redpanda.md) |
+| The bus restarts | Events wait in the gateway's database. Back after: <!-- chaos.redpanda -->12.8 s in the median, 12.8 s at most<!-- /chaos.redpanda --> | [restart-redpanda](runbooks/restart-redpanda.md) |
 | Connections are cut or slow | Requests are repeated with the same key, and events with the same ID | [drop-network](runbooks/drop-network.md), [delay-network](runbooks/delay-network.md) |
 
 Three more are covered by tests, not by chaos runs: a recorder that dies while writing cuts the torn

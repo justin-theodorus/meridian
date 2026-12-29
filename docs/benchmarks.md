@@ -14,8 +14,6 @@ Still to come:
 - a repeat of every number marked as measured on a busy laptop
 - the recorder's coverage over 7 days
 - a Backtest over those 7 days
-- the time to recover from each fault
-- chaos runs that kill Kubernetes pods
 
 <!-- /claims.pending -->
 
@@ -236,19 +234,19 @@ Bots trade while parts of the system are killed, frozen, restarted or cut off. A
 must exist once, and the books must match the exchange. These runs were on the stack with the real
 Binance feed, one Account on the real Binance testnet and two on the Simulator.
 
-**Result: <!-- chaos.totals -->0 duplicates and 0 differences over 4,006 Orders, 2,453 fills and 31 faults<!-- /chaos.totals -->.**
+**Result: <!-- chaos.totals -->0 duplicates and 0 differences over 4,580 Orders, 2,834 fills and 30 faults<!-- /chaos.totals -->.**
 
 <!-- chaos.compose -->
 
 | Scenario | Faults | Orders | Under way when a fault struck | Fills | Placed or booked twice | Differences | Recovery, median and longest |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| `kill-gateway` | 4 | 250 | 43 | 174 | 0 | 0 | **not measured yet** |
-| `kill-ledger` | 3 | 351 | 251 | 240 | 0 | 0 | **not measured yet** |
-| `kill-simulator` | 3 | 424 | 149 | 198 | 0 | 0 | **not measured yet** |
-| `freeze-simulator` | 3 | 408 | 79 | 274 | 0 | 0 | **not measured yet** |
-| `restart-redpanda` | 3 | 1,433 | 953 | 796 | 0 | 0 | **not measured yet** |
-| `drop-network` | 12 | 888 | 219 | 597 | 0 | 0 | **not measured yet** |
-| `delay-network` | 3 | 252 | 34 | 174 | 0 | 0 | **not measured yet** |
+| `kill-gateway` | 3 | 254 | 30 | 173 | 0 | 0 | 4.9 s, 5.4 s |
+| `kill-ledger` | 3 | 543 | 30 | 367 | 0 | 0 | 6.9 s, 7.1 s |
+| `kill-simulator` | 3 | 436 | 137 | 213 | 0 | 0 | 3.0 s, 3.4 s |
+| `freeze-simulator` | 3 | 410 | 75 | 278 | 0 | 0 | 3.5 s, 3.9 s |
+| `restart-redpanda` | 3 | 1,731 | 654 | 986 | 0 | 0 | 12.8 s, 12.8 s |
+| `drop-network` | 12 | 876 | 233 | 590 | 0 | 0 | 1.2 s, 7.7 s |
+| `delay-network` | 3 | 330 | 32 | 227 | 0 | 0 | 0.7 s, 1.0 s |
 
 Measured on 2026-12-29.
 
@@ -256,13 +254,16 @@ Measured on 2026-12-29.
 
 <!-- chaos.recovery-chart -->
 
-> **Recovery times are not measured yet.** Their chart appears here with them.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="benchmarks/recovery-dark.svg">
+  <img alt="Dot chart of the time to recover" src="benchmarks/recovery-light.svg">
+</picture>
 
 <!-- /chaos.recovery-chart -->
 
-The first runs also timed the recovery, but the harness stopped its clock at the first new fill on any
-Account, even one that the fault did not touch. Those times are not published, and the runs will be
-repeated. The counts of Orders, fills, duplicates and differences do not depend on the clock.
+**Recovery** runs from the start of the repair until a fill of a new Order is booked. The Simulator and
+the testnet are timed apart, and the slower one counts, because one trades on while the other is down.
+On Compose the harness starts a killed service again after 3 seconds, and that wait is not in the time.
 
 - **`restart-redpanda` met two limits.** The Bots send without pauses while a fault lasts, so the
   gateway refused some submits with its limit per Account, and the testnet rejected some Orders with a
@@ -279,9 +280,21 @@ The same check while Kubernetes pods are killed ([#54](https://github.com/justin
 
 <!-- chaos.kind -->
 
-> **Not measured yet.** This section gets its numbers when the run is done.
+| Scenario | Faults | Orders | Under way when a fault struck | Fills | Placed or booked twice | Differences | Recovery, median and longest |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `kill-gateway` | 3 | 283 | 47 | 193 | 0 | 0 | 10.7 s, 10.7 s |
+| `kill-ledger` | 3 | 563 | 38 | 381 | 0 | 0 | 10.2 s, 10.2 s |
+| `kill-simulator` | 3 | 1,150 | 87 | 732 | 0 | 0 | 31.3 s, 32.1 s |
+| `freeze-simulator` | 3 | 319 | 97 | 220 | 0 | 0 | 10.7 s, 10.7 s |
+| `restart-redpanda` | 3 | 3,210 | 1,300 | 1,814 | 0 | 0 | 14.9 s, 31.0 s |
+
+Measured on 2026-12-29.
 
 <!-- /chaos.kind -->
+
+Here the clock starts when the pod dies, because Kubernetes replaces it by itself, so these times do not
+compare with those above. Most of the 31 seconds after `kill-simulator` is the gateway, which waits that
+long for an answer from the address of the dead pod before it tries again.
 
 ## Realism
 
