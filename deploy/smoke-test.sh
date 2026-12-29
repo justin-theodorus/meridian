@@ -34,6 +34,8 @@ fail() { echo "smoke test: $1" >&2; exit 1; }
 field() { python3 -c 'import json, sys; print(json.load(sys.stdin)[sys.argv[1]])' "$1"; }
 
 [ -x dashboard/node_modules/.bin/playwright ] || fail "run npm ci in dashboard/ first"
+docker compose run --rm --no-deps -T --entrypoint promtool prometheus \
+  test rules /etc/prometheus/rules.test.yml || fail "the Prometheus rules are wrong"
 docker compose up --build --detach --wait \
   gateway gateway-relay simulator recorder ledger ledger-api tempo prometheus grafana
 url="http://$(docker compose port gateway 8000)"

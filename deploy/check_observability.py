@@ -25,6 +25,7 @@ SCRAPED = {
     *("gateway", "gateway-relay", "ledger", "ledger-api", "simulator", "recorder"),
     *("redpanda", "tempo", "prometheus"),
 }
+PROMETHEUS_BOARDS = ("services", "slos", "recorder")
 MEASURED = (
     'meridian_order_to_ack_seconds_count{venue="simulator"}',
     'meridian_outbox_publish_delay_seconds_count{topic="fills"}',
@@ -146,7 +147,7 @@ def check_stack(grafana: Grafana, order_id: str) -> None:
     def has_data(expression: str) -> bool:
         return bool(grafana.query(expression))
 
-    for panel in (*boards["services"]["panels"], *boards["recorder"]["panels"]):
+    for panel in (panel for name in PROMETHEUS_BOARDS for panel in boards[name]["panels"]):
         for target in panel["targets"]:
             expression = target["expr"].replace("$__rate_interval", "1m")
             wait_until(
