@@ -513,7 +513,11 @@ class _Handler(BaseHTTPRequestHandler):
 
 
 def _run_until_killed(port: int, websocket_port: int) -> None:
-    with FakeBinance(host="0.0.0.0", port=port, websocket_port=websocket_port) as binance:
+    # Never the IDs of an earlier process, whose fills the gateway would take for these.
+    first_id = time.time_ns() // 1_000_000
+    with FakeBinance(
+        host="0.0.0.0", port=port, websocket_port=websocket_port, first_id=first_id
+    ) as binance:
         binance.settles_fills = True
         binance.hold(BTC="1000", USDT="100000000")
         Event().wait()

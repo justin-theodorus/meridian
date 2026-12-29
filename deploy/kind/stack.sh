@@ -116,7 +116,8 @@ load_images() {
   local image id loaded=()
   for image in "${images[@]}"; do
     # One after another, because each compiles the engine and a small machine lacks memory for three.
-    docker build --file "$root/deploy/$image.Dockerfile" --tag "meridian-$image:kind" "$root"
+    # Without provenance, which holds the time and would make every build another image.
+    docker build --provenance=false --file "$root/deploy/$image.Dockerfile" --tag "meridian-$image:kind" "$root"
     id=$(docker image inspect --format '{{.Id}}' "meridian-$image:kind")
     id=${id#sha256:}
     docker tag "meridian-$image:kind" "meridian-$image:${id:0:12}"
