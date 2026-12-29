@@ -1,0 +1,136 @@
+# Tests of rules.yml, which smoke-test.sh runs. With an .env:
+#   docker compose run --rm --no-deps --entrypoint promtool prometheus \
+#     test rules /etc/prometheus/rules.test.yml
+rule_files: [rules.yml]
+evaluation_interval: 15s
+fuzzy_compare: true
+group_eval_order: [consumer-lag, slo]
+
+tests:
+  - name: the first failed request after a start uses budget, although its series is new
+    interval: 15s
+    input_series:
+      - series: 'up{job="gateway", instance="gateway:9464"}'
+        values: "1x40"
+      - series: 'http_server_request_duration_seconds_count{job="gateway", method="GET", route="/a", status="200"}'
+        values: "0+10x40"
+      - series: 'http_server_request_duration_seconds_count{job="gateway", method="GET", route="/a", status="503"}'
+        values: "_x20 1x20"
+    promql_expr_test:
+      - expr: round(meridian:slo_error_ratio:14d{slo="gateway-requests"} * 401)
+        eval_time: 10m
+        exp_samples: [{ labels: '{service="gateway", slo="gateway-requests"}', value: 1 }]
+      # 1 of 401 failed where 0.4 may.
+      - expr: round(meridian:slo_budget_left:ratio{slo="gateway-requests"}, 0.01)
+        eval_time: 10m
+        exp_samples: [{ labels: '{service="gateway", slo="gateway-requests"}', value: -1.49 }]
+
+  - name: the first request of a fresh stack counts
+    interval: 15s
+    input_series:
+      - series: 'up{job="ledger-api", instance="ledger-api:9464"}'
+        values: "1x40"
+      - series: 'http_server_request_duration_seconds_count{job="ledger-api", method="GET", route="/a", status="500"}'
+        values: "_x20 1x20"
+    promql_expr_test:
+      - expr: meridian:slo_error_ratio:1h{slo="ledger-reads"}
+        eval_time: 10m
+        exp_samples:
+          - { labels: 'meridian:slo_error_ratio:1h{service="ledger", slo="ledger-reads"}', value: 1 }
+
+  - name: a restart of the service gives no budget back
+    interval: 15s
+    input_series:
+      - series: 'meridian_order_sends_total{job="gateway", venue="simulator", outcome="accepted"}'
+        values: "0+10x20 _ _ 0+10x20"
+      - series: 'meridian_order_sends_total{job="gateway", venue="simulator", outcome="unknown"}'
+        values: "0x10 4x10 _ _ 0x20"
+    promql_expr_test:
+      - expr: round(meridian:slo_error_ratio:14d{slo="gateway-answers"} * 404)
+        eval_time: 10m30s
+        exp_samples: [{ labels: '{service="gateway", slo="gateway-answers"}', value: 4 }]
+
+  - name: Orders over 50 ms at the Simulator use budget, and those at the testnet are left out
+    interval: 15s
+    input_series:
+      - series: 'meridian_order_to_ack_seconds_bucket{job="gateway", venue="simulator", le="0.05"}'
+        values: "0+99x40"
+      - series: 'meridian_order_to_ack_seconds_count{job="gateway", venue="simulator"}'
+        values: "0+100x40"
+      - series: 'meridian_order_to_ack_seconds_bucket{job="gateway", venue="binance_testnet", le="0.05"}'
+        values: "0x40"
+      - series: 'meridian_order_to_ack_seconds_count{job="gateway", venue="binance_testnet"}'
+        values: "0+100x40"
+    promql_expr_test:
+      - expr: round(meridian:slo_error_ratio:14d{slo="gateway-latency"}, 0.0001)
+        eval_time: 10m
+        exp_samples: [{ labels: '{service="gateway", slo="gateway-latency"}', value: 0.01 }]
+      - expr: abs(round(meridian:slo_budget_left:ratio{slo="gateway-latency"}, 0.001))
+        eval_time: 10m
+        exp_samples: [{ labels: '{service="gateway", slo="gateway-latency"}', value: 0 }]
+
+  - name: time in which nothing is scraped does not count
+    interval: 15s
+    input_series:
+      - series: 'up{job="gateway", instance="gateway:9464"}'
+        values: "1x18 0 stale _x200 1x20"
+    promql_expr_test:
+      - expr: count_over_time(meridian:slo_failing:bool{slo="gateway-availability"}[14d])
+        eval_time: 60m15s
+        exp_samples: [{ labels: '{service="gateway", slo="gateway-availability"}', value: 41 }]
+      - expr: round(meridian:slo_error_ratio:14d{slo="gateway-availability"} * 41, 0.001)
+        eval_time: 60m15s
+        exp_samples: [{ labels: '{service="gateway", slo="gateway-availability"}', value: 1 }]
+
+  - name: an event that waits for more than a minute fails the booking, also without new events
+    interval: 15s
+    input_series:
+      - series: 'redpanda_kafka_max_offset{redpanda_namespace="kafka", redpanda_topic="fills", redpanda_partition="0"}'
+        values: "5x20 6x20"
+      - series: 'redpanda_kafka_consumer_group_committed_offset{redpanda_group="ledger", redpanda_topic="fills", redpanda_partition="0"}'
+        values: "5x32 6x8"
+    promql_expr_test:
+      # The event arrives at 5m15s and is booked at 8m15s.
+      - expr: meridian:slo_failing:bool{slo="ledger-booking"}
+        eval_time: 6m
+        exp_samples:
+          - { labels: 'meridian:slo_failing:bool{service="ledger", slo="ledger-booking"}', value: 0 }
+      - expr: meridian:slo_failing:bool{slo="ledger-booking"}
+        eval_time: 6m15s
+        exp_samples:
+          - { labels: 'meridian:slo_failing:bool{service="ledger", slo="ledger-booking"}', value: 1 }
+      - expr: meridian:slo_failing:bool{slo="ledger-booking"}
+        eval_time: 8m15s
+        exp_samples:
+          - { labels: 'meridian:slo_failing:bool{service="ledger", slo="ledger-booking"}', value: 0 }
+
+  - name: an event that waits on one partition fails the booking, however busy another one is
+    interval: 15s
+    input_series:
+      - series: 'redpanda_kafka_max_offset{redpanda_namespace="kafka", redpanda_topic="fills", redpanda_partition="0"}'
+        values: "1x40"
+      - series: 'redpanda_kafka_max_offset{redpanda_namespace="kafka", redpanda_topic="fills", redpanda_partition="1"}'
+        values: "0+100x40"
+      - series: 'redpanda_kafka_consumer_group_committed_offset{redpanda_group="ledger", redpanda_topic="fills", redpanda_partition="1"}'
+        values: "0+100x40"
+    promql_expr_test:
+      - expr: meridian:slo_failing:bool{slo="ledger-booking"}
+        eval_time: 10m
+        exp_samples:
+          - { labels: 'meridian:slo_failing:bool{service="ledger", slo="ledger-booking"}', value: 1 }
+
+  - name: a Ledger that keeps up with a steady flow does not fail, whatever its lag
+    interval: 15s
+    input_series:
+      - series: 'redpanda_kafka_max_offset{redpanda_namespace="kafka", redpanda_topic="fills", redpanda_partition="0"}'
+        values: "0+7500x40"
+      - series: 'redpanda_kafka_consumer_group_committed_offset{redpanda_group="ledger", redpanda_topic="fills", redpanda_partition="0"}'
+        values: "0 0 0+7500x38"
+    promql_expr_test:
+      - expr: meridian:consumer_lag:events
+        eval_time: 10m
+        exp_samples:
+          - { labels: 'meridian:consumer_lag:events{consumer="ledger", topic="fills"}', value: 15000 }
+      - expr: max_over_time(meridian:slo_failing:bool{slo="ledger-booking"}[10m])
+        eval_time: 10m
+        exp_samples: [{ labels: '{service="ledger", slo="ledger-booking"}', value: 0 }]

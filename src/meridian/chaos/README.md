@@ -14,6 +14,8 @@ all of them and exits with 1 if any check failed.
 | `drop-network` | loses everything that travels one way, for 5 seconds, on one connection after another; odd rounds lose the answers, even ones the requests |
 | `delay-network` | adds about 50 ms each way to every connection for 15 seconds |
 
+`docs/runbooks/` has a runbook for each: how to detect the fault, what it does and how to recover.
+
 The last two need Toxiproxy in the stack (`deploy/chaos.compose.yaml`). It is never between the
 gateway and the Simulator; ADR 0021 says why.
 

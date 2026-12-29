@@ -12,3 +12,104 @@ groups:
             sum(redpanda_kafka_consumer_group_committed_offset{redpanda_group="ledger", redpanda_topic="fills"})
             or sum(clamp_min(redpanda_kafka_max_offset{redpanda_namespace="kafka", redpanda_topic="fills"}, 0)) * 0
           )
+
+  # docs/slos.md explains the objectives, and why a window of 14 days: Prometheus keeps 15.
+  # Every rule names its SLO in the label `slo`.
+  - name: slo
+    interval: 15s
+    rules:
+      - record: meridian:slo_objective:ratio
+        labels: { slo: gateway-availability, service: gateway }
+        expr: vector(0.995)
+      - record: meridian:slo_objective:ratio
+        labels: { slo: gateway-requests, service: gateway }
+        expr: vector(0.999)
+      - record: meridian:slo_objective:ratio
+        labels: { slo: gateway-latency, service: gateway }
+        expr: vector(0.99)
+      - record: meridian:slo_objective:ratio
+        labels: { slo: gateway-answers, service: gateway }
+        expr: vector(0.999)
+      - record: meridian:slo_objective:ratio
+        labels: { slo: gateway-publishing, service: gateway }
+        expr: vector(0.99)
+      - record: meridian:slo_objective:ratio
+        labels: { slo: ledger-booking, service: ledger }
+        expr: vector(0.995)
+      - record: meridian:slo_objective:ratio
+        labels: { slo: ledger-reads, service: ledger }
+        expr: vector(0.999)
+
+      # SLOs that count events. Each sum is over one process, so it falls only when that restarts,
+      # which `increase` allows for. A series such as the first 503 begins at 1, and `increase` would
+      # miss it, so the sum is 0 while the service is up without one.
+      - record: meridian:slo_events_total
+        labels: { slo: gateway-requests, service: gateway }
+        expr: |
+          sum(http_server_request_duration_seconds_count{job="gateway"})
+          or (max(up{job="gateway"}) == 1) * 0
+      - record: meridian:slo_failed_events_total
+        labels: { slo: gateway-requests, service: gateway }
+        expr: |
+          sum(http_server_request_duration_seconds_count{job="gateway", status=~"5.."})
+          or (max(up{job="gateway"}) == 1) * 0
+      - record: meridian:slo_events_total
+        labels: { slo: gateway-latency, service: gateway }
+        expr: sum(meridian_order_to_ack_seconds_count{job="gateway", venue="simulator"})
+      - record: meridian:slo_failed_events_total
+        labels: { slo: gateway-latency, service: gateway }
+        expr: |
+          sum(meridian_order_to_ack_seconds_count{job="gateway", venue="simulator"})
+          - sum(meridian_order_to_ack_seconds_bucket{job="gateway", venue="simulator", le="0.05"})
+      - record: meridian:slo_events_total
+        labels: { slo: gateway-answers, service: gateway }
+        expr: sum(meridian_order_sends_total{job="gateway"})
+      - record: meridian:slo_failed_events_total
+        labels: { slo: gateway-answers, service: gateway }
+        expr: sum(meridian_order_sends_total{job="gateway", outcome="unknown"})
+      - record: meridian:slo_events_total
+        labels: { slo: gateway-publishing, service: gateway }
+        expr: sum(meridian_outbox_publish_delay_seconds_count{job="gateway-relay", topic="fills"})
+      - record: meridian:slo_failed_events_total
+        labels: { slo: gateway-publishing, service: gateway }
+        expr: |
+          sum(meridian_outbox_publish_delay_seconds_count{job="gateway-relay", topic="fills"})
+          - sum(meridian_outbox_publish_delay_seconds_bucket{job="gateway-relay", topic="fills", le="1.0"})
+      - record: meridian:slo_events_total
+        labels: { slo: ledger-reads, service: ledger }
+        expr: |
+          sum(http_server_request_duration_seconds_count{job="ledger-api"})
+          or (max(up{job="ledger-api"}) == 1) * 0
+      - record: meridian:slo_failed_events_total
+        labels: { slo: ledger-reads, service: ledger }
+        expr: |
+          sum(http_server_request_duration_seconds_count{job="ledger-api", status=~"5.."})
+          or (max(up{job="ledger-api"}) == 1) * 0
+
+      # SLOs that count time: 1 while the service fails.
+      - record: meridian:slo_failing:bool
+        labels: { slo: gateway-availability, service: gateway }
+        expr: max(up{job="gateway"}) == bool 0
+      # Some partition has an event of a minute ago that the Ledger has not committed yet.
+      - record: meridian:slo_failing:bool
+        labels: { slo: ledger-booking, service: ledger }
+        expr: |
+          max(
+            sum by (redpanda_partition) (redpanda_kafka_max_offset{redpanda_namespace="kafka", redpanda_topic="fills"} offset 1m)
+            > bool (
+              sum by (redpanda_partition) (clamp_min(redpanda_kafka_consumer_group_committed_offset{redpanda_group="ledger", redpanda_topic="fills"}, 0))
+              or sum by (redpanda_partition) (redpanda_kafka_max_offset{redpanda_namespace="kafka", redpanda_topic="fills"}) * 0
+            )
+          )
+
+      - record: meridian:slo_error_ratio:14d
+        expr: |
+          increase(meridian:slo_failed_events_total[14d]) / (increase(meridian:slo_events_total[14d]) > 0)
+          or avg_over_time(meridian:slo_failing:bool[14d])
+      - record: meridian:slo_error_ratio:1h
+        expr: |
+          increase(meridian:slo_failed_events_total[1h]) / (increase(meridian:slo_events_total[1h]) > 0)
+          or avg_over_time(meridian:slo_failing:bool[1h])
+      # 1 is all of it. Below 0 the SLO is missed.
+      - record: meridian:slo_budget_left:ratio
+        expr: 1 - meridian:slo_error_ratio:14d / (1 - meridian:slo_objective:ratio)
