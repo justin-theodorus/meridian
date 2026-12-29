@@ -37,7 +37,7 @@ from meridian.loadtest._records import (
     read_submit_limit,
     read_venues,
 )
-from meridian.loadtest._results import LoadResult, Step, Verdict, judge, knee_of
+from meridian.loadtest._results import LimitCheck, LoadResult, Step, Verdict, judge, knee_of
 from meridian.loadtest._traffic import (
     Bots,
     Clock,
@@ -172,100 +172,121 @@ async def _session(plan: Plan, highest_rate: float | None) -> AsyncIterator[_Ses
         yield session
 
 
+@dataclass(frozen=True, slots=True)
+class _Usage:
+    """Counters that only grow, read before and after a step."""
+
+    acks: dict[float, float]
+    """The gateway's own histogram."""
+    cpu_seconds: dict[str, float]
+
+
+@dataclass(frozen=True, slots=True)
+class _Load:
+    """Everything a step sent, once all of it is answered."""
+
+    submits: list[Submit]
+    runaway: list[Submit]
+    prober: Prober | None
+
+
 async def _step(session: _Session, rate: float, *, is_guarded: bool) -> Step:
     plan, stack, bots = session.plan, session.stack, session.bots
     logger.info("%g Orders per second for %g s", rate, plan.seconds)
-    key_prefix = f"load-{uuid4().hex[:12]}"
     since = await read_database_time(stack)
-    acks_before = await read_ack_counts(stack)
-    cpu_before, own_cpu_before = await read_cpu_seconds(stack), time.process_time()
+    before = _Usage(await read_ack_counts(stack), await _cpu_seconds(stack))
     began = time.monotonic()
-
-    seconds = plan.warm_up_seconds + plan.seconds
     start_at = bots.clock.now() + _LEAD_SECONDS
-    submits, runaway, prober = await _put_load(
-        session, rate, start_at, seconds, key_prefix, is_guarded=is_guarded
-    )
-
+    load = await _put_load(session, rate, start_at, is_guarded=is_guarded)
     elapsed = time.monotonic() - began
-    own_cpu = time.process_time() - own_cpu_before
-    cpu_after = await read_cpu_seconds(stack)
+    # Before settling, which is not the load, while the histogram needs the last acks.
+    cpu_seconds = await _cpu_seconds(stack)
     settled_after = await _settle(session)
-    acks_after = await read_ack_counts(stack)
-    orders = {
-        order.idempotency_key: order
-        for order in await read_orders(stack, session.account_ids, since)
-    }
+    after = _Usage(await read_ack_counts(stack), cpu_seconds)
+    saved = await read_orders(stack, session.account_ids, since)
 
-    measured_from = start_at + plan.warm_up_seconds
-    measured = [each for each in submits if each.due_at >= measured_from]
-    offset = clock_offset(submits)
-    acknowledged = acknowledged_at(measured, orders, offset)
-    until = measured_from + plan.seconds
-    # Those of the warm-up count here, as those of the last moments do not.
-    acks = acknowledged_at(submits, orders, offset)
-    bot_ids = {account.id for account in plan.accounts[: session.bot_count]}
-    problems = order_problems([*submits, *runaway], orders, bot_ids)
+    orders = {order.idempotency_key: order for order in saved}
+    step = _measured(plan, rate, start_at + plan.warm_up_seconds, load.submits, orders)
+    limit, problems = _check(session, load, orders)
     if settled_after is None:
         problems.append(f"the stack did not settle in {plan.settle_timeout_seconds:g} s")
-    step = Step(
-        orders_per_second=rate,
-        seconds=plan.seconds,
-        warm_up_seconds=plan.warm_up_seconds,
-        due=len(measured),
-        acks_per_second=round(sum(measured_from <= ack < until for ack in acks) / plan.seconds, 1),
-        order_to_ack=spread(_since([each.due_at for each in measured], acknowledged)),
-        order_to_ack_from_send=spread(
-            _since([each.sent_at or each.due_at for each in measured], acknowledged)
-        ),
-        order_to_answer=spread([_answer_seconds(each) for each in measured]),
-        gateway_p99_at_most_ms=gateway_p99_at_most_ms(acks_before, acks_after),
-        send_delay=spread([(each.sent_at or each.due_at) - each.due_at for each in measured]),
-        failures=failures(measured),
-        resent=sum(each.is_resent for each in measured),
-        orders_by_status=_by_status(measured, orders),
-        clock_offset=offset,
-        cpus_used={
-            **{name: round((cpu_after[name] - cpu_before[name]) / elapsed, 2) for name in SERVICES},
-            "generator": round(own_cpu / elapsed, 2),
-        },
-        settled_after_seconds=settled_after,
-        windows=windows(measured, acknowledged, measured_from, plan.seconds),
-        problems=problems,
-    )
-    if prober is None:
-        return step
-    spare_id = plan.accounts[-1].id
-    limit, limit_problems = check_limit(
-        runaway,
-        [order for order in orders.values() if order.account_id == spare_id],
-        *session.submit_limit,
-    )
     return step.model_copy(
         update={
+            "gateway_p99_at_most_ms": gateway_p99_at_most_ms(before.acks, after.acks),
+            "cpus_used": {
+                name: round((seconds - before.cpu_seconds[name]) / elapsed, 2)
+                for name, seconds in after.cpu_seconds.items()
+            },
+            "settled_after_seconds": settled_after,
             "limit": limit,
-            "isolation": prober.result(),
-            "problems": [*problems, *limit_problems, *prober.problems()],
+            "isolation": None if load.prober is None else load.prober.result(),
+            "problems": problems,
         }
     )
 
 
-async def _put_load(
-    session: _Session,
+async def _cpu_seconds(stack: Stack) -> dict[str, float]:
+    return {**await read_cpu_seconds(stack), "generator": time.process_time()}
+
+
+def _measured(
+    plan: Plan,
     rate: float,
     start_at: float,
-    seconds: float,
-    key_prefix: str,
-    *,
-    is_guarded: bool,
-) -> tuple[list[Submit], list[Submit], Prober | None]:
-    """Return the Bots' submits, those of the runaway one and the probes, once all are answered."""
+    submits: Sequence[Submit],
+    orders: Mapping[str, SavedOrder],
+) -> Step:
+    """The latencies of what was due from `start_at` on, which is after the warm-up."""
+    offset = clock_offset(submits)
+    measured = [each for each in submits if each.due_at >= start_at]
+    acknowledged = acknowledged_at(measured, orders, offset)
+    # Those of the warm-up count here, as those of the last moments do not.
+    acks = sum(
+        start_at <= ack < start_at + plan.seconds
+        for ack in acknowledged_at(submits, orders, offset)
+    )
+    due = [each.due_at for each in measured]
+    sent = [each.sent_at or each.due_at for each in measured]
+    return Step(
+        orders_per_second=rate,
+        seconds=plan.seconds,
+        warm_up_seconds=plan.warm_up_seconds,
+        due=len(measured),
+        acks_per_second=round(acks / plan.seconds, 1),
+        order_to_ack=spread(_since(due, acknowledged)),
+        order_to_ack_from_send=spread(_since(sent, acknowledged)),
+        order_to_answer=spread([_answer_seconds(each) for each in measured]),
+        send_delay=spread(_since(due, sent)),
+        failures=failures(measured),
+        resent=sum(each.is_resent for each in measured),
+        orders_by_status=_by_status(measured, orders),
+        clock_offset=offset,
+        windows=windows(measured, acknowledged, start_at, plan.seconds),
+    )
+
+
+def _check(
+    session: _Session, load: _Load, orders: Mapping[str, SavedOrder]
+) -> tuple[LimitCheck | None, list[str]]:
+    accounts = session.plan.accounts
+    bot_ids = {account.id for account in accounts[: session.bot_count]}
+    problems = order_problems([*load.submits, *load.runaway], orders, bot_ids)
+    if load.prober is None:
+        return None, problems
+    of_runaway = [order for order in orders.values() if order.account_id == accounts[-1].id]
+    limit, limit_problems = check_limit(load.runaway, of_runaway, *session.submit_limit)
+    return limit, [*problems, *limit_problems, *load.prober.problems()]
+
+
+async def _put_load(session: _Session, rate: float, start_at: float, *, is_guarded: bool) -> _Load:
     bots = session.bots
+    seconds = session.plan.warm_up_seconds + session.plan.seconds
+    key_prefix = f"load-{uuid4().hex[:12]}"
     load = bots.submit_on_schedule(
         range(session.bot_count), rate, start_at, seconds, f"{key_prefix}-bot"
     )
     if not is_guarded:
-        return await load, [], None
+        return _Load(await load, [], None)
     limit, window_seconds = session.submit_limit
     spare = range(session.bot_count, session.bot_count + 1)
     prober = Prober(bots, f"{key_prefix}-probe")
@@ -287,7 +308,7 @@ async def _put_load(
         probing.cancel()
         with suppress(asyncio.CancelledError):
             await probing
-    return submits, runaway, prober
+    return _Load(submits, runaway, prober)
 
 
 async def _wait_until_trading(session: _Session) -> None:
@@ -320,16 +341,23 @@ async def _settle(session: _Session) -> float | None:
     """Wait until every Order has ended and every fill is booked. None if that takes too long.
 
     An Order whose send got no answer stays open until its cancel, so those that are stuck are
-    canceled.
+    canceled. Two looks must find nothing new, because submits that their Bots gave up on can still
+    wait inside the gateway, where no database shows them.
     """
     plan, stack, bots = session.plan, session.stack, session.bots
     bot_of = {account.id: number for number, account in enumerate(plan.accounts)}
     began = time.monotonic()
     seen: dict[UUID, UUID] = {}
+    quiet: tuple[int, float] | None = None
+    """The number of Orders when nothing was left to do, and since when."""
     while (waited := time.monotonic() - began) < plan.settle_timeout_seconds:
         backlog = await read_backlog(stack, session.account_ids)
-        if backlog.is_empty:
-            return round(waited, 1)
+        if not backlog.is_empty:
+            quiet = None
+        elif quiet is not None and quiet[0] == backlog.orders:
+            return round(quiet[1], 1)
+        else:
+            quiet = (backlog.orders, waited)
         stuck = backlog.oldest_open.items() & seen.items()
         for order_id, account_id in stuck:
             await cancel(bots.client(bot_of[account_id]), account_id, order_id)

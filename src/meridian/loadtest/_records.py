@@ -27,6 +27,7 @@ WITH open_orders AS (
   WHERE account_id = ANY(:'accounts'::uuid[])
     AND status NOT IN ('FILLED', 'CANCELED', 'EXPIRED', 'REJECTED'))
 SELECT json_build_object(
+  'orders', (SELECT count(*) FROM orders WHERE account_id = ANY(:'accounts'::uuid[])),
   'open', (SELECT count(*) FROM open_orders),
   'oldest_open', (SELECT coalesce(json_agg(json_build_array(id, account_id)), '[]') FROM (
     SELECT id, account_id FROM open_orders ORDER BY created_at, id LIMIT {_OPEN_ORDERS_SHOWN}) o),
@@ -65,6 +66,8 @@ class SavedOrder:
 class Backlog:
     """What the stack still has to do for the Accounts."""
 
+    orders: int
+    """All that were ever saved, ended ones too."""
     open_orders: int
     oldest_open: dict[UUID, UUID]
     """The first of them, each with its Account."""
@@ -101,6 +104,7 @@ async def read_backlog(stack: Stack, account_ids: Collection[UUID]) -> Backlog:
     gateway = json.loads(await query(stack, "gateway", _GATEWAY_BACKLOG_SQL, account_ids))
     booked = int(await query(stack, "ledger", _LEDGER_FILLS_SQL, account_ids))
     return Backlog(
+        orders=gateway["orders"],
         open_orders=gateway["open"],
         oldest_open={UUID(order): UUID(account) for order, account in gateway["oldest_open"]},
         unpublished=gateway["unpublished"],

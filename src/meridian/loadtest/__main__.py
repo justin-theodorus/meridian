@@ -22,6 +22,7 @@ from meridian.loadtest._accounts import (
     AccountsFileError,
     load_accounts,
     provision,
+    refuse_tracked_path,
 )
 from meridian.loadtest._results import REPORT_FILE, LoadResult, save_result, summarize
 from meridian.loadtest._run import LoadTestError, Plan, find_gateway, find_knee, sustain
@@ -35,6 +36,7 @@ logger = logging.getLogger(__name__)
 
 
 async def _provision(options: argparse.Namespace, gateway_url: str | None) -> None:
+    refuse_tracked_path(options.accounts)
     password = required_env(_PASSWORD)
     if gateway_url is None:
         _, gateway_url = await find_gateway(options.project, None)
@@ -94,6 +96,9 @@ def main(arguments: Sequence[str] | None = None) -> int:
     try:
         url = os.environ.get("MERIDIAN_GATEWAY_URL")
         gateway_url = None if url is None else require_http_url(url)
+        # httpx puts the address into its errors.
+        if gateway_url is not None and "@" in gateway_url:
+            raise ValueError("MERIDIAN_GATEWAY_URL must hold no username or password")
         if options.command == "provision":
             asyncio.run(_provision(options, gateway_url))
             return 0

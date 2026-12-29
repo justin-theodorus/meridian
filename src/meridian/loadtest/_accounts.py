@@ -6,6 +6,7 @@ Every Account is routed to the Simulator, so nothing here can reach the testnet.
 import asyncio
 import os
 import stat
+import subprocess
 from collections.abc import Sequence
 from pathlib import Path
 from uuid import UUID
@@ -66,6 +67,23 @@ def save_accounts(path: Path, accounts: Sequence[BotAccount]) -> None:
     partial.replace(path)
 
 
+def refuse_tracked_path(path: Path) -> None:
+    """Raise if the file would be in a Git repository that does not ignore it."""
+    path = path.absolute()
+    directory = next(parent for parent in path.parents if parent.is_dir())
+    try:
+        check = subprocess.run(
+            ["git", "-C", str(directory), "check-ignore", "--quiet", str(path)],
+            capture_output=True,
+            check=False,
+        )
+    except FileNotFoundError:
+        return
+    # 0 is ignored, 128 outside of any repository.
+    if check.returncode == 1:
+        raise AccountsFileError(f"git does not ignore {path}, which would hold API keys")
+
+
 async def provision(
     gateway_url: str, username: str, password: str, bots: int, path: Path
 ) -> list[BotAccount]:
@@ -108,7 +126,10 @@ async def _create_account(http: httpx.AsyncClient) -> UUID:
 
 
 async def _sign_in(gateway_url: str, username: str, password: str) -> httpx.AsyncClient:
-    async with httpx.AsyncClient(base_url=gateway_url, timeout=_TIMEOUT_SECONDS) as http:
+    # Never through a proxy from the environment, which would see the password and every key.
+    async with httpx.AsyncClient(
+        base_url=gateway_url, timeout=_TIMEOUT_SECONDS, trust_env=False
+    ) as http:
         response = await http.post(
             "/v1/sessions", json={"username": username, "password": password}
         )
@@ -118,5 +139,8 @@ async def _sign_in(gateway_url: str, username: str, password: str) -> httpx.Asyn
     # As a plain header, because a cookie jar keeps a Secure cookie from http, also to this machine.
     cookies = "; ".join(f"{name}={value}" for name, value in response.cookies.items())
     return httpx.AsyncClient(
-        base_url=gateway_url, headers={"Cookie": cookies}, timeout=_TIMEOUT_SECONDS
+        base_url=gateway_url,
+        headers={"Cookie": cookies},
+        timeout=_TIMEOUT_SECONDS,
+        trust_env=False,
     )

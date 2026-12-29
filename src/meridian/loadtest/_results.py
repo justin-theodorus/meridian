@@ -75,7 +75,7 @@ class Step(BaseModel):
     order_to_ack_from_send: Spread
     """The same without what the generator sent too late."""
     order_to_answer: Spread
-    gateway_p99_at_most_ms: float | None
+    gateway_p99_at_most_ms: float | None = None
     """By the gateway's own histogram, from the arrival of the submit, warm-up included.
     None if it is beyond the last bucket, or if there were no acks."""
     send_delay: Spread
@@ -84,14 +84,14 @@ class Step(BaseModel):
     resent: int
     orders_by_status: dict[str, int]
     clock_offset: ClockOffset
-    cpus_used: dict[str, float]
+    cpus_used: dict[str, float] = {}
     """By each service and the generator, as a number of CPUs."""
-    settled_after_seconds: float | None
+    settled_after_seconds: float | None = None
     """From the last answer until every Order had ended and every fill was booked."""
     windows: list[Window]
     limit: LimitCheck | None = None
     isolation: IsolationCheck | None = None
-    problems: list[str]
+    problems: list[str] = []
     """Whatever is wrong however fast it was, such as an Order that was lost."""
 
     @property

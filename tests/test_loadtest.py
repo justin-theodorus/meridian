@@ -3,6 +3,7 @@
 import asyncio
 import json
 import math
+import subprocess
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
@@ -18,6 +19,7 @@ from meridian.loadtest._accounts import (
     AccountsFileError,
     BotAccount,
     load_accounts,
+    refuse_tracked_path,
     save_accounts,
 )
 from meridian.loadtest._guards import Prober, check_limit, order_problems
@@ -464,6 +466,27 @@ def test_a_file_that_others_can_read_or_that_is_damaged_is_refused(tmp_path: Pat
     assert "alice-key" not in str(refused.value)
     with pytest.raises(AccountsFileError, match="provision"):
         load_accounts(tmp_path / "other.json")
+
+
+def test_keys_are_never_put_where_git_would_take_them(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    subprocess.run(["git", "init", "--quiet", str(tmp_path)], check=True)
+    (tmp_path / ".gitignore").write_text("/data/*\n")
+    monkeypatch.chdir(tmp_path)
+
+    refuse_tracked_path(Path("data/loadtest/accounts.json"))
+    assert main(["provision", "--project", "p", "--accounts", "src/data/accounts.json"]) == 1
+    assert "git does not ignore" in capsys.readouterr().err
+
+
+def test_a_password_in_the_gateways_address_is_refused_and_not_shown(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("MERIDIAN_GATEWAY_URL", "https://user:hunter2@gateway.test")
+
+    assert main(["provision", "--project", "p"]) == 1
+    assert "hunter2" not in capsys.readouterr().err
 
 
 def test_too_few_open_files_are_refused_before_any_load() -> None:
