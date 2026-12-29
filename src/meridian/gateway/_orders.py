@@ -232,7 +232,11 @@ async def cancel_order(
     order_router: Router,
     background: BackgroundTasks,
 ) -> Order:
-    """Ask the Venue to cancel the Order, which stays PENDING_CANCEL until the Venue confirms."""
+    """Ask the Venue to cancel the Order, which stays PENDING_CANCEL until the Venue confirms.
+
+    An Order whose submit got no answer is looked up first, and ends if the Venue never got it. If
+    the Venue does not answer that either, repeat the request.
+    """
     async with database.account_transaction(caller, account_id) as connection:
         venue, _ = await _venue_and_time(connection, account_id)
         cursor = connection.cursor(row_factory=class_row(Order))
@@ -257,9 +261,7 @@ async def cancel_order(
         await record_order_change(connection, account_id, order_id)
     if canceling is None:
         raise RuntimeError("the updated Order was not returned")
-    background.add_task(
-        order_router.cancel, venue, _venue_ref(account_id, order_id), canceling.symbol
-    )
+    background.add_task(order_router.end, venue, _venue_ref(account_id, order_id), canceling.symbol)
     return canceling
 
 

@@ -176,10 +176,17 @@ class OrderRouter:
 
     async def end(self, venue: Venue, ref: VenueOrderRef, symbol: Symbol) -> None:
         """Pass on a saved cancel request, or end the Order if its Venue never got it."""
-        unanswered = self._unanswered.get(ref)
-        if unanswered is not None and await self._recover_send(venue, unanswered):
-            self._unanswered.pop(ref, None)
-            return
+        # Taken out meanwhile, so that repeated requests do not each look it up.
+        unanswered = self._unanswered.pop(ref, None)
+        if unanswered is not None:
+            is_recovered = False
+            try:
+                is_recovered = await self._recover_send(venue, unanswered)
+            finally:
+                if not is_recovered:
+                    self._unanswered[ref] = unanswered
+            if is_recovered:
+                return
         await self.cancel(venue, ref, symbol)
 
     async def _unacknowledged_orders(self) -> dict[Venue, list[VenueOrder]]:

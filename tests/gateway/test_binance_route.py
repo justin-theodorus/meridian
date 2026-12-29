@@ -400,8 +400,11 @@ def test_submit_that_arrives_after_the_first_lookup_is_not_repeated(
 
 
 def test_order_that_lands_after_its_cancel_is_canceled_again(
-    run_gateway: RunGateway, fake_binance: FakeBinance
+    run_gateway: RunGateway, fake_binance: FakeBinance, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    # The submit can still arrive, so the cancel's lookup gives up before it says "not found".
+    monkeypatch.setattr("meridian.gateway._binance_route.SETTLE_SECONDS", 60)
+    monkeypatch.setattr("meridian.gateway._order_router.VENUE_TIMEOUT_SECONDS", 0.5)
     with run_gateway() as trader:
         place(trader, fake_binance)
         ref = place_with_unknown_outcome(trader, fake_binance, NOT_PLACED, is_placed=False)
