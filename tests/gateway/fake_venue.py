@@ -42,6 +42,7 @@ class FakeVenue:
         self.next_cancel_error: Exception | None = None
         self.next_updates_error: Exception | None = None
         self.submit_arrived = Event()
+        self.cancel_arrived = Event()
         self._may_acknowledge = asyncio.Event()
         self._may_acknowledge.set()
         self._updates: asyncio.Queue[VenueUpdate] = asyncio.Queue()
@@ -69,6 +70,7 @@ class FakeVenue:
 
     async def cancel(self, ref: VenueOrderRef, symbol: Symbol) -> None:
         self.cancel_requests.append(ref)
+        self.cancel_arrived.set()
         error, self.next_cancel_error = self.next_cancel_error, None
         if error is not None:
             raise error
@@ -100,6 +102,9 @@ class FakeVenue:
         self._may_acknowledge = asyncio.Event()
         self._may_acknowledge.set()
         self._updates = asyncio.Queue()
+
+    def wait_for_cancel(self) -> None:
+        assert self.cancel_arrived.wait(TIMEOUT_SECONDS), "no cancel request arrived"
 
     def hold_acknowledgements(self) -> None:
         self._running_portal().call(self._may_acknowledge.clear)

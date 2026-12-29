@@ -89,6 +89,9 @@ class OrderRouter:
         self._marks = marks
         self._unanswered: dict[VenueOrderRef, VenueOrder] = {}
         """The sends that ended without an answer, so that nothing here still submits them."""
+        self._recovering: set[VenueOrderRef] = set()
+        """Orders that a task recovers until their outcome is known. A cancel leaves that to it."""
+        self._after_lost_commits: set[asyncio.Task[None]] = set()
 
     @asynccontextmanager
     async def running(self) -> AsyncIterator[None]:
@@ -110,9 +113,52 @@ class OrderRouter:
         try:
             yield
         finally:
+            tasks += self._after_lost_commits
             for task in tasks:
                 task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
+
+    @asynccontextmanager
+    async def surviving_lost_commit(self) -> AsyncIterator[list[Callable[[], Awaitable[None]]]]:
+        """Wrap a transaction whose commit may go through although its answer is lost.
+
+        The transaction's last step appends what then has to happen. It runs only if the commit
+        fails, and has to find out by itself whether the transaction was saved.
+        """
+        follow_ups: list[Callable[[], Awaitable[None]]] = []
+        try:
+            yield follow_ups
+        except BaseException:
+            for follow_up in follow_ups:
+                logger.warning("A commit failed; will find out whether it went through")
+                task = asyncio.ensure_future(follow_up())
+                self._after_lost_commits.add(task)
+                task.add_done_callback(self._after_lost_commits.discard)
+            raise
+
+    async def recover_submit(self, venue: Venue, order: VenueOrder) -> None:
+        """Send an Order whose submit lost its commit's answer, if it was saved."""
+        ref = order.ref
+
+        async def outlast_submit() -> None:
+            # The submit holds this lock until its transaction ends, which may still be under way.
+            async with self._database.transaction(account_id=ref.account_id) as connection:
+                await lock_exposure(connection, ref.account_id, order.symbol)
+
+        await _save_when_possible(ref, outlast_submit)
+        await self._recover_sends(venue, [order])
+
+    async def recover_cancel(self, venue: Venue, ref: VenueOrderRef, symbol: Symbol) -> None:
+        """Pass on a cancel request that lost its commit's answer, if it was saved."""
+
+        async def end_if_requested() -> None:
+            # Waits for the request's own transaction, which holds the Order's lock.
+            async with self._database.transaction(account_id=ref.account_id) as connection:
+                order = await _lock_order(connection, ref)
+            if order is not None and order.status is OrderStatus.PENDING_CANCEL:
+                await self.end(venue, ref, symbol)
+
+        await _save_when_possible(ref, end_if_requested)
 
     def require_connected(self, venue: Venue) -> None:
         if venue not in self._adapters:
@@ -162,7 +208,8 @@ class OrderRouter:
             return SendOutcome.REJECTED
         except Exception:
             logger.exception("Order %s: the outcome of its send is unknown", ref)
-            self._unanswered[ref] = order
+            if ref not in self._recovering:
+                self._unanswered[ref] = order
         await self._finish_send(venue, ref, is_acknowledged, received_at)
         return SendOutcome.ACCEPTED if is_acknowledged else SendOutcome.UNKNOWN
 
@@ -202,10 +249,13 @@ class OrderRouter:
         return orders
 
     async def _recover_sends(self, venue: Venue, orders: list[VenueOrder]) -> None:
+        refs = {order.ref for order in orders}
+        self._recovering |= refs
         while orders:
             orders = [order for order in orders if not await self._recover_send(venue, order)]
             if orders:
                 await asyncio.sleep(RETRY_SECONDS)
+        self._recovering -= refs
 
     async def _recover_send(self, venue: Venue, order: VenueOrder) -> bool:
         """Resend the Order only if its Venue confirms it has none. False means try again."""
