@@ -16,6 +16,7 @@ from uuid import UUID, uuid4
 import httpx
 
 from meridian.chaos._bots import cancel
+from meridian.chaos._compose import ComposeStack
 from meridian.chaos._records import read_database_time
 from meridian.chaos._stack import Stack
 from meridian.loadtest._accounts import SPARE_ACCOUNTS, BotAccount
@@ -98,7 +99,7 @@ class _Session:
 
 
 async def find_gateway(project: str, gateway_url: str | None) -> tuple[Stack, str]:
-    stack = await Stack.find(project, SERVICES)
+    stack = await ComposeStack.find(project, SERVICES)
     return stack, gateway_url or f"http://{await stack.address('gateway', GATEWAY_PORT)}"
 
 

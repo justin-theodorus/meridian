@@ -3,25 +3,30 @@
 import asyncio
 import json
 import os
+import re
 import signal
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Any
 from uuid import UUID
 
 import pytest
 
 from meridian.chaos import __main__ as command
-from meridian.chaos import _stack
+from meridian.chaos import _compose, _pods
 from meridian.chaos.__main__ import main
 from meridian.chaos._bots import parse_accounts
+from meridian.chaos._compose import ComposeStack
+from meridian.chaos._pods import PodStack
 from meridian.chaos._results import REPORT_FILE, FaultResult, RunResult, save_result
-from meridian.chaos._stack import Stack, StackError
+from meridian.chaos._stack import StackError
 
 ROOT = Path(__file__).parent.parent
 START = datetime(2027, 1, 1, 12, tzinfo=UTC)
 ALICE = UUID(int=1)
 KEY = "secret-key"
 RUN = ("--project", "some-stack", "--target", "test", "kill-gateway")
+ON_KIND = ("--kind", "some-cluster", "--target", "test")
 
 
 def result(target: str = "laptop", minute: int = 0, *, duplicates: int = 0) -> RunResult:
@@ -73,6 +78,39 @@ def test_the_stack_to_break_is_never_guessed(missing: str) -> None:
         main([*RUN[:position], *RUN[position + 2 :]])
 
 
+def test_a_run_breaks_either_a_compose_project_or_a_kind_cluster() -> None:
+    with pytest.raises(SystemExit):
+        main([*RUN, "--kind", "some-cluster"])
+
+
+def test_all_scenarios_on_kind_are_those_that_need_no_toxiproxy(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    ran: list[str] = []
+
+    async def scenario(name: str, _: object) -> RunResult:
+        ran.append(name)
+        return result()
+
+    monkeypatch.setattr(command, "run_scenario", scenario)
+    monkeypatch.setenv("MERIDIAN_CHAOS_ACCOUNTS", f"{ALICE}:{KEY}")
+
+    assert main([*ON_KIND, "all", "--out", str(tmp_path)]) == 0
+    assert ran == [
+        *("kill-gateway", "kill-ledger", "kill-simulator", "freeze-simulator"),
+        "restart-redpanda",
+    ]
+
+
+def test_a_scenario_that_needs_toxiproxy_is_refused_on_kind(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("MERIDIAN_CHAOS_ACCOUNTS", f"{ALICE}:{KEY}")
+
+    assert main([*ON_KIND, "drop-network"]) == 1
+    assert "drop-network needs Toxiproxy" in capsys.readouterr().err
+
+
 def test_a_project_that_does_not_run_is_left_alone(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path
 ) -> None:
@@ -82,7 +120,7 @@ def test_a_project_that_does_not_run_is_left_alone(
         commands.append(arguments[0])
         return ""
 
-    monkeypatch.setattr(_stack, "_docker", docker)
+    monkeypatch.setattr(_compose, "docker", docker)
     monkeypatch.setenv("MERIDIAN_CHAOS_ACCOUNTS", f"{ALICE}:{KEY}")
 
     assert main([*RUN, "--out", str(tmp_path)]) == 1
@@ -102,10 +140,10 @@ def test_a_service_that_cannot_be_repaired_does_not_keep_the_others_broken(
         is_paused = arguments[-1] == "id-simulator"
         return json.dumps({"Paused": is_paused, "Running": is_paused})
 
-    monkeypatch.setattr(_stack, "_docker", docker)
+    monkeypatch.setattr(_compose, "docker", docker)
 
     async def break_and_repair() -> None:
-        stack = Stack({"gateway": "id-gateway", "simulator": "id-simulator"})
+        stack = ComposeStack({"gateway": "id-gateway", "simulator": "id-simulator"})
         await stack.kill("gateway")
         await stack.pause("simulator")
         await stack.repair_all()
@@ -113,6 +151,114 @@ def test_a_service_that_cannot_be_repaired_does_not_keep_the_others_broken(
     with pytest.raises(StackError, match="gateway: no space left"):
         asyncio.run(break_and_repair())
     assert ("unpause", "id-simulator") in commands
+
+
+class FakeNode:
+    """A kind node with one pod per service, which answers the commands of `PodStack`."""
+
+    def __init__(self, *services: str, nodes: int = 1) -> None:
+        self.pods = [self.pod(service) for service in services]
+        self.nodes = nodes
+        self.commands: list[tuple[str, ...]] = []
+
+    @staticmethod
+    def pod(service: str, *, ready: str = "True", **metadata: str) -> dict[str, Any]:
+        return {
+            "metadata": {"name": f"{service}-0", **metadata},
+            "service": service,
+            "status": {
+                "phase": "Running",
+                "conditions": [{"type": "Ready", "status": ready}],
+                "containerStatuses": [{"containerID": f"containerd://id-{service}"}],
+            },
+        }
+
+    async def docker(self, *arguments: str, **options: object) -> str:
+        self.commands.append(arguments)
+        if arguments[0] == "ps":
+            return "node\n" * self.nodes
+        assert arguments[:3] == ("exec", "--interactive", "node")
+        if "pods" in arguments:
+            service = arguments[arguments.index("--selector") + 1].partition("=")[2]
+            return json.dumps({"items": [pod for pod in self.pods if pod["service"] == service]})
+        return "2027-01-01T12:00:00.250000Z\n" if "bash" in arguments else ""
+
+
+@pytest.mark.parametrize("nodes", [0, 2])
+def test_a_kind_cluster_without_exactly_one_node_is_left_alone(
+    nodes: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    node = FakeNode("gateway", nodes=nodes)
+    monkeypatch.setattr(_pods, "docker", node.docker)
+
+    with pytest.raises(StackError, match=f"some-cluster has {nodes} running nodes"):
+        asyncio.run(PodStack.find("some-cluster", ["gateway"]))
+    assert {command[0] for command in node.commands} == {"ps"}
+
+
+def test_a_kind_cluster_whose_services_are_not_ready_is_left_alone(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    node = FakeNode()
+    node.pods = [node.pod("gateway", ready="False")]
+    monkeypatch.setattr(_pods, "docker", node.docker)
+
+    with pytest.raises(StackError, match="gateway is Running and not ready"):
+        asyncio.run(PodStack.find("some-cluster", ["gateway"]))
+
+
+def test_a_killed_pod_is_never_deleted_by_force_and_tells_when_it_ended(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    node = FakeNode("gateway")
+    monkeypatch.setattr(_pods, "docker", node.docker)
+
+    async def kill() -> datetime:
+        stack = PodStack("node", ["gateway"])
+        await stack.kill("gateway")
+        return await stack.ended_at("gateway")
+
+    assert asyncio.run(kill()) == START + timedelta(milliseconds=250)
+    [killing] = [command for command in node.commands if "bash" in command]
+    assert killing[-3:] == ("id-gateway", "gateway-0", "kill")
+    assert not [word for word in killing if "--force" in word or "--grace-period=0" in word]
+
+
+def test_a_service_is_healthy_only_once_its_new_pod_is_ready(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    node = FakeNode()
+    ending = node.pod("gateway", deletionTimestamp="2027-01-01T12:00:00Z")
+    states = [[ending], [ending, node.pod("gateway", ready="False")], [node.pod("gateway")]]
+    seen = 0
+
+    async def docker(*arguments: str, **_: object) -> str:
+        nonlocal seen
+        node.pods = states[min(seen, 2)]
+        seen += 1
+        return await node.docker(*arguments)
+
+    monkeypatch.setattr(_pods, "docker", docker)
+
+    asyncio.run(PodStack("node", ["gateway"]).wait_until_healthy("gateway"))
+    assert seen == 3
+
+
+def test_only_a_frozen_pod_needs_a_repair_on_kind(monkeypatch: pytest.MonkeyPatch) -> None:
+    node = FakeNode("gateway", "simulator")
+    monkeypatch.setattr(_pods, "docker", node.docker)
+
+    async def break_and_repair() -> None:
+        stack = PodStack("node", ["gateway", "simulator"])
+        await stack.kill("gateway")
+        await stack.pause("simulator")
+        node.commands.clear()
+        await stack.repair_all()
+
+    asyncio.run(break_and_repair())
+    [resuming] = [command for command in node.commands if "bash" in command]
+    assert "resume" in resuming[5]
+    assert resuming[-1] == "id-simulator"
 
 
 @pytest.mark.parametrize("sent", [signal.SIGINT, signal.SIGTERM, signal.SIGHUP])
@@ -164,3 +310,9 @@ def test_no_proxy_is_between_the_gateway_and_the_simulator() -> None:
         assert not [each for each in json.loads(path.read_text()) if "sim" in each["upstream"]]
     for path in (ROOT / "deploy").glob("chaos*.yaml"):
         assert "MERIDIAN_SIMULATOR_URL" not in path.read_text()
+    urls = [
+        url
+        for path in (ROOT / "deploy/kind").rglob("*.yaml")
+        for url in re.findall(r"MERIDIAN_SIMULATOR_URL\W+value: (\S+)", path.read_text())
+    ]
+    assert urls == ["http://simulator:8100"]

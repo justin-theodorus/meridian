@@ -59,9 +59,12 @@ def _kill(service: str) -> Callable[[Target, int], Awaitable[list[Fault]]]:
         async with target.bots.mid_order():
             await target.stack.kill(service)
         struck_at = await target.stack.ended_at(service)
-        await asyncio.sleep(OUTAGE_SECONDS)
-        repaired_at = target.now()
-        await target.stack.repair(service)
+        if target.stack.replaces_what_was_killed:
+            repaired_at = struck_at
+        else:
+            await asyncio.sleep(OUTAGE_SECONDS)
+            repaired_at = target.now()
+            await target.stack.repair(service)
         await target.stack.wait_until_healthy(service)
         return [Fault(f"killed {service}", struck_at, repaired_at)]
 

@@ -5,7 +5,7 @@ import logging
 import platform
 import time
 from collections import Counter
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
@@ -64,7 +64,8 @@ logger = logging.getLogger(__name__)
 
 @dataclass(frozen=True, slots=True)
 class Plan:
-    project: str
+    find_stack: Callable[[Collection[str]], Awaitable[Stack]]
+    """Finds the running stack to break, given the services it must have."""
     target: str
     accounts: Sequence[ChaosAccount]
     pace: Pace
@@ -72,14 +73,14 @@ class Plan:
     trade_seconds: float
     """How long to trade after each round's repair."""
     gateway_url: str | None = None
-    """Where this machine reaches the gateway, if not where Docker publishes its port."""
+    """Where this machine reaches the gateway, if not where the stack publishes its port."""
 
 
 async def run_scenario(name: str, plan: Plan) -> RunResult:
     """Run one scenario and its checks. The stack is repaired however this ends."""
     scenario = SCENARIOS[name]
     services = (*SERVICES, _TOXIPROXY) if scenario.needs_toxiproxy else SERVICES
-    stack = await Stack.find(plan.project, services)
+    stack = await plan.find_stack(services)
     offset = await _database_clock_offset(stack)
     gateway_url = plan.gateway_url or f"http://{await stack.address('gateway', _GATEWAY_PORT)}"
     if not scenario.needs_toxiproxy:
@@ -140,11 +141,11 @@ async def _require_own_accounts(
     """Return each Account's Venue, before anything is traded or broken.
 
     The keys work only at the gateway that has the Accounts, so a gateway URL of another stack than
-    the project's is refused here.
+    the one to break is refused here.
     """
     known = await read_known_accounts(stack, [account.id for account in accounts])
     if foreign := [str(account.id) for account in accounts if account.id not in known]:
-        raise ValueError(f"the project's gateway has no Account {', '.join(foreign)}")
+        raise ValueError(f"the stack's gateway has no Account {', '.join(foreign)}")
     return await _venues(gateway_url, accounts)
 
 
