@@ -28,7 +28,7 @@ from meridian.loadtest._measure import (
     spread,
     windows,
 )
-from meridian.loadtest._records import SavedOrder
+from meridian.loadtest._records import SavedOrder, _saved_order
 from meridian.loadtest._results import (
     REPORT_FILE,
     ClockOffset,
@@ -72,9 +72,12 @@ def saved(
     *,
     account: BotAccount = ALICE,
     status: str = "FILLED",
+    created: float = 0.005,
     acknowledged: float | None = 0.02,
 ) -> SavedOrder:
-    return SavedOrder(UUID(int=100 + number), account.id, f"key-{number}", status, acknowledged)
+    return SavedOrder(
+        UUID(int=100 + number), account.id, f"key-{number}", status, created, acknowledged
+    )
 
 
 def by_key(*orders: SavedOrder) -> dict[str, SavedOrder]:
@@ -244,6 +247,14 @@ def test_percentiles_are_of_the_nearest_rank_and_never_hide_what_did_not_happen(
     assert spread([]).p50_ms is None
 
 
+def test_orders_are_read_whatever_their_idempotency_key_holds() -> None:
+    line = f"{UUID(int=5)}|{ALICE.id}|a|b|PENDING_SEND|12.5|"
+
+    assert _saved_order(line) == SavedOrder(
+        UUID(int=5), ALICE.id, "a|b", "PENDING_SEND", 12.5, None
+    )
+
+
 def test_an_order_without_an_accepted_ack_counts_as_never_acknowledged() -> None:
     submits = [submit(number) for number in range(4)]
     orders = by_key(
@@ -352,15 +363,16 @@ def test_the_report_covers_every_run_and_shows_problems(tmp_path: Path) -> None:
 
 
 def test_the_limit_holds_if_no_more_got_in_than_it_allows() -> None:
-    taken = [submit(number, answered=10) for number in range(200)]
-    refused = [submit(200, failure="HTTP 429")]
-    orders = [saved(number) for number in range(200)]
+    """Also if the gateway took them long after the Bot had given up on them."""
+    taken = [submit(number, answered=None) for number in range(210)]
+    refused = [submit(210, failure="HTTP 429")]
+    orders = [saved(number, created=number * 10 / 209) for number in range(210)]
 
     found, problems = check_limit([*taken, *refused], orders, 100, 10)
 
-    assert (found.saved, found.refused, found.allowed, problems) == (200, 1, 201, [])
-    _, broken = check_limit([*taken, *refused], [*orders, *orders[:2]], 100, 10)
-    assert "202 Orders in and may have 201" in broken[0]
+    assert (found.saved, found.refused, found.allowed, problems) == (210, 1, 210, [])
+    _, broken = check_limit([*taken, *refused], [*orders, orders[0]], 100, 10)
+    assert "211 Orders in and may have 210" in broken[0]
 
 
 def test_a_limit_that_was_never_reached_is_not_shown_to_hold() -> None:

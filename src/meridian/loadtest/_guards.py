@@ -7,7 +7,7 @@ transactions each carry the Account they may see. A mix-up would show only here.
 import asyncio
 import math
 import random
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
 from uuid import UUID, uuid4
 
 import httpx
@@ -55,17 +55,17 @@ class Prober:
         path = f"/v1/accounts/{account_id}"
         http = self._bots.client(thief)
         # One that exists, once the victim has any.
-        orders = (order for order, owner in self._bots.owners.items() if owner == account_id)
-        order_id = next(orders, uuid4())
+        order_id = self._bots.latest_orders.get(account_id) or uuid4()
         key = f"{self._key_prefix}-{uuid4()}"
-        for what, request in (
-            ("read an Account", http.get(path)),
-            ("list the Orders", http.get(f"{path}/orders")),
-            ("submit an Order", self._bots.post_order(thief, account_id, key, "BUY")),
-            ("cancel an Order", http.delete(f"{path}/orders/{order_id}")),
-        ):
+        requests: tuple[tuple[str, Callable[[], Awaitable[httpx.Response]]], ...] = (
+            ("read an Account", lambda: http.get(path)),
+            ("list the Orders", lambda: http.get(f"{path}/orders")),
+            ("submit an Order", lambda: self._bots.post_order(thief, account_id, key, "BUY")),
+            ("cancel an Order", lambda: http.delete(f"{path}/orders/{order_id}")),
+        )
+        for what, request in requests:
             try:
-                response = await request
+                response = await request()
             except httpx.TransportError:
                 self._unanswered += 1
                 continue
@@ -75,7 +75,7 @@ class Prober:
                 self._unanswered += 1
             else:
                 self.breaches.append(
-                    f"a Bot could {what} of another's Account: HTTP {response.status_code}"
+                    f"another Bot's Account let a Bot {what}: HTTP {response.status_code}"
                 )
 
     async def _read_own(self, bot: int) -> None:
@@ -98,15 +98,15 @@ def check_limit(
     submits: Sequence[Submit], saved: Sequence[SavedOrder], limit: int, window_seconds: int
 ) -> tuple[LimitCheck, list[str]]:
     """Compare what one Account got in with what its submit limit allows."""
-    # Until the last answer, because the gateway counts a submit when it gets to it.
-    began_at = min(each.due_at for each in submits)
-    ended_at = max(each.answered_at or each.due_at for each in submits)
+    # By when the gateway got to them, which can be long after a Bot gave up on the answer.
+    saved_at = [each.created_at for each in saved] or [0.0]
+    refill = limit / window_seconds
     found = LimitCheck(
         sent=len(submits),
         saved=len(saved),
         refused=sum(each.failure == _LIMITED for each in submits),
-        # One more for what refills while the first one is counted.
-        allowed=limit + math.ceil((ended_at - began_at) * limit / window_seconds) + 1,
+        # A second more, because an Order is counted some time after its transaction began.
+        allowed=limit + math.ceil((max(saved_at) - min(saved_at) + 1) * refill),
     )
     problems = []
     if found.saved > found.allowed:
@@ -114,7 +114,7 @@ def check_limit(
     if not found.refused:
         problems.append(
             "the submit limit never refused the Bot that broke it, so the run does not show that "
-            "it holds: use more seconds, or a rate that the gateway can answer"
+            "it holds: use more seconds, or a rate that the stack sustains"
         )
     return found, problems
 

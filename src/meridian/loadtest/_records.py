@@ -17,7 +17,8 @@ SERVICES = (
 _OPEN_ORDERS_SHOWN = 200
 
 _ORDERS_SQL = """
-SELECT id, account_id, idempotency_key, status, extract(epoch FROM acknowledged_at)
+SELECT id, account_id, idempotency_key, status,
+  extract(epoch FROM created_at), extract(epoch FROM acknowledged_at)
 FROM orders WHERE account_id = ANY(:'accounts'::uuid[]) AND created_at >= '{since}'
 """
 _GATEWAY_BACKLOG_SQL = f"""
@@ -55,8 +56,9 @@ class SavedOrder:
     account_id: UUID
     idempotency_key: str
     status: str
+    created_at: float
     acknowledged_at: float | None
-    """When the gateway began to save the Venue's answer, by the database's clock."""
+    """When the gateway began to save the Venue's answer. Both are by the database's clock."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -84,12 +86,13 @@ async def read_orders(
 def _saved_order(line: str) -> SavedOrder:
     # Only an Idempotency key could hold the separator, so it is what is left in the middle.
     order_id, account_id, rest = line.split("|", 2)
-    key, status, acknowledged_at = rest.rsplit("|", 2)
+    key, status, created_at, acknowledged_at = rest.rsplit("|", 3)
     return SavedOrder(
         UUID(order_id),
         UUID(account_id),
         key,
         status,
+        float(created_at),
         float(acknowledged_at) if acknowledged_at else None,
     )
 

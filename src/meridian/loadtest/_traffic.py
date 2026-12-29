@@ -77,6 +77,8 @@ class Bots:
         self.clock = clock
         self.owners: dict[UUID, UUID] = {}
         """The Account of every Order the gateway confirmed."""
+        self.latest_orders: dict[UUID, UUID] = {}
+        """The last of them of each Account."""
         self._instruction = instruction
         # Shared, because loading the certificates takes each client some 20 ms.
         tls = ssl.create_default_context()
@@ -157,6 +159,7 @@ class Bots:
         submit.order_id = UUID(saved["id"])
         submit.created_at = datetime.fromisoformat(saved["created_at"]).timestamp()
         self.owners[submit.order_id] = submit.account_id
+        self.latest_orders[submit.account_id] = submit.order_id
         if saved["status"] == "REJECTED":
             submit.failure = "rejected by the gateway"
 

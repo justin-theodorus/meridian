@@ -32,7 +32,7 @@ trap clean_up EXIT
 
 # One after another, because each compiles the engine and a small machine lacks memory for three.
 for service in gateway ledger simulator; do docker compose build "$service"; done
-docker compose up --detach --wait gateway gateway-relay simulator ledger ledger-api
+docker compose up --detach --wait gateway gateway-relay simulator ledger ledger-api tempo
 docker compose run --rm -T gateway-cli create-user loadtest --role user \
   <<<"$MERIDIAN_LOADTEST_PASSWORD"
 

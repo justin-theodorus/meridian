@@ -51,7 +51,7 @@ class LimitCheck(BaseModel):
     saved: int
     refused: int
     allowed: int
-    """The most Orders that the submit limit lets through in that time."""
+    """The most Orders that the submit limit lets through in the time the gateway took them."""
 
 
 class IsolationCheck(BaseModel):
@@ -76,7 +76,8 @@ class Step(BaseModel):
     """The same without what the generator sent too late."""
     order_to_answer: Spread
     gateway_p99_at_most_ms: float | None
-    """By the gateway's own histogram, from the arrival of the submit, warm-up included."""
+    """By the gateway's own histogram, from the arrival of the submit, warm-up included.
+    None if it is beyond the last bucket, or if there were no acks."""
     send_delay: Spread
     """How late the generator sent."""
     failures: dict[str, int]
