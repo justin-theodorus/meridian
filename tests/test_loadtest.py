@@ -120,6 +120,11 @@ def step(
     )
 
 
+def missed(rate: float) -> Step:
+    """So far beyond the stack that it needs no second try."""
+    return step(rate, p99_ms=None, acks=rate / 2)
+
+
 def result(*steps: Step, is_search: bool = True, minute: int = 0) -> LoadResult:
     return LoadResult(
         target="laptop",
@@ -321,13 +326,23 @@ def test_only_the_generators_own_delay_is_blamed_on_the_generator(
 
 
 def test_the_search_doubles_and_then_halves_the_range() -> None:
-    steps = [step(100), step(200), step(400, p99_ms=80)]
+    steps = [step(100), step(200), missed(400)]
 
     assert next_rate(steps[:1], 1000) == 200
     assert next_rate(steps, 1000) == 300
-    assert next_rate([*steps, step(300, p99_ms=70)], 1000) == 250
+    assert next_rate([*steps, missed(300)], 1000) == 250
     assert next_rate([*steps, step(300), step(350), step(375)], 1000) is None
-    assert next_rate([step(400, p99_ms=80)], 1000) == 200
+    assert next_rate([missed(400)], 1000) == 200
+
+
+def test_one_disturbed_step_does_not_mislead_the_search() -> None:
+    steps = [step(100), step(200, p99_ms=80)]
+
+    assert next_rate(steps, 1000) == 200
+    assert next_rate([*steps, step(200)], 1000) == 200
+    assert next_rate([*steps, step(200), step(200)], 1000) == 400
+    assert next_rate([*steps, step(200), step(200, p99_ms=70)], 1000) == 150
+    assert next_rate([*steps, step(200, p99_ms=70)], 1000) == 150
 
 
 def test_the_search_ends_where_nothing_more_can_be_learned() -> None:
@@ -335,11 +350,11 @@ def test_the_search_ends_where_nothing_more_can_be_learned() -> None:
     assert next_rate([step(1000)], 1000) is None
     assert next_rate([step(100, p99_ms=60, from_send_ms=20, late_ms=45)], 1000) is None
     assert next_rate([step(100, p99_ms=80, settled=None)], 1000) is None
-    assert next_rate([step(1.5, p99_ms=80)], 1000) is None
+    assert next_rate([missed(1.5)], 1000) is None
 
 
 def test_the_answer_names_the_knee_or_says_there_is_none() -> None:
-    fast, slow = step(100), step(110, p99_ms=80)
+    fast, slow = step(100), missed(110)
 
     assert "between 100 and 110" in summarize(result(fast, slow))
     assert "beyond" in summarize(result(fast))

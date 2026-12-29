@@ -37,7 +37,7 @@ from meridian.loadtest._records import (
     read_submit_limit,
     read_venues,
 )
-from meridian.loadtest._results import LoadResult, Step, Verdict
+from meridian.loadtest._results import LoadResult, Step, Verdict, judge, knee_of
 from meridian.loadtest._traffic import (
     Bots,
     Clock,
@@ -125,10 +125,14 @@ async def find_knee(plan: Plan, first_rate: float, highest_rate: float | None) -
 def next_rate(steps: Sequence[Step], highest_rate: float) -> float | None:
     """The next rate to try, or None if there is nothing more to learn."""
     last = steps[-1]
-    if last.verdict is Verdict.GENERATOR or last.settled_after_seconds is None:
+    if last.settled_after_seconds is None:
         return None
-    within = max((s.orders_per_second for s in steps if s.verdict is Verdict.WITHIN), default=None)
-    missed = min((s.orders_per_second for s in steps if s.verdict is Verdict.STACK), default=None)
+    match judge(steps, last.orders_per_second):
+        case Verdict.GENERATOR:
+            return None
+        case None:
+            return last.orders_per_second
+    within, missed = knee_of(steps)
     if missed is None:
         rate = min(last.orders_per_second * 2, highest_rate)
         return rate if rate > last.orders_per_second else None

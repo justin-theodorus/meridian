@@ -135,9 +135,31 @@ class LoadResult(BaseModel):
     @property
     def knee(self) -> tuple[float | None, float | None]:
         """The highest rate within the target, and the lowest one at which the stack missed it."""
-        within = [s.orders_per_second for s in self.steps if s.verdict is Verdict.WITHIN]
-        missed = [s.orders_per_second for s in self.steps if s.verdict is Verdict.STACK]
-        return max(within, default=None), min(missed, default=None)
+        return knee_of(self.steps)
+
+
+def knee_of(steps: Sequence[Step]) -> tuple[float | None, float | None]:
+    rates = {step.orders_per_second for step in steps}
+    judged = {rate: judge(steps, rate) for rate in rates}
+    return (
+        max((rate for rate in rates if judged[rate] is Verdict.WITHIN), default=None),
+        min((rate for rate in rates if judged[rate] is Verdict.STACK), default=None),
+    )
+
+
+def judge(steps: Sequence[Step], rate: float) -> Verdict | None:
+    """What the steps at one rate say together, or None if it takes another one to tell.
+
+    A rate that was sustained but too slow may only have met a disturbance, and one such step would
+    send the search far too low. So it takes two of up to three steps to miss the target that way.
+    """
+    tried = [step for step in steps if step.orders_per_second == rate]
+    if any(step.verdict is Verdict.GENERATOR for step in tried):
+        return Verdict.GENERATOR
+    slow = [step for step in tried if step.verdict is Verdict.STACK]
+    if len(slow) >= 2 or not all(step.is_sustained for step in slow):
+        return Verdict.STACK
+    return Verdict.WITHIN if len(tried) - len(slow) > len(slow) else None
 
 
 def save_result(result: LoadResult, directory: Path) -> Path:
@@ -232,7 +254,7 @@ def summarize(run: LoadResult) -> str:
         f"{step.acks_per_second:g} acks/s, p99 order-to-ack {_ms(step.order_to_ack.p99_ms)}."
     )
     broke = next((w for w in step.windows if not _is_fast(w.order_to_ack)), None)
-    if broke is not None:
+    if broke is not None and step.verdict is not Verdict.WITHIN:
         answer += f" p99 first reached {TARGET_P99_MS} ms after {broke.from_seconds} s."
     if step.verdict is Verdict.GENERATOR:
         answer += " The generator sent too late for this to count against the stack."
