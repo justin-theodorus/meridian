@@ -1,0 +1,48 @@
+# Added to compose.yaml, smoke-test.compose.yaml and chaos.compose.yaml by chaos-test.sh: a fake
+# testnet, and images of its own, so that a build does not replace those of another stack.
+x-gateway-image: &gateway-image
+  image: meridian-gateway:chaos
+
+x-ledger-image: &ledger-image
+  image: meridian-ledger:chaos
+
+services:
+  gateway:
+    <<: *gateway-image
+    command: ["uvicorn", "--factory", "fake_testnet_gateway:create_app", "--app-dir", "/chaos", "--host", "0.0.0.0", "--port", "8000"]
+    environment:
+      FAKE_TESTNET_URL: http://toxiproxy:9100
+      FAKE_TESTNET_STREAM_URL: ws://toxiproxy:9101/ws-api/v3
+    volumes:
+      - ./deploy/chaos/fake_testnet_gateway.py:/chaos/fake_testnet_gateway.py:ro
+
+  gateway-migrate: *gateway-image
+  gateway-relay: *gateway-image
+  gateway-cli: *gateway-image
+  ledger-migrate: *ledger-image
+  ledger: *ledger-image
+  ledger-api: *ledger-image
+
+  simulator:
+    image: meridian-simulator:chaos
+
+  fake-binance:
+    image: meridian-simulator:chaos
+    # Some versions of Compose cannot wait for a service whose image's check is disabled.
+    healthcheck:
+      disable: false
+      test: ["CMD", "/app/.venv/bin/python", "-c", "import urllib.request as r; r.urlopen('http://127.0.0.1:9000/api/v3/depth?symbol=BTCUSDT')"]
+      interval: 5s
+      start_period: 20s
+      start_interval: 1s
+
+  # In the gateway's image, which has the library it needs.
+  fake-testnet:
+    <<: *gateway-image
+    command: ["python", "/fake_testnet.py", "9100", "9101"]
+    volumes:
+      - ./tests/gateway/fake_binance.py:/fake_testnet.py:ro
+
+  toxiproxy:
+    volumes:
+      - ./deploy/chaos/toxiproxy-fakes.json:/toxiproxy.json:ro

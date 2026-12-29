@@ -291,6 +291,32 @@ def test_unknown_send_outcome_leaves_the_order_pending(
     assert "outcome of its send is unknown" in caplog.text
 
 
+def test_cancel_ends_an_order_that_never_reached_the_venue(
+    trader: Trader, fake_venue: FakeVenue
+) -> None:
+    fake_venue.next_submit_error = ConnectionError("venue unreachable")
+    lost = trader.place()
+
+    assert trader.cancel(lost).status_code == 202
+
+    assert trader.progress(lost) == ("CANCELED", "0")
+    assert fake_venue.placed == []
+
+
+def test_cancel_can_be_repeated_until_the_venue_answers_the_lookup(
+    trader: Trader, fake_venue: FakeVenue
+) -> None:
+    fake_venue.next_submit_error = ConnectionError("venue unreachable")
+    lost = trader.place()
+    fake_venue.next_lookup_error = ConnectionError("venue unreachable")
+    trader.cancel(lost)
+    assert trader.progress(lost) == ("PENDING_CANCEL", "0")
+
+    trader.cancel(lost)
+
+    assert trader.progress(lost) == ("CANCELED", "0")
+
+
 def is_acknowledged(database: GatewayDatabaseUrls, ref: VenueOrderRef) -> bool:
     """Not in the API: what send recovery reads to find Orders the Venue may not hold."""
     with psycopg.connect(database.owner) as connection:

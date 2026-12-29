@@ -33,6 +33,12 @@ def submit_and_lose(trader: Trader, venue: FakeVenue) -> VenueOrder:
     return venue.submitted[-1]
 
 
+def cancel_unanswered(trader: Trader, venue: FakeVenue, order: VenueOrder) -> None:
+    """Cancel an Order while the Venue cannot say whether it has it, so that recovery must ask."""
+    venue.next_lookup_error = ConnectionError("venue unreachable")
+    trader.cancel(order.ref)
+
+
 def test_order_committed_by_a_gateway_killed_before_the_send_is_placed_once(
     run_gateway: RunGateway, fake_venue: FakeVenue, database: GatewayDatabaseUrls
 ) -> None:
@@ -172,7 +178,7 @@ def test_order_canceled_before_it_was_placed_is_never_sent(
 ) -> None:
     with run_gateway() as [trader]:
         order = submit_and_lose(trader, fake_venue)
-        trader.cancel(order.ref)
+        cancel_unanswered(trader, fake_venue, order)
 
     with run_gateway() as [trader]:
         wait_for_status(trader, order.ref, "CANCELED")
@@ -187,7 +193,7 @@ def test_cancel_of_an_order_the_venue_turns_out_to_hold_is_passed_on(
 ) -> None:
     with run_gateway() as [trader]:
         order = submit_and_lose(trader, fake_venue)
-        trader.cancel(order.ref)
+        cancel_unanswered(trader, fake_venue, order)
         later = submit_and_lose(trader, fake_venue)
     fake_venue.place(order)
     fake_venue.cancel_requests.clear()
@@ -257,8 +263,8 @@ def test_every_change_made_by_recovery_is_announced(
         held, held_and_canceled, resent, canceled = (
             submit_and_lose(trader, fake_venue) for _ in range(4)
         )
-        trader.cancel(held_and_canceled.ref)
-        trader.cancel(canceled.ref)
+        cancel_unanswered(trader, fake_venue, held_and_canceled)
+        cancel_unanswered(trader, fake_venue, canceled)
     fake_venue.place(held)
     fake_venue.place(held_and_canceled)
 
@@ -299,7 +305,8 @@ def test_recovery_saves_no_change_that_it_cannot_announce(
 ) -> None:
     with run_gateway() as [trader]:
         order = submit_and_lose(trader, fake_venue)
-        trader.cancel(order.ref)
+        cancel_unanswered(trader, fake_venue, order)
+    fake_venue.lookups.clear()
     with psycopg.connect(database.owner) as connection:
         connection.execute("REVOKE INSERT ON outbox FROM gateway_app")
 
