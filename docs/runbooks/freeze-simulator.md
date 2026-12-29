@@ -7,8 +7,10 @@ new gateway's lookups arrive together (ADR 0011).
 
 ## Detection
 
-- **Services**: `simulator` is Down although `docker compose ps simulator` says `Up`. If the container
-  was paused, it says `(Paused)`; a process that hangs shows `(unhealthy)` after a while.
+- `docker compose ps simulator` says `Up ... (Paused)` if the container is paused, and **Services**
+  shows `simulator` as Down. If only the process hangs, `docker compose ps` says `(unhealthy)` after a
+  while, but **Services** can go on showing Up, because the metrics have a thread of their own. Then
+  go by the next point.
 - **Orders sent by outcome**: `unknown simulator` rises, but only 10 seconds after each submit, which
   is how long the gateway waits for an answer. When the Simulator is dead instead, it rises at once.
 - The gateway's log says `the outcome of its send is unknown` with a `TimeoutError`.
@@ -35,7 +37,7 @@ Order was placed too, and still showed PENDING_SEND.
    Order again that the Simulator does not have. If the gateway died as well, start it as in
    [kill-gateway](kill-gateway.md). The order does not matter: an Order that both an old submit and
    the new gateway try to place is placed once.
-3. Wait until **Services** shows `simulator` as Up and new Orders are accepted.
+3. Wait until `docker compose ps simulator` says `healthy` and new Orders are accepted.
 4. Deal with the [Orders without an answer](README.md#orders-without-an-answer). Do not assume that
    they were never placed. A cancel looks each one up first.
 5. [Check the books](README.md#check-the-books-afterwards).

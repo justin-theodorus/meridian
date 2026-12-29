@@ -29,7 +29,7 @@ crash, or a gateway that hangs and has to be killed.
 2. Save what it said last, and read it later: `docker compose logs --tail 500 gateway > gateway.log`.
    Until the gateway is back, nothing can cancel open Orders.
 3. Start it: `docker compose start gateway`. It took about 3 seconds until it was healthy.
-4. Do nothing about the interrupted Orders. The new gateway looks each one up at its Venue. If the
+4. Do nothing about the interrupted sends. The new gateway looks each one up at its Venue. If the
    Venue has it, the gateway records that. If not, it sends the Order again, and the log says
    `does not have it; sending it again`. An Order whose cancel was requested, or whose Account is
    under a Kill switch, ends as CANCELED instead.
@@ -37,8 +37,12 @@ crash, or a gateway that hangs and has to be killed.
    **This also sends old Orders** that waited in PENDING_SEND since before the crash. If you do not
    want those, engage the Kill switch as soon as the gateway answers. That does not stop what was
    already sent, because the lookups begin at once.
-5. For the testnet, one `its lookup failed; will look it up again` per Order is normal. The gateway
-   waits 16 seconds before it believes that the testnet never got an Order, and one try lasts only 10.
+   A cancel of an acknowledged Order is different. If the gateway died before it passed that on, the
+   Order stays in PENDING_CANCEL and open at the Venue, and the new gateway does not repeat the
+   cancel. [List these Orders](README.md#orders-without-an-answer) and cancel them again.
+5. For the testnet, a line `its lookup failed; will look it up again` right after the start is normal.
+   The gateway believes only 16 seconds after its start that the testnet never got an Order, and one
+   try lasts only 10.
 6. Start the Bots again that ended with an error.
 7. [Check the books](README.md#check-the-books-afterwards).
 

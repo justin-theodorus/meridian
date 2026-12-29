@@ -8,11 +8,12 @@ for 15 seconds. The link between the gateway and the Simulator is not one of the
 Nothing is Down, nothing restarts, and there are few or no errors. Instead, several panels rise at
 the same moment:
 
-- **Order-to-ack latency**: in the check, p99 went from under 50 ms to between 8 and 10 seconds. The
+- **Order-to-ack latency**: in the check, the panel's p99 went from under 50 ms to between 8 and 10 seconds. The
   delay counts many times, because one Order needs several statements in the database one after
   another, and Orders of the same Account wait for each other.
 - **Gateway request latency, p99** for `POST /v1/accounts/{account_id}/orders`: up to about 9 seconds.
 - **Event processing, p99** and **Outbox publish delay, p99**: up to about 5 and 2 seconds.
+  The panels estimate these from coarse buckets, and **Event processing, p99** cannot show more than 5.
 - **Consumer lag** rises a little and comes down again.
 - `gateway-latency` and `gateway-publishing` on **Meridian SLOs** burn.
 

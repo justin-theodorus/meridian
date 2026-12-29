@@ -4,7 +4,7 @@ What the gateway and the Ledger promise, how it is measured, and how much of it 
 numbers are on the dashboard **Meridian SLOs** in Grafana; `deploy/prometheus/rules.yml` computes
 them.
 
-**Meridian has no real users.** Its traffic comes from its owner, Bots, load tests and chaos runs. So
+**Meridian has no real users.** Its traffic comes from the Operator, Bots, load tests and chaos runs. So
 the targets are a design choice, not a promise to anyone, and nobody is paged when a budget runs
 out. The budgets show whether a change or a fault made the stack worse than it is meant to be.
 
@@ -17,7 +17,7 @@ out. The budgets show whether a change or a fault made the stack worse than it i
 | `gateway-latency` | 99% | An Order on the Simulator accepted within 50 ms of the submit's arrival | `meridian_order_to_ack_seconds` |
 | `gateway-answers` | 99.9% | A send that got an answer from the Venue, accepted or rejected | `meridian_order_sends_total` |
 | `gateway-publishing` | 99% | An event on the topic `fills` within 1 second of its transaction's start | `meridian_outbox_publish_delay_seconds` |
-| `ledger-booking` | 99.5% | Time in which no event has waited on the bus for more than 1 minute | `meridian:consumer_lag:events`, `redpanda_kafka_max_offset` |
+| `ledger-booking` | 99.5% | Time in which no event has waited on the bus for more than 1 minute | `redpanda_kafka_max_offset`, `redpanda_kafka_consumer_group_committed_offset` |
 | `ledger-reads` | 99.9% | A request to the Ledger's API not answered with a 5xx status | `http_server_request_duration_seconds` of `ledger-api` |
 
 Why these targets:
@@ -43,7 +43,8 @@ longer window, raise its retention first, and then change `14d` in the rules and
 
 Only time in which the stack ran counts. The stack is stopped when idle, and Prometheus stops with
 it, so a stopped stack neither uses nor earns budget. This also means that a short time of running
-makes a small budget: after 10 hours in 14 days, `gateway-availability` allows 3 minutes.
+makes a small budget: after 10 hours in 14 days, `gateway-availability` allows 3 minutes. Each start of the stack uses a
+little of it, because Prometheus is ready before the gateway.
 
 **Error budget left** is 100% when nothing failed, 0% when exactly the allowed share failed, and
 negative when the SLO is missed. **Burn rate** is how fast the last hour used the budget: at 1 it
@@ -56,9 +57,10 @@ lasts the whole window, and at 10 a tenth of it.
 - **A gateway that hangs.** The metrics have a thread of their own, so `up` can be 1 while the
   gateway answers nothing.
 - **Outages shorter than a scrape.** Prometheus looks every 5 seconds and the rules run every 15.
-- **What happened just before a kill.** Counts since the last scrape are lost with the process.
-- **Booking while Redpanda is down.** Its metrics are gone, so that time does not count. The outage
-  shows in `gateway-publishing` once the events are published.
+- **What happened just before a kill.** Counts since the last scrape are lost with the process. A
+  restarted service that passes its old count within 15 seconds hides a part of it too.
+- **Booking while Redpanda is down, and for a minute after.** Its metrics are gone, so that time does
+  not count. The outage shows in `gateway-publishing` once the events are published.
 
 ## When a budget runs low
 
@@ -66,7 +68,7 @@ lasts the whole window, and at 10 a tenth of it.
 2. Match the time with **Failures and restarts** on **Meridian services**, and choose a
    [runbook](runbooks/README.md).
 3. While a budget is below zero, fix what used it before adding features. That is a rule for the
-   owner, and nothing enforces it.
+   Operator, and nothing enforces it.
 
 Chaos runs and load tests use the budget of the stack they run on, on purpose. Before you read a
 budget, check whether one of them ran in the window. `deploy/chaos-test.sh` has a stack of its own

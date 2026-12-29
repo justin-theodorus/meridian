@@ -29,7 +29,8 @@ hangs instead, see [freeze-simulator](freeze-simulator.md).
 ## Recovery
 
 1. If the Simulator will be away for long, engage the Kill switch of the Accounts on it, or the
-   global one, so that no more Orders pile up. The global one also cancels Orders on the testnet.
+   global one, so that no more Orders pile up. The global one needs an Operator, has no button on the
+   dashboard (`POST /v1/kill-switch`), and also cancels Orders on the testnet.
 2. Start it: `docker compose start simulator`. It rebuilds its books and open orders from the Tape,
    and says `Replayed the Tape to offset ...`. A long Tape takes longer.
 3. Wait until it has a current market again: the log says `Resynced BTCUSDT from a snapshot`, and
@@ -38,9 +39,8 @@ hangs instead, see [freeze-simulator](freeze-simulator.md).
    Orders that got no answer.** Deal with them as in
    [Orders without an answer](README.md#orders-without-an-answer): cancel what is no longer wanted.
    Do not restart the gateway for this unless you want all of them sent now.
-5. Repeat every cancel that was requested during the outage. The Order is still in PENDING_CANCEL,
-   which the same list shows only if it was never acknowledged, so also look at the open Orders on
-   the dashboard.
+5. Repeat every cancel that was requested during the outage. Its Order is still in PENDING_CANCEL, and
+   the same list shows it.
 6. Release the Kill switches you engaged.
 7. [Check the books](README.md#check-the-books-afterwards).
 

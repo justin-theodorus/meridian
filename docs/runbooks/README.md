@@ -32,7 +32,7 @@ shorter outage can leave no `Down` at all; **Failures and restarts** still shows
 | `gateway` is Down | [kill-gateway](kill-gateway.md) |
 | `ledger` is Down, or **Consumer lag** stays above 0 with everything Up | [kill-ledger](kill-ledger.md) |
 | `simulator` is Down and `docker compose ps -a` says `Exited` | [kill-simulator](kill-simulator.md) |
-| `simulator` is Down although its container runs | [freeze-simulator](freeze-simulator.md) |
+| `simulator` is Down although its container runs, or it is Up but `unknown simulator` rises under **Orders sent by outcome** | [freeze-simulator](freeze-simulator.md) |
 | `redpanda` is Down, and **Consumer lag** has no data | [restart-redpanda](restart-redpanda.md) |
 | Everything is Up, but requests get no answer, or one kind of work stands still | [drop-network](drop-network.md) |
 | Everything is Up and works, but every latency rose at once | [delay-network](delay-network.md) |
@@ -48,12 +48,14 @@ stopped or killed by hand. That one stays `Exited` until you start it.
 A send that gets no answer from the Venue leaves its Order in PENDING_SEND, because nobody knows
 whether the Venue has it. The panel **Orders sent by outcome** counts these as `unknown`.
 
-**A running gateway does not look such an Order up again by itself.** What happens next depends on
-the Venue:
+**A running gateway does not look such an Order up again by itself**, with the one exception below.
+What happens next depends on the Venue:
 
 - The Venue has it and reports something about it, such as a fill. The Order then moves on.
 - The Venue has it and it rests there without a fill. On the Simulator it stays in PENDING_SEND,
   although it can fill at any time. The testnet reports the acceptance, which ends the doubt.
+- The testnet's stream of the Account connects again. The gateway then looks up the Account's open
+  Orders and records those the testnet has, but it does not send the others again.
 - The Venue never got it. It stays in PENDING_SEND until a cancel, a Kill switch or a restart of the
   gateway.
 
@@ -61,10 +63,13 @@ Until then it counts toward the Account's Exposure. List them all:
 
 ```sh
 docker compose exec gateway-db psql -U gateway_owner -d gateway -c "
-  SELECT account_id, id, created_at, symbol, side, type, status, filled_quantity FROM orders
-  WHERE acknowledged_at IS NULL AND status IN ('PENDING_SEND', 'PENDING_CANCEL')
-  ORDER BY created_at"
+  SELECT account_id, id, created_at, symbol, side, type, status, filled_quantity,
+    acknowledged_at IS NOT NULL AS is_at_venue
+  FROM orders WHERE status IN ('PENDING_SEND', 'PENDING_CANCEL') ORDER BY created_at"
 ```
+
+One in PENDING_CANCEL with `is_at_venue` true was accepted, and only its cancel did not get through.
+Repeat that cancel: a restart of the gateway does not.
 
 An Order that is only seconds old may just be on its way. Once the Venue answers again, end the
 others in one of three ways:
