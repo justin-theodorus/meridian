@@ -1,0 +1,424 @@
+{
+  "laptop": {
+    "cpu": "Apple M4, 4 performance and 6 efficiency cores",
+    "memory": "16 GB",
+    "operating_system": "macOS 15.7.3, arm64",
+    "governor": "macOS has none; low power mode and power source were not kept for these runs",
+    "compiler": "Apple clang 17.0.0",
+    "build": "CMake preset `bench` (Release), `-O3 -DNDEBUG -std=c++20`"
+  },
+  "stack_machine": "one EC2 m7g.xlarge in Singapore (4 Graviton vCPUs, 16 GB)",
+  "engine": {
+    "measured_on": "2026-12-26",
+    "commit": "caffa4f",
+    "is_laptop_quiet": false,
+    "note": "An earlier run gave 1.42 million records a second for the queue with a lock, so expect these numbers to move.",
+    "records": 1000000,
+    "commands_per_second": 100000,
+    "records_per_second": {
+      "one_thread": 2910000,
+      "ring": 2660000,
+      "mutex": 980000,
+      "one_thread_from_tape": 660000
+    },
+    "ring_match_p99_us": 2.9,
+    "ring_engine_p99_us": 0.38,
+    "mutex_match_p99_us": 15.0,
+    "mutex_engine_p99_us": 0.42
+  },
+  "live_engines": {
+    "measured_on": "2026-12-27",
+    "commit": "6ecff9e",
+    "is_laptop_quiet": false,
+    "note": null,
+    "records": 1000000,
+    "one_engine_for_both": 1710000,
+    "both_symbols": 2600000,
+    "btcusdt": 1610000,
+    "ethusdt": 2300000
+  },
+  "backtest_day": {
+    "measured_on": "2026-12-26",
+    "commit": "6c62be6",
+    "is_laptop_quiet": false,
+    "note": null,
+    "symbol": "BTCUSDT",
+    "days": 1,
+    "records": 5921119,
+    "seconds": 14.4
+  },
+  "backtest_week": null,
+  "crash_loop": {
+    "measured_on": "2026-12-26",
+    "commit": "4e2e5bc",
+    "is_laptop_quiet": false,
+    "note": null,
+    "rebuilds": 100,
+    "median_seconds": 0.414,
+    "longest_seconds": 0.665,
+    "empty_tape_seconds": 0.184,
+    "last_tape_seconds": 0.626,
+    "last_tape_records": 135974
+  },
+  "tools": {
+    "measured_on": "2026-12-26 and 27",
+    "is_laptop_quiet": false,
+    "tape_records": 19586060,
+    "import_seconds": 320,
+    "coverage_seconds": 31
+  },
+  "coverage": null,
+  "load_tests": [
+    {
+      "measured_on": "2026-12-29",
+      "bots": 2000,
+      "goal_orders_per_second": 500,
+      "goal_p99_ms": 50,
+      "knee": [
+        62.5,
+        65.7
+      ],
+      "steady": {
+        "orders_per_second": 40.0,
+        "seconds": 600,
+        "acks_per_second": 40.0,
+        "p50_ms": 19.3,
+        "p99_ms": 43.3,
+        "sent_late_p99_ms": 2.7,
+        "settled_after_seconds": 0,
+        "gateway_cpus": 0.74,
+        "database_cpus": 0.38,
+        "simulator_cpus": 0.17,
+        "ledger_cpus": 0.09
+      },
+      "overload": {
+        "orders_per_second": 500.0,
+        "seconds": 600,
+        "acks_per_second": 2.9,
+        "p50_ms": null,
+        "p99_ms": null,
+        "sent_late_p99_ms": 99169.1,
+        "settled_after_seconds": 211,
+        "gateway_cpus": 0.92,
+        "database_cpus": 0.05,
+        "simulator_cpus": 0.08,
+        "ledger_cpus": 0.0
+      },
+      "search": [
+        {
+          "orders_per_second": 25.0,
+          "seconds": 60,
+          "acks_per_second": 25.0,
+          "p50_ms": 13.9,
+          "p99_ms": 22.7,
+          "sent_late_p99_ms": 1.4,
+          "settled_after_seconds": 0,
+          "gateway_cpus": 0.38,
+          "database_cpus": 0.12,
+          "simulator_cpus": 0.12,
+          "ledger_cpus": 0.04
+        },
+        {
+          "orders_per_second": 50.0,
+          "seconds": 60,
+          "acks_per_second": 50.0,
+          "p50_ms": 15.2,
+          "p99_ms": 29.4,
+          "sent_late_p99_ms": 2.1,
+          "settled_after_seconds": 0,
+          "gateway_cpus": 0.69,
+          "database_cpus": 0.23,
+          "simulator_cpus": 0.17,
+          "ledger_cpus": 0.09
+        },
+        {
+          "orders_per_second": 100.0,
+          "seconds": 60,
+          "acks_per_second": 99.9,
+          "p50_ms": 42.3,
+          "p99_ms": 302.4,
+          "sent_late_p99_ms": 2.2,
+          "settled_after_seconds": 16,
+          "gateway_cpus": 1.03,
+          "database_cpus": 0.41,
+          "simulator_cpus": 0.2,
+          "ledger_cpus": 0.1
+        },
+        {
+          "orders_per_second": 100.0,
+          "seconds": 60,
+          "acks_per_second": 100.0,
+          "p50_ms": 40.6,
+          "p99_ms": 157.9,
+          "sent_late_p99_ms": 2.3,
+          "settled_after_seconds": 14,
+          "gateway_cpus": 1.03,
+          "database_cpus": 0.4,
+          "simulator_cpus": 0.19,
+          "ledger_cpus": 0.11
+        },
+        {
+          "orders_per_second": 75.0,
+          "seconds": 60,
+          "acks_per_second": 75.0,
+          "p50_ms": 22.1,
+          "p99_ms": 141.2,
+          "sent_late_p99_ms": 2.3,
+          "settled_after_seconds": 0,
+          "gateway_cpus": 0.97,
+          "database_cpus": 0.36,
+          "simulator_cpus": 0.22,
+          "ledger_cpus": 0.14
+        },
+        {
+          "orders_per_second": 75.0,
+          "seconds": 60,
+          "acks_per_second": 75.0,
+          "p50_ms": 21.9,
+          "p99_ms": 66.5,
+          "sent_late_p99_ms": 2.3,
+          "settled_after_seconds": 0,
+          "gateway_cpus": 0.97,
+          "database_cpus": 0.35,
+          "simulator_cpus": 0.21,
+          "ledger_cpus": 0.14
+        },
+        {
+          "orders_per_second": 62.5,
+          "seconds": 60,
+          "acks_per_second": 62.5,
+          "p50_ms": 17.3,
+          "p99_ms": 38.8,
+          "sent_late_p99_ms": 1.9,
+          "settled_after_seconds": 0,
+          "gateway_cpus": 0.82,
+          "database_cpus": 0.3,
+          "simulator_cpus": 0.19,
+          "ledger_cpus": 0.11
+        },
+        {
+          "orders_per_second": 68.8,
+          "seconds": 60,
+          "acks_per_second": 68.8,
+          "p50_ms": 19.2,
+          "p99_ms": 78.3,
+          "sent_late_p99_ms": 2.4,
+          "settled_after_seconds": 0,
+          "gateway_cpus": 0.9,
+          "database_cpus": 0.32,
+          "simulator_cpus": 0.19,
+          "ledger_cpus": 0.13
+        },
+        {
+          "orders_per_second": 68.8,
+          "seconds": 60,
+          "acks_per_second": 68.8,
+          "p50_ms": 19.0,
+          "p99_ms": 44.3,
+          "sent_late_p99_ms": 2.2,
+          "settled_after_seconds": 0,
+          "gateway_cpus": 0.9,
+          "database_cpus": 0.32,
+          "simulator_cpus": 0.2,
+          "ledger_cpus": 0.13
+        },
+        {
+          "orders_per_second": 68.8,
+          "seconds": 60,
+          "acks_per_second": 68.8,
+          "p50_ms": 19.1,
+          "p99_ms": 53.3,
+          "sent_late_p99_ms": 2.3,
+          "settled_after_seconds": 0,
+          "gateway_cpus": 0.91,
+          "database_cpus": 0.32,
+          "simulator_cpus": 0.2,
+          "ledger_cpus": 0.13
+        },
+        {
+          "orders_per_second": 65.7,
+          "seconds": 60,
+          "acks_per_second": 65.7,
+          "p50_ms": 18.2,
+          "p99_ms": 55.6,
+          "sent_late_p99_ms": 2.0,
+          "settled_after_seconds": 0,
+          "gateway_cpus": 0.86,
+          "database_cpus": 0.3,
+          "simulator_cpus": 0.2,
+          "ledger_cpus": 0.12
+        },
+        {
+          "orders_per_second": 65.7,
+          "seconds": 60,
+          "acks_per_second": 65.7,
+          "p50_ms": 18.5,
+          "p99_ms": 52.2,
+          "sent_late_p99_ms": 2.4,
+          "settled_after_seconds": 0,
+          "gateway_cpus": 0.86,
+          "database_cpus": 0.31,
+          "simulator_cpus": 0.19,
+          "ledger_cpus": 0.12
+        }
+      ],
+      "limit": {
+        "sent": 12100,
+        "taken": 6149,
+        "allowed": 6160,
+        "refused": 5951
+      },
+      "foreign_requests_refused": 2344,
+      "own_lists_checked": 586
+    }
+  ],
+  "chaos": {
+    "compose": {
+      "measured_on": "2026-12-29",
+      "runs": [
+        {
+          "scenario": "kill-gateway",
+          "orders": 74,
+          "fills": 53,
+          "orders_under_way": 11,
+          "faults": 1,
+          "recovery_seconds": [
+            3.3
+          ],
+          "duplicate_fills": 0,
+          "differences": 0
+        },
+        {
+          "scenario": "kill-gateway",
+          "orders": 176,
+          "fills": 121,
+          "orders_under_way": 32,
+          "faults": 3,
+          "recovery_seconds": [
+            2.6,
+            3.0,
+            4.0
+          ],
+          "duplicate_fills": 0,
+          "differences": 0
+        },
+        {
+          "scenario": "kill-ledger",
+          "orders": 351,
+          "fills": 240,
+          "orders_under_way": 251,
+          "faults": 3,
+          "recovery_seconds": [
+            26.8,
+            18.0,
+            9.2
+          ],
+          "duplicate_fills": 0,
+          "differences": 0
+        },
+        {
+          "scenario": "kill-simulator",
+          "orders": 424,
+          "fills": 198,
+          "orders_under_way": 149,
+          "faults": 3,
+          "recovery_seconds": null,
+          "duplicate_fills": 0,
+          "differences": 0
+        },
+        {
+          "scenario": "freeze-simulator",
+          "orders": 408,
+          "fills": 274,
+          "orders_under_way": 79,
+          "faults": 3,
+          "recovery_seconds": [
+            3.4,
+            3.3,
+            3.4
+          ],
+          "duplicate_fills": 0,
+          "differences": 0
+        },
+        {
+          "scenario": "restart-redpanda",
+          "orders": 1433,
+          "fills": 796,
+          "orders_under_way": 953,
+          "faults": 3,
+          "recovery_seconds": [
+            1.5,
+            30.2,
+            11.7
+          ],
+          "duplicate_fills": 0,
+          "differences": 0
+        },
+        {
+          "scenario": "drop-network",
+          "orders": 888,
+          "fills": 597,
+          "orders_under_way": 219,
+          "faults": 12,
+          "recovery_seconds": [
+            0.5,
+            1.1,
+            2.3,
+            1.4,
+            0.2,
+            1.1,
+            2.1,
+            1.0,
+            0.4,
+            1.1,
+            2.3,
+            0.9
+          ],
+          "duplicate_fills": 0,
+          "differences": 0
+        },
+        {
+          "scenario": "delay-network",
+          "orders": 252,
+          "fills": 174,
+          "orders_under_way": 34,
+          "faults": 3,
+          "recovery_seconds": [
+            0.2,
+            0.2,
+            0.7
+          ],
+          "duplicate_fills": 0,
+          "differences": 0
+        }
+      ]
+    },
+    "kind": null
+  },
+  "realism": [
+    {
+      "night": "27 to 28 December 2026",
+      "orders": 1246,
+      "judging_orders": 641,
+      "mismatch_proportional": 0.0283,
+      "mismatch_pessimistic": 0.0272,
+      "stretches_proportional": 1,
+      "stretches_pessimistic": 9,
+      "fill_seconds_testnet": 18.4,
+      "fill_seconds_proportional": 6.3,
+      "fill_seconds_pessimistic": 7.3
+    },
+    {
+      "night": "28 to 29 December 2026",
+      "orders": 1285,
+      "judging_orders": 739,
+      "mismatch_proportional": 0.0292,
+      "mismatch_pessimistic": 0.0269,
+      "stretches_proportional": 0,
+      "stretches_pessimistic": 10,
+      "fill_seconds_testnet": 17.7,
+      "fill_seconds_proportional": 5.6,
+      "fill_seconds_pessimistic": 6.2
+    }
+  ]
+}
