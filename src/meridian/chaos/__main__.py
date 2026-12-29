@@ -11,11 +11,14 @@ import signal
 import sys
 from collections.abc import Callable, Sequence
 from decimal import Decimal
+from functools import partial
 from pathlib import Path
 
 import httpx
 
 from meridian.chaos._bots import Pace, parse_accounts
+from meridian.chaos._compose import ComposeStack
+from meridian.chaos._pods import PodStack
 from meridian.chaos._results import REPORT_FILE, RunResult, save_result
 from meridian.chaos._run import Plan, run_scenario
 from meridian.chaos._scenarios import SCENARIOS
@@ -83,7 +86,11 @@ def main(arguments: Sequence[str] | None = None) -> int:
     try:
         url = os.environ.get("MERIDIAN_GATEWAY_URL")
         plan = Plan(
-            project=options.project,
+            find_stack=(
+                partial(PodStack.find, options.kind)
+                if options.kind
+                else partial(ComposeStack.find, options.project)
+            ),
             target=options.target,
             accounts=parse_accounts(required_env("MERIDIAN_CHAOS_ACCOUNTS")),
             pace=Pace(
@@ -96,7 +103,7 @@ def main(arguments: Sequence[str] | None = None) -> int:
             trade_seconds=options.seconds,
             gateway_url=None if url is None else require_http_url(url),
         )
-        names = list(SCENARIOS) if _EVERY in options.scenarios else options.scenarios
+        names = _names(options.scenarios, has_toxiproxy=options.kind is None)
         results = asyncio.run(_run_all(names, plan, options.out))
     except asyncio.CancelledError:
         print("stopped before the end", file=sys.stderr)
@@ -113,6 +120,22 @@ def main(arguments: Sequence[str] | None = None) -> int:
         return 1
     print(f"report: {options.out / REPORT_FILE}")
     return 0 if all(result.is_passed for result in results) else 1
+
+
+def _names(asked: Sequence[str], *, has_toxiproxy: bool) -> list[str]:
+    """The scenarios to run. `all` is every one that the stack can have."""
+    possible = [
+        name
+        for name, scenario in SCENARIOS.items()
+        if has_toxiproxy or not scenario.needs_toxiproxy
+    ]
+    if _EVERY in asked:
+        return possible
+    if impossible := [name for name in asked if name not in possible]:
+        raise ValueError(
+            f"{', '.join(impossible)} needs Toxiproxy, which only a Compose stack can have"
+        )
+    return list(asked)
 
 
 def _positive[T: (int, float)](number: Callable[[str], T]) -> Callable[[str], T]:
@@ -135,15 +158,18 @@ def _parser() -> argparse.ArgumentParser:
         + "; ".join(f"{name}: {scenario.summary}" for name, scenario in SCENARIOS.items()),
     )
     parser.add_argument("scenarios", nargs="+", choices=[*SCENARIOS, _EVERY], metavar="scenario")
-    parser.add_argument(
-        "--project", required=True, help="the Compose project to break, never guessed"
-    )
+    stack = parser.add_mutually_exclusive_group(required=True)
+    stack.add_argument("--project", help="the Compose project to break, never guessed")
+    stack.add_argument("--kind", metavar="CLUSTER", help="or the kind cluster, by killing pods")
     parser.add_argument(
         "--target", required=True, help="names the machine and the markets in the results"
     )
     parser.add_argument("--rounds", type=_positive(int), default=3, help="faults per scenario")
     parser.add_argument(
-        "--seconds", type=_positive(float), default=5.0, help="of trading after each round"
+        "--seconds",
+        type=_positive(float),
+        default=5.0,
+        help="of trading in each round after recovery",
     )
     parser.add_argument("--bots", type=_positive(int), default=2, help="per Account")
     parser.add_argument("--orders-per-second", type=_positive(float), default=2.0, help="per Bot")

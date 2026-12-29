@@ -1,0 +1,13 @@
+# Tempo, Prometheus and Grafana, for `stack.sh up --observability`. stack.sh makes their
+# ConfigMaps from the directories that compose.yaml mounts.
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+namespace: meridian
+resources:
+  - observability.yaml
+patches:
+  - target: { name: "gateway|gateway-relay|ledger", group: apps }
+    patch: |
+      - op: add
+        path: /spec/template/spec/containers/0/env/-
+        value: { name: OTEL_EXPORTER_OTLP_ENDPOINT, value: "http://tempo:4318" }

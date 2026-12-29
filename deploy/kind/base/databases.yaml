@@ -1,0 +1,106 @@
+# Remove and restore the gateway's database and the Simulator's Tape together, as in compose.yaml.
+apiVersion: v1
+kind: Service
+metadata:
+  name: gateway-db
+spec:
+  selector: { app.kubernetes.io/name: gateway-db }
+  ports: [{ port: 5432 }]
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: gateway-db
+spec:
+  serviceName: gateway-db
+  selector:
+    matchLabels: { app.kubernetes.io/name: gateway-db }
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: gateway-db }
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      containers:
+        - name: postgres
+          image: postgres:17-alpine
+          env:
+            - { name: POSTGRES_DB, value: gateway }
+            - { name: POSTGRES_USER, value: gateway_owner }
+            - name: POSTGRES_PASSWORD
+              valueFrom: { secretKeyRef: { name: gateway-db, key: GATEWAY_OWNER_PASSWORD } }
+            - name: GATEWAY_APP_PASSWORD
+              valueFrom: { secretKeyRef: { name: gateway-db, key: GATEWAY_APP_PASSWORD } }
+            - name: GATEWAY_OPERATOR_PASSWORD
+              valueFrom: { secretKeyRef: { name: gateway-db, key: GATEWAY_OPERATOR_PASSWORD } }
+            - name: GATEWAY_RELAY_PASSWORD
+              valueFrom: { secretKeyRef: { name: gateway-db, key: GATEWAY_RELAY_PASSWORD } }
+          readinessProbe:
+            # Over TCP, which the server refuses until its first-start setup is finished.
+            exec:
+              command: [pg_isready, -h, 127.0.0.1, -U, gateway_owner, -d, gateway]
+            periodSeconds: 2
+            timeoutSeconds: 5
+          volumeMounts:
+            - { name: data, mountPath: /var/lib/postgresql/data }
+            - { name: roles, mountPath: /docker-entrypoint-initdb.d }
+      volumes:
+        - name: roles
+          configMap: { name: gateway-db-roles }
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources: { requests: { storage: 5Gi } }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ledger-db
+spec:
+  selector: { app.kubernetes.io/name: ledger-db }
+  ports: [{ port: 5432 }]
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: ledger-db
+spec:
+  serviceName: ledger-db
+  selector:
+    matchLabels: { app.kubernetes.io/name: ledger-db }
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: ledger-db }
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      containers:
+        - name: postgres
+          image: postgres:17-alpine
+          env:
+            - { name: POSTGRES_DB, value: ledger }
+            - { name: POSTGRES_USER, value: ledger_owner }
+            - name: POSTGRES_PASSWORD
+              valueFrom: { secretKeyRef: { name: ledger-db, key: LEDGER_OWNER_PASSWORD } }
+            - name: LEDGER_APP_PASSWORD
+              valueFrom: { secretKeyRef: { name: ledger-db, key: LEDGER_APP_PASSWORD } }
+          readinessProbe:
+            # Over TCP, which the server refuses until its first-start setup is finished.
+            exec:
+              command: [pg_isready, -h, 127.0.0.1, -U, ledger_owner, -d, ledger]
+            periodSeconds: 2
+            timeoutSeconds: 5
+          volumeMounts:
+            - { name: data, mountPath: /var/lib/postgresql/data }
+            - { name: roles, mountPath: /docker-entrypoint-initdb.d }
+      volumes:
+        - name: roles
+          configMap: { name: ledger-db-roles }
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources: { requests: { storage: 5Gi } }

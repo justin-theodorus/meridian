@@ -1,0 +1,98 @@
+# The only Service that leads out of the cluster, to 127.0.0.1 of the host (cluster.yaml).
+apiVersion: v1
+kind: Service
+metadata:
+  name: gateway-public
+spec:
+  type: NodePort
+  selector: { app.kubernetes.io/name: gateway }
+  ports: [{ port: 8000, nodePort: 30080 }]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: gateway
+spec:
+  selector: { app.kubernetes.io/name: gateway }
+  ports: [{ name: metrics, port: 9464 }]
+---
+# Serves the dashboard too. A StatefulSet, because one gateway may run per database, and a
+# Deployment starts a new pod while a deleted one still stops (ADR 0022).
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: gateway
+  labels: { stage: gateway }
+spec:
+  replicas: 1
+  serviceName: gateway
+  selector:
+    matchLabels: { app.kubernetes.io/name: gateway }
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: gateway }
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      containers:
+        - name: gateway
+          image: meridian-gateway
+          env:
+            - name: PASSWORD
+              valueFrom: { secretKeyRef: { name: gateway-db, key: GATEWAY_APP_PASSWORD } }
+            - name: MERIDIAN_GATEWAY_DATABASE_URL
+              value: postgresql://gateway_app:$(PASSWORD)@gateway-db/gateway
+            - name: MERIDIAN_GATEWAY_MASTER_KEY
+              valueFrom: { secretKeyRef: { name: gateway-master-key, key: GATEWAY_MASTER_KEY } }
+            - { name: MERIDIAN_GATEWAY_COOKIE_SECURE, value: "true" }
+            - { name: MERIDIAN_GATEWAY_SUBMIT_LIMIT, value: "100" }
+            - { name: MERIDIAN_GATEWAY_SUBMIT_WINDOW_SECONDS, value: "10" }
+            - { name: MERIDIAN_GATEWAY_CREDENTIAL_CHECK_LIMIT, value: "10" }
+            - { name: MERIDIAN_GATEWAY_CREDENTIAL_CHECK_WINDOW_SECONDS, value: "60" }
+            - { name: MERIDIAN_LEDGER_URL, value: "http://ledger-api:8200" }
+            # Never through a proxy or a service mesh: one that resends a request could place an
+            # Order twice (ADR 0011, 0022).
+            - name: MERIDIAN_SIMULATOR_URL
+              value: http://simulator:8100
+            - { name: MERIDIAN_KAFKA_BOOTSTRAP_SERVERS, value: "redpanda:9092" }
+            - { name: MERIDIAN_METRICS_PORT, value: "9464" }
+          readinessProbe:
+            httpGet: { path: /healthz, port: 8000 }
+            periodSeconds: 2
+            timeoutSeconds: 5
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: gateway-relay
+spec:
+  selector: { app.kubernetes.io/name: gateway-relay }
+  ports: [{ name: metrics, port: 9464 }]
+---
+# Publishes the gateway's outbox to the bus.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: gateway-relay
+  labels: { stage: gateway }
+spec:
+  strategy: { type: Recreate }
+  selector:
+    matchLabels: { app.kubernetes.io/name: gateway-relay }
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: gateway-relay }
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      containers:
+        - name: gateway-relay
+          image: meridian-gateway
+          command: [meridian-gateway, relay]
+          env:
+            - name: PASSWORD
+              valueFrom: { secretKeyRef: { name: gateway-db, key: GATEWAY_RELAY_PASSWORD } }
+            - name: MERIDIAN_GATEWAY_RELAY_DATABASE_URL
+              value: postgresql://gateway_relay:$(PASSWORD)@gateway-db/gateway
+            - { name: MERIDIAN_KAFKA_BOOTSTRAP_SERVERS, value: "redpanda:9092" }
+            - { name: MERIDIAN_METRICS_PORT, value: "9464" }

@@ -1,0 +1,75 @@
+# Books every fill on the bus. It stops on any failure and resumes where it was.
+apiVersion: v1
+kind: Service
+metadata:
+  name: ledger
+spec:
+  selector: { app.kubernetes.io/name: ledger }
+  ports: [{ name: metrics, port: 9464 }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ledger
+  labels: { stage: ledger }
+spec:
+  strategy: { type: Recreate }
+  selector:
+    matchLabels: { app.kubernetes.io/name: ledger }
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: ledger }
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      containers:
+        - name: ledger
+          image: meridian-ledger
+          env:
+            - name: PASSWORD
+              valueFrom: { secretKeyRef: { name: ledger-db, key: LEDGER_APP_PASSWORD } }
+            - name: MERIDIAN_LEDGER_DATABASE_URL
+              value: postgresql://ledger_app:$(PASSWORD)@ledger-db/ledger
+            - { name: MERIDIAN_KAFKA_BOOTSTRAP_SERVERS, value: "redpanda:9092" }
+            - { name: MERIDIAN_METRICS_PORT, value: "9464" }
+---
+# The Ledger's internal API. It has no authentication and can fund any Account, so it is reachable
+# inside the cluster only.
+apiVersion: v1
+kind: Service
+metadata:
+  name: ledger-api
+spec:
+  selector: { app.kubernetes.io/name: ledger-api }
+  ports:
+    - { name: http, port: 8200 }
+    - { name: metrics, port: 9464 }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ledger-api
+  labels: { stage: ledger }
+spec:
+  selector:
+    matchLabels: { app.kubernetes.io/name: ledger-api }
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: ledger-api }
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      containers:
+        - name: ledger-api
+          image: meridian-ledger
+          command: [uvicorn, --factory, "meridian.ledger.api:create_app", --host, 0.0.0.0, --port, "8200"]
+          env:
+            - name: PASSWORD
+              valueFrom: { secretKeyRef: { name: ledger-db, key: LEDGER_APP_PASSWORD } }
+            - name: MERIDIAN_LEDGER_DATABASE_URL
+              value: postgresql://ledger_app:$(PASSWORD)@ledger-db/ledger
+            - { name: MERIDIAN_METRICS_PORT, value: "9464" }
+          readinessProbe:
+            httpGet: { path: /healthz, port: 8200 }
+            periodSeconds: 2
+            timeoutSeconds: 5

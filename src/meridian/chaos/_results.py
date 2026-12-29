@@ -1,6 +1,7 @@
 """What a run found, kept as one JSON file per run and as a table over all of them."""
 
 import statistics
+from collections import Counter
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -14,8 +15,22 @@ class FaultResult(BaseModel):
     struck_at: AwareDatetime
     orders_under_way: int
     """Saved but not acknowledged by the Venue, or filled but not booked, when the fault struck."""
-    recovery_seconds: float | None
-    """From the start of the repair until a fill of an Order submitted after it was booked."""
+    recovery_seconds_by_venue: dict[str, float | None] | None = None
+    """For each Venue, from the start of the repair until a fill of an Order submitted there after
+    it was booked. None for a Venue where that did not happen before the round ended, and for all
+    of them in files from before this was measured per Venue."""
+
+    @property
+    def recovery_seconds(self) -> float | None:
+        """That of the slowest Venue. None if one did not recover, or none was measured."""
+        times = (self.recovery_seconds_by_venue or {}).values()
+        seconds = [each for each in times if each is not None]
+        return max(seconds) if seconds and len(seconds) == len(times) else None
+
+    @property
+    def unrecovered_venues(self) -> list[str]:
+        times = self.recovery_seconds_by_venue or {}
+        return [venue for venue, seconds in times.items() if seconds is None]
 
 
 class RunResult(BaseModel):
@@ -90,7 +105,12 @@ def _render_target(target: str, runs: Sequence[RunResult]) -> str:
     header = (
         *("Started (UTC)", "Scenario", "Venues", "Faults mid-order", "Submits", "Orders"),
         *("Orders under way", "Fills"),
-        *("Duplicate fills", "Differences", "Recovery, median and longest", "Result"),
+        *(
+            "Duplicate fills",
+            "Differences",
+            "Recovery of the slowest Venue, median and longest",
+            "Result",
+        ),
     )
     duplicates = sum(len(run.duplicate_fills) for run in runs)
     differences = sum(len(run.differences) for run in runs)
@@ -106,9 +126,9 @@ def _render_target(target: str, runs: Sequence[RunResult]) -> str:
             *(_row(cells) for cells in (header, ["---"] * len(header), *rows)),
             "",
             "Orders under way had not been acknowledged by the Venue, or had a fill that was not "
-            "booked, when a fault struck. Recovery is from the start of the repair until a fill of "
-            "a new Order was booked. A submit without an Order was refused, for example by the "
-            "submit limit, or got no answer.",
+            "booked, when a fault struck. Recovery is from the start of the repair until a fill "
+            "of a new Order at the slowest Venue was booked. A submit without an Order was "
+            "refused, for example by the submit limit, or got no answer.",
             "",
             f"Machines: {', '.join(sorted({run.machine for run in runs}))}",
             "",
@@ -117,10 +137,21 @@ def _render_target(target: str, runs: Sequence[RunResult]) -> str:
 
 
 def _recovery(run: RunResult) -> str:
-    seconds = [fault.recovery_seconds for fault in run.faults if fault.recovery_seconds is not None]
-    if not seconds:
+    if not run.faults:
         return "not measured"
-    return f"{statistics.median(seconds):.1f} s, {max(seconds):.1f} s"
+    if any(fault.recovery_seconds_by_venue is None for fault in run.faults):
+        return "left out, not measured per Venue"
+    seconds = [fault.recovery_seconds for fault in run.faults if fault.recovery_seconds is not None]
+    failures = Counter(venue for fault in run.faults for venue in fault.unrecovered_venues)
+    return "; ".join(
+        [
+            *([f"{statistics.median(seconds):.1f} s, {max(seconds):.1f} s"] if seconds else []),
+            *(
+                f"{venue} did not recover from {count} of {len(run.faults)}"
+                for venue, count in sorted(failures.items())
+            ),
+        ]
+    )
 
 
 def _row(cells: Sequence[object]) -> str:

@@ -1,18 +1,14 @@
-"""One Docker Compose project, broken and repaired through the Docker CLI.
-
-Containers are found by the labels Compose gives them, so neither its files nor its settings are
-needed here. Only containers that ran at the start are ever touched, and none is ever created.
-"""
+"""What the harness does to a running stack, wherever its services run."""
 
 import asyncio
-import json
 import logging
 import time
-from collections.abc import Collection
+from abc import ABC, abstractmethod
+from collections.abc import Iterable
 from datetime import datetime
-from typing import Any, Self
+from typing import ClassVar
 
-_COMMAND_TIMEOUT_SECONDS = 60
+COMMAND_TIMEOUT_SECONDS = 60
 HEALTHY_TIMEOUT_SECONDS = 120
 _POLL_SECONDS = 0.2
 
@@ -23,62 +19,37 @@ class StackError(Exception):
     """The stack is not as the run needs it, or Docker refused a command."""
 
 
-class Stack:
-    def __init__(self, containers: dict[str, str]) -> None:
-        self._containers = containers
+class Stack(ABC):
+    """A stack of which only services that ran at the start are ever broken."""
+
+    replaces_what_was_killed: ClassVar[bool]
+    """Whether a killed service comes back by itself, at once."""
+
+    def __init__(self, services: Iterable[str]) -> None:
+        self._services = tuple(services)
         self._broken: set[str] = set()
 
-    @classmethod
-    async def find(cls, project: str, services: Collection[str]) -> Self:
-        """Find the project's running containers. Raises StackError unless each service has one."""
-        containers = {}
-        for service in services:
-            found = await _docker(
-                *("ps", "--quiet", "--no-trunc", "--filter", "status=running"),
-                *("--filter", f"label=com.docker.compose.project={project}"),
-                *("--filter", f"label=com.docker.compose.service={service}"),
-                *("--filter", "label=com.docker.compose.oneoff=False"),
-            )
-            ids = found.split()
-            if len(ids) != 1:
-                raise StackError(
-                    f"the Compose project {project} has {len(ids)} running containers of the "
-                    f"service {service}, not one"
-                )
-            containers[service] = ids[0]
-        return cls(containers)
-
     async def kill(self, service: str) -> None:
-        """SIGKILL. Docker does not start a container again that was killed this way."""
+        """SIGKILL, with nothing in between."""
         self._broken.add(service)
-        await _docker("kill", self._containers[service])
+        await self._kill(service)
         logger.info("Killed %s", service)
 
     async def pause(self, service: str) -> None:
         """Freeze every process of it, and keep its connections open."""
         self._broken.add(service)
-        await _docker("pause", self._containers[service])
+        await self._pause(service)
         logger.info("Froze %s", service)
 
-    async def ended_at(self, service: str) -> datetime:
-        """When the service last stopped running, by the clock of the machine it runs on."""
-        return datetime.fromisoformat((await self._state(service))["FinishedAt"])
-
     async def restart(self, service: str) -> None:
+        """Stop it in an orderly way and start it again."""
         self._broken.add(service)
-        await _docker("restart", self._containers[service])
+        await self._restart(service)
         logger.info("Restarted %s", service)
 
+    @abstractmethod
     async def repair(self, service: str) -> None:
         """Have the service run again, whatever was done to it, without waiting for its health."""
-        state = await self._state(service)
-        if state["Paused"]:
-            await _docker("unpause", self._containers[service])
-        elif not state["Running"]:
-            await _docker("start", self._containers[service])
-        else:
-            return
-        logger.info("%s runs again", service)
 
     async def repair_all(self) -> None:
         """Repair what this run broke, and wait until all of the stack is healthy.
@@ -93,49 +64,50 @@ class Stack:
                 failures.append(f"{service}: {error}")
         if failures:
             raise StackError(f"could not repair {'; '.join(failures)}")
-        for service in self._containers:
+        for service in self._services:
             await self.wait_until_healthy(service)
 
     async def wait_until_healthy(self, service: str) -> None:
         deadline = time.monotonic() + HEALTHY_TIMEOUT_SECONDS
-        while True:
-            state = await self._state(service)
-            # A service without a health check only has to run.
-            health = state.get("Health", {}).get("Status", "healthy")
-            if state["Running"] and not state["Paused"] and health == "healthy":
-                return
+        while (ailment := await self._ailment(service)) is not None:
             if time.monotonic() > deadline:
-                raise StackError(f"{service} is {state['Status']} and {health}, not healthy")
+                raise StackError(f"{service} is {ailment}, not healthy")
             await asyncio.sleep(_POLL_SECONDS)
 
+    @abstractmethod
+    async def ended_at(self, service: str) -> datetime:
+        """When the service last stopped running, by the clock of the machine it runs on."""
+
+    @abstractmethod
     async def execute(
         self,
         service: str,
         *command: str,
         stdin: str = "",
-        timeout_seconds: float = _COMMAND_TIMEOUT_SECONDS,
+        timeout_seconds: float = COMMAND_TIMEOUT_SECONDS,
     ) -> str:
         """Run a command in the service's container and return what it prints."""
-        return await _docker(
-            *("exec", "--interactive", self._containers[service], *command),
-            stdin=stdin,
-            timeout_seconds=timeout_seconds,
-        )
 
-    async def _state(self, service: str) -> dict[str, Any]:
-        state: dict[str, Any] = json.loads(
-            await _docker("inspect", "--format", "{{json .State}}", self._containers[service])
-        )
-        return state
-
+    @abstractmethod
     async def address(self, service: str, port: int) -> str:
         """The host and port at which the host reaches a port of the service."""
-        published = await _docker("port", self._containers[service], f"{port}/tcp")
-        return published.splitlines()[0].replace("0.0.0.0", "127.0.0.1")
+
+    @abstractmethod
+    async def _kill(self, service: str) -> None: ...
+
+    @abstractmethod
+    async def _pause(self, service: str) -> None: ...
+
+    @abstractmethod
+    async def _restart(self, service: str) -> None: ...
+
+    @abstractmethod
+    async def _ailment(self, service: str) -> str | None:
+        """What keeps the service from being healthy, if anything does."""
 
 
-async def _docker(
-    *arguments: str, stdin: str = "", timeout_seconds: float = _COMMAND_TIMEOUT_SECONDS
+async def docker(
+    *arguments: str, stdin: str = "", timeout_seconds: float = COMMAND_TIMEOUT_SECONDS
 ) -> str:
     process = await asyncio.create_subprocess_exec(
         "docker",

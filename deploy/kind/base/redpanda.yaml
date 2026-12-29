@@ -1,0 +1,52 @@
+# The event bus. It has no authentication, so it is reachable inside the cluster only.
+apiVersion: v1
+kind: Service
+metadata:
+  name: redpanda
+spec:
+  selector: { app.kubernetes.io/name: redpanda }
+  ports:
+    - { name: kafka, port: 9092 }
+    - { name: admin, port: 9644 }
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: redpanda
+spec:
+  serviceName: redpanda
+  selector:
+    matchLabels: { app.kubernetes.io/name: redpanda }
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: redpanda }
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      containers:
+        - name: redpanda
+          image: redpandadata/redpanda:v26.3.2
+          args:
+            - redpanda
+            - start
+            - --smp=1
+            - --memory=1G
+            - --overprovisioned
+            - --kafka-addr=0.0.0.0:9092
+            - --advertise-kafka-addr=redpanda:9092
+            # It is the only broker, and a new pod has another address.
+            - --rpc-addr=127.0.0.1:33145
+            - --advertise-rpc-addr=127.0.0.1:33145
+          readinessProbe:
+            exec:
+              command: [bash, -c, "rpk cluster health | grep -qE 'Healthy:.+true'"]
+            periodSeconds: 3
+            timeoutSeconds: 5
+          volumeMounts:
+            - { name: data, mountPath: /var/lib/redpanda/data }
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources: { requests: { storage: 10Gi } }

@@ -1,0 +1,17 @@
+# A fake market and a fake testnet in place of the real ones, for `stack.sh up --fakes`.
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+namespace: meridian
+resources:
+  - fakes.yaml
+configMapGenerator:
+  - name: fake-binance
+    files: [../../../tests/fake_binance.py]
+  # The testnet's fake has the same name in another directory.
+  - name: fake-testnet
+    files: [fake_testnet.py=../../../tests/gateway/fake_binance.py]
+  - name: fake-testnet-gateway
+    files: [../../chaos/fake_testnet_gateway.py]
+patches:
+  - path: simulator.yaml
+  - path: gateway.yaml

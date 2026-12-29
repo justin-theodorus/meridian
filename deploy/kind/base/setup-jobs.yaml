@@ -1,0 +1,68 @@
+# What Compose runs as one-shot services. stack.sh replaces the Jobs at each start.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: gateway-migrate
+  labels: { stage: setup }
+spec:
+  template:
+    spec:
+      restartPolicy: OnFailure
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      containers:
+        - name: migrate
+          image: meridian-gateway
+          command: [meridian-gateway, migrate]
+          env:
+            - name: PASSWORD
+              valueFrom: { secretKeyRef: { name: gateway-db, key: GATEWAY_OWNER_PASSWORD } }
+            - name: MERIDIAN_GATEWAY_OWNER_DATABASE_URL
+              value: postgresql://gateway_owner:$(PASSWORD)@gateway-db/gateway
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: ledger-migrate
+  labels: { stage: setup }
+spec:
+  template:
+    spec:
+      restartPolicy: OnFailure
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      containers:
+        - name: migrate
+          image: meridian-ledger
+          command: [meridian-ledger, migrate]
+          env:
+            - name: PASSWORD
+              valueFrom: { secretKeyRef: { name: ledger-db, key: LEDGER_OWNER_PASSWORD } }
+            - name: MERIDIAN_LEDGER_OWNER_DATABASE_URL
+              value: postgresql://ledger_owner:$(PASSWORD)@ledger-db/ledger
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: redpanda-topics
+  labels: { stage: setup }
+spec:
+  template:
+    spec:
+      restartPolicy: OnFailure
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      containers:
+        - name: topics
+          image: redpandadata/redpanda:v26.3.2
+          command: [bash, -euc]
+          # The same topics as in compose.yaml, which says why they are set up like this.
+          args:
+            - |
+              create() { rpk topic create -Xbrokers=redpanda:9092 --if-not-exists "$@"; }
+              forever="--topic-config=retention.ms=-1 --topic-config=retention.bytes=-1"
+              durable="$forever --topic-config=write.caching=false"
+              create --partitions=12 $durable orders fills
+              create --partitions=1 $durable dead-letters
+              create --partitions=1 --topic-config=retention.ms=172800000 \
+                --topic-config=retention.bytes=-1 ticks

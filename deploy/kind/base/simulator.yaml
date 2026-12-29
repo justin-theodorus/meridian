@@ -1,0 +1,51 @@
+# The Venue of Simulator-routed Accounts. It has no authentication, so it is reachable inside the
+# cluster only.
+apiVersion: v1
+kind: Service
+metadata:
+  name: simulator
+spec:
+  # Its only pod gets every connection, ready or not. A gateway's requests then wait in front of a
+  # Simulator that hangs, as they do without Kubernetes.
+  publishNotReadyAddresses: true
+  selector: { app.kubernetes.io/name: simulator }
+  ports:
+    - { name: http, port: 8100 }
+    - { name: metrics, port: 9464 }
+---
+# A StatefulSet, so that a new Simulator starts only once the last one is gone (ADR 0022).
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: simulator
+  labels: { stage: gateway }
+spec:
+  replicas: 1
+  serviceName: simulator
+  selector:
+    matchLabels: { app.kubernetes.io/name: simulator }
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: simulator }
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      containers:
+        - name: simulator
+          image: meridian-simulator
+          env:
+            # For ticks only. The Simulator matches orders without the bus.
+            - { name: MERIDIAN_KAFKA_BOOTSTRAP_SERVERS, value: "redpanda:9092" }
+            - { name: MERIDIAN_METRICS_PORT, value: "9464" }
+          readinessProbe:
+            httpGet: { path: /healthz, port: 8100 }
+            periodSeconds: 2
+            timeoutSeconds: 5
+          volumeMounts:
+            - { name: data, mountPath: /data }
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources: { requests: { storage: 10Gi } }
