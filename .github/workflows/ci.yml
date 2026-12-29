@@ -111,6 +111,18 @@ jobs:
       - name: Break a stack of its own while Bots trade, and check it for drift
         run: deploy/chaos-test.sh --rounds 1 all
 
+  load:
+    name: Load generator
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      # At a low rate: it checks limits, isolation and lost Orders, and no latency.
+      - name: Put a little load on a stack of its own
+        run: deploy/load-test.sh
+
   bus:
     name: Outbox against Redpanda
     runs-on: ubuntu-latest
