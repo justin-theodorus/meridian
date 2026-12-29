@@ -1,4 +1,8 @@
-# The recorder on AWS
+# Meridian on AWS
+
+Two instances in Singapore, each in a CloudFormation stack of its own: the recorder, which is always on, and [the stack instance](#the-stack-instance), which runs the Docker Compose stack and is stopped when idle.
+
+# The recorder
 
 One always-on `t4g.micro` (Amazon Linux 2023, arm64) in Singapore records the Tape. Every 5 minutes it copies the closed segments to an S3 bucket, and a Mac pulls the last 7 days from there every hour. Everything but the reader's key is in one CloudFormation stack, `meridian-recorder`.
 
@@ -82,7 +86,7 @@ rm ~/Library/LaunchAgents/meridian.pull-tape.plist
 
 ## Remove everything
 
-With `output` from above. The last step but one deletes the whole recording.
+First [remove the stack instance](#remove-the-stack-instance). Then, with `output` from above. The last step but one deletes the whole recording.
 
 1. Stop the pull, as above.
 2. Delete the reader's key, without which the stack cannot delete its user, and remove the `[meridian-tape]` section from `~/.aws/credentials`:
@@ -104,3 +108,82 @@ With `output` from above. The last step but one deletes the whole recording.
 
 4. Delete the bucket with all segments: `aws s3 rb "s3://$bucket" --force`
 5. Check that nothing is left: `aws resourcegroupstaggingapi get-resources --tag-filters Key=Project,Values=meridian` lists nothing, though a deleted resource can stay in the list for a while. The budget can be deleted by hand.
+
+# The stack instance
+
+One `m7g.xlarge` (Amazon Linux 2023, arm64, 4 vCPUs, 16 GB, not burstable) runs the full Compose stack, observability included. Everything is in the CloudFormation stack `meridian-stack`. Its one disk holds the images, the Compose volumes and `.env`, and outlives a stop, but not the instance.
+
+## Cost of the stack instance
+
+Prices for ap-southeast-1, checked on 30 December 2026, without tax:
+
+| Item | Price | Running | Stopped |
+| --- | --- | --- | --- |
+| m7g.xlarge | $0.204 an hour | yes | no |
+| Public IPv4 address | $0.005 an hour | yes | no, a stop gives it back |
+| gp3 disk, 50 GB | $0.096 per GB and month | yes | yes |
+
+So a running hour costs $0.21, and a month $4.80 even if the instance never runs. Beside the recorder, the budget of $40 leaves about 90 running hours a month. A month without a stop would cost $157. The daily stop below is free.
+
+## Set it up
+
+Needs the recorder's stack, `jq`, the AWS CLI with its Session Manager plugin, and `aws login --profile meridian`.
+
+```sh
+deploy/aws/stack.sh deploy   # creates or updates the instance and installs Docker and `meridian-stack` on it
+deploy/aws/stack.sh shell    # a root shell on the instance
+```
+
+In that shell:
+
+```sh
+meridian-stack up            # builds and starts the full stack at main; `up <branch, tag or commit>` for another
+cd /opt/meridian && docker compose run --rm gateway-cli create-user <username> --role user
+```
+
+The first `up` takes about 2.5 minutes. The images are built there, from the public repository, so push first. The first `up` also fills `/opt/meridian/.env` with random secrets. Later ones only add what is missing, because `GATEWAY_MASTER_KEY` unseals the stored Venue credentials.
+
+`deploy` copies `meridian-stack.sh` from this checkout, so repeat it after changing that file. It leaves a running stack and lease alone.
+
+## Use it, and stop it when idle
+
+```sh
+deploy/aws/stack.sh start     # the stack comes back by itself, in about a minute
+deploy/aws/stack.sh connect   # until Ctrl-C: dashboard and gateway on localhost:18000, Grafana on localhost:13000
+deploy/aws/stack.sh status    # the lease, the services, memory and disk
+deploy/aws/stack.sh stop
+```
+
+- **Lease**: 3 hours after every start the instance shuts itself down. `stack.sh start 5h` gives another lease, and `stack.sh lease 5h` (or `90m`) sets it anew, from now.
+- **Daily stop**: EventBridge Scheduler stops the instance at 09:00 Singapore time every day, whatever the lease says, in case the lease fails.
+
+There is no idle detection, because the Binance feed always keeps the stack a little busy.
+
+Bots on the laptop use `MERIDIAN_GATEWAY_URL=http://localhost:18000` while `connect` runs. Session Manager ends a forward after 20 minutes without traffic. Grafana's user is `admin`; its password is in `/opt/meridian/.env`.
+
+An unchanged stack used 1.8 GB of memory, about 8% of the CPUs and 9.4 GB of the disk, images and build cache included.
+
+## The recorder's Tape on it
+
+In the root shell, with times in UTC:
+
+```sh
+meridian-stack pull-tape 2026-12-30T00:00Z 2026-12-30T06:00Z
+cd /opt/meridian
+uv run python -m meridian.backtest /srv/tapes/20261230T0000-20261230T0600 --symbol BTCUSDT \
+  --from 2026-12-30T00:00:00Z --until 2026-12-30T06:00:00Z --out /srv/backtests/first
+```
+
+Each window gets a directory of its own. The pull goes back beyond the start of the window to the segments with the last book snapshots, which a Backtest needs, and which the recorder takes only when it connects, about once a day. It can therefore add up to about 1 GB. It stops before the disk has less than 15 GB free; delete directories in `/srv/tapes` to make room. Only closed segments are in the bucket, so the last hour or so is missing.
+
+The Simulator writes a Tape of its own to its volume, about 1 GB a day while the instance runs, and nothing deletes it.
+
+## Remove the stack instance
+
+This deletes its databases, its `.env` and everything else on its disk:
+
+```sh
+export AWS_PROFILE=meridian AWS_REGION=ap-southeast-1
+aws cloudformation delete-stack --stack-name meridian-stack
+aws cloudformation wait stack-delete-complete --stack-name meridian-stack
+```
