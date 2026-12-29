@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 256" width="760" height="256" role="img" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif">
+<title>Engine throughput</title>
+<desc>Million market records a second, higher is better (busy laptop, to be repeated)</desc>
+<rect width="100%" height="100%" fill="#ffffff"/>
+<text x="24" y="30" fill="#191919" font-size="17" font-weight="600">Engine throughput</text>
+<text x="24.0" y="52.0" fill="#666666" font-size="13" text-anchor="start">Million market records a second, higher is better (busy laptop, to be repeated)</text>
+<line x1="230.0" x2="230.0" y1="84" y2="220" stroke="#e7e7e7"/>
+<text x="230.0" y="240.0" fill="#666666" font-size="13" text-anchor="middle">0</text>
+<line x1="308.3" x2="308.3" y1="84" y2="220" stroke="#e7e7e7"/>
+<text x="308.3" y="240.0" fill="#666666" font-size="13" text-anchor="middle">0.5</text>
+<line x1="386.7" x2="386.7" y1="84" y2="220" stroke="#e7e7e7"/>
+<text x="386.7" y="240.0" fill="#666666" font-size="13" text-anchor="middle">1</text>
+<line x1="465.0" x2="465.0" y1="84" y2="220" stroke="#e7e7e7"/>
+<text x="465.0" y="240.0" fill="#666666" font-size="13" text-anchor="middle">1.5</text>
+<line x1="543.3" x2="543.3" y1="84" y2="220" stroke="#e7e7e7"/>
+<text x="543.3" y="240.0" fill="#666666" font-size="13" text-anchor="middle">2</text>
+<line x1="621.7" x2="621.7" y1="84" y2="220" stroke="#e7e7e7"/>
+<text x="621.7" y="240.0" fill="#666666" font-size="13" text-anchor="middle">2.5</text>
+<line x1="700.0" x2="700.0" y1="84" y2="220" stroke="#e7e7e7"/>
+<text x="700.0" y="240.0" fill="#666666" font-size="13" text-anchor="middle">3</text>
+<text x="220.0" y="105.0" fill="#191919" font-size="13" text-anchor="end">Engine alone, in memory</text>
+<path d="M230.0 92.0H681.9Q685.9 92.0 685.9 96.0V106.0Q685.9 110.0 681.9 110.0H230.0Z" fill="#257de0"/>
+<text x="693.9" y="105.0" fill="#191919" font-size="13" text-anchor="start">2.91</text>
+<text x="220.0" y="139.0" fill="#191919" font-size="13" text-anchor="end">Behind the lock-free ring</text>
+<path d="M230.0 126.0H642.7Q646.7 126.0 646.7 130.0V140.0Q646.7 144.0 642.7 144.0H230.0Z" fill="#257de0"/>
+<text x="654.7" y="139.0" fill="#191919" font-size="13" text-anchor="start">2.66</text>
+<text x="220.0" y="173.0" fill="#191919" font-size="13" text-anchor="end">Behind the queue with a lock</text>
+<path d="M230.0 160.0H379.5Q383.5 160.0 383.5 164.0V174.0Q383.5 178.0 379.5 178.0H230.0Z" fill="#257de0"/>
+<text x="391.5" y="173.0" fill="#191919" font-size="13" text-anchor="start">0.98</text>
+<text x="220.0" y="207.0" fill="#191919" font-size="13" text-anchor="end">Engine alone, reading from disk</text>
+<path d="M230.0 194.0H329.4Q333.4 194.0 333.4 198.0V208.0Q333.4 212.0 329.4 212.0H230.0Z" fill="#257de0"/>
+<text x="341.4" y="207.0" fill="#191919" font-size="13" text-anchor="start">0.66</text>
+</svg>

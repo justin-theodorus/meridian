@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 302" width="760" height="302" role="img" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif">
+<title>How long a waiting Order took to fill</title>
+<desc>Median seconds until filled in full, for the same Orders in both markets</desc>
+<rect width="100%" height="100%" fill="#0d1117"/>
+<text x="24" y="30" fill="#efefef" font-size="17" font-weight="600">How long a waiting Order took to fill</text>
+<text x="24.0" y="52.0" fill="#9c9c9c" font-size="13" text-anchor="start">Median seconds until filled in full, for the same Orders in both markets</text>
+<circle cx="29.0" cy="78.0" r="5" fill="#338ced" stroke="#0d1117" stroke-width="2"/>
+<text x="41.0" y="82.0" fill="#efefef" font-size="13" text-anchor="start">Binance testnet</text>
+<circle cx="229.0" cy="78.0" r="5" fill="#e76624" stroke="#0d1117" stroke-width="2"/>
+<text x="241.0" y="82.0" fill="#efefef" font-size="13" text-anchor="start">Simulator, proportional</text>
+<circle cx="429.0" cy="78.0" r="5" fill="#00a888" stroke="#0d1117" stroke-width="2"/>
+<text x="441.0" y="82.0" fill="#efefef" font-size="13" text-anchor="start">Simulator, pessimistic</text>
+<line x1="200.0" x2="200.0" y1="102" y2="266" stroke="#303030"/>
+<text x="200.0" y="286.0" fill="#9c9c9c" font-size="13" text-anchor="middle">0</text>
+<line x1="322.5" x2="322.5" y1="102" y2="266" stroke="#303030"/>
+<text x="322.5" y="286.0" fill="#9c9c9c" font-size="13" text-anchor="middle">5</text>
+<line x1="445.0" x2="445.0" y1="102" y2="266" stroke="#303030"/>
+<text x="445.0" y="286.0" fill="#9c9c9c" font-size="13" text-anchor="middle">10</text>
+<line x1="567.5" x2="567.5" y1="102" y2="266" stroke="#303030"/>
+<text x="567.5" y="286.0" fill="#9c9c9c" font-size="13" text-anchor="middle">15</text>
+<line x1="690.0" x2="690.0" y1="102" y2="266" stroke="#303030"/>
+<text x="690.0" y="286.0" fill="#9c9c9c" font-size="13" text-anchor="middle">20</text>
+<text x="186.0" y="145.0" fill="#efefef" font-size="13" text-anchor="end">27 to 28 December 2026</text>
+<path d="M200.0 110.0H646.8Q650.8 110.0 650.8 114.0V124.0Q650.8 128.0 646.8 128.0H200.0Z" fill="#338ced"/>
+<text x="658.8" y="123.0" fill="#efefef" font-size="13" text-anchor="start">18.4</text>
+<path d="M200.0 132.0H350.4Q354.4 132.0 354.4 136.0V146.0Q354.4 150.0 350.4 150.0H200.0Z" fill="#e76624"/>
+<text x="362.4" y="145.0" fill="#efefef" font-size="13" text-anchor="start">6.3</text>
+<path d="M200.0 154.0H374.9Q378.9 154.0 378.9 158.0V168.0Q378.9 172.0 374.9 172.0H200.0Z" fill="#00a888"/>
+<text x="386.9" y="167.0" fill="#efefef" font-size="13" text-anchor="start">7.3</text>
+<text x="186.0" y="233.0" fill="#efefef" font-size="13" text-anchor="end">28 to 29 December 2026</text>
+<path d="M200.0 198.0H629.6Q633.6 198.0 633.6 202.0V212.0Q633.6 216.0 629.6 216.0H200.0Z" fill="#338ced"/>
+<text x="641.6" y="211.0" fill="#efefef" font-size="13" text-anchor="start">17.7</text>
+<path d="M200.0 220.0H333.2Q337.2 220.0 337.2 224.0V234.0Q337.2 238.0 333.2 238.0H200.0Z" fill="#e76624"/>
+<text x="345.2" y="233.0" fill="#efefef" font-size="13" text-anchor="start">5.6</text>
+<path d="M200.0 242.0H347.9Q351.9 242.0 351.9 246.0V256.0Q351.9 260.0 347.9 260.0H200.0Z" fill="#00a888"/>
+<text x="359.9" y="255.0" fill="#efefef" font-size="13" text-anchor="start">6.2</text>
+</svg>
