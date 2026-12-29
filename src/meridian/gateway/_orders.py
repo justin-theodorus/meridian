@@ -1,6 +1,7 @@
 import hashlib
 from datetime import datetime
 from decimal import Decimal
+from functools import partial
 from typing import Annotated, Self, cast
 from uuid import UUID, uuid4
 
@@ -150,7 +151,10 @@ async def submit_order(
     An Account that submits too fast gets 429 with a Retry-After header, and nothing is saved.
     Retries of a saved Order are not limited.
     """
-    async with database.account_transaction(caller, account_id) as connection:
+    async with (
+        order_router.surviving_lost_commit() as if_commit_fails,
+        database.account_transaction(caller, account_id) as connection,
+    ):
         await hold_kill_switches(connection, account_id)
         venue, now = await _venue_and_time(connection, account_id)
         # Held until commit, so that concurrent Orders are checked one after another.
@@ -175,12 +179,13 @@ async def submit_order(
             opened = exposure.with_opened(order.side, order.quantity)
             await save_exposure(connection, account_id, opened)
         await record_order_change(connection, account_id, order.id)
+        venue_order = _venue_order(account_id, order)
+        if breach is None:
+            if_commit_fails.append(partial(order_router.recover_submit, venue, venue_order))
     describe_span(account_id=account_id, order_id=order.id)
     if breach is not None:
         return _json(answer, status.HTTP_201_CREATED)
-    background.add_task(
-        order_router.send, venue, _venue_order(account_id, order), received_at=received_at(request)
-    )
+    background.add_task(order_router.send, venue, venue_order, received_at=received_at(request))
     return _json(answer, status.HTTP_201_CREATED)
 
 
@@ -237,7 +242,11 @@ async def cancel_order(
     An Order whose submit got no answer is looked up first, and ends if the Venue never got it. If
     the Venue does not answer that either, repeat the request.
     """
-    async with database.account_transaction(caller, account_id) as connection:
+    ref = _venue_ref(account_id, order_id)
+    async with (
+        order_router.surviving_lost_commit() as if_commit_fails,
+        database.account_transaction(caller, account_id) as connection,
+    ):
         venue, _ = await _venue_and_time(connection, account_id)
         cursor = connection.cursor(row_factory=class_row(Order))
         await cursor.execute(
@@ -259,9 +268,10 @@ async def cancel_order(
         )
         canceling = await cursor.fetchone()
         await record_order_change(connection, account_id, order_id)
+        if_commit_fails.append(partial(order_router.recover_cancel, venue, ref, current.symbol))
     if canceling is None:
         raise RuntimeError("the updated Order was not returned")
-    background.add_task(order_router.end, venue, _venue_ref(account_id, order_id), canceling.symbol)
+    background.add_task(order_router.end, venue, ref, canceling.symbol)
     return canceling
 
 

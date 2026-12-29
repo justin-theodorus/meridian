@@ -28,6 +28,9 @@ from meridian.simulator.messages import (
 
 _TIMEOUT_SECONDS = 10
 _POLL_SECONDS = 20
+# The address of a pod that was replaced does not answer, and until a poll gives up on it no fill
+# arrives. Long enough to send a lost first packet again.
+_CONNECT_SECONDS = 2
 # Less than the 5 seconds after which uvicorn closes an idle connection, so that no submit is sent
 # on one that is closing.
 _KEEPALIVE_SECONDS = 2
@@ -92,13 +95,12 @@ class SimulatorVenue:
         (await self._http.delete(_path(ref))).raise_for_status()
 
     async def updates(self) -> AsyncGenerator[VenueUpdate]:
+        timeout = httpx.Timeout(_POLL_SECONDS + _TIMEOUT_SECONDS, connect=_CONNECT_SECONDS)
         while True:
             parameters = {"wait_seconds": _POLL_SECONDS}
             if self._cursor is not None:
                 parameters["after"] = self._cursor
-            response = await self._http.get(
-                "/v1/updates", params=parameters, timeout=_POLL_SECONDS + _TIMEOUT_SECONDS
-            )
+            response = await self._http.get("/v1/updates", params=parameters, timeout=timeout)
             response.raise_for_status()
             batch = UpdateBatch.model_validate_json(response.content)
             for update in batch.updates:

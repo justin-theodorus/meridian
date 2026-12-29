@@ -34,7 +34,10 @@ The ports are `gateway-db` and `ledger-db` 5432, `redpanda` 9092, `simulator` 81
 - **Client to gateway**: a submit may have become an Order although the client got no answer. The
   client must repeat it with the same Idempotency key.
 - **Gateway to `gateway-db`**: nobody can submit, cancel, or engage a Kill switch, and open Orders can
-  still fill at the Venue. The gateway saves those fills when the database is back.
+  still fill at the Venue. The gateway saves those fills when the database is back. A submit or a
+  cancel that got an error may have been saved all the same. The gateway then finishes it once the
+  database is back, so **an Order can be placed after its submit got an error**, late if the outage
+  was long. If a client no longer wants it, it must look for the Order and cancel it.
 - **Ledger to `ledger-db`**, or **to Redpanda**: as when the [Ledger dies](kill-ledger.md#impact).
 - **Relay to Redpanda**: as when [Redpanda is away](restart-redpanda.md#impact), but ticks go on.
 - **Gateway to the testnet**: Orders of Accounts on the testnet stay in PENDING_SEND, and their

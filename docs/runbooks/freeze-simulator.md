@@ -15,7 +15,8 @@ new gateway's lookups arrive together (ADR 0011).
   is how long the gateway waits for an answer. When the Simulator is dead instead, it rises at once.
 - The gateway's log says `the outcome of its send is unknown` with a `TimeoutError`.
 - `simulator stream` under **Failures and restarts** rises late, after up to 30 seconds, because the
-  gateway's request for updates waits that long.
+  gateway's request for updates waits that long. If the Simulator's queue of new connections is full,
+  it rises about every 3 seconds instead.
 
 The harness freezes it for so short a time that none of this may show. A `sending it again` in the
 log of the new gateway is then the only trace.

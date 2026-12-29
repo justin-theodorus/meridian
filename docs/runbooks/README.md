@@ -48,8 +48,8 @@ stopped or killed by hand. That one stays `Exited` until you start it.
 A send that gets no answer from the Venue leaves its Order in PENDING_SEND, because nobody knows
 whether the Venue has it. The panel **Orders sent by outcome** counts these as `unknown`.
 
-**A running gateway does not look such an Order up again by itself**, with the one exception below.
-What happens next depends on the Venue:
+**A running gateway does not look such an Order up again by itself**, with the exception of the
+testnet's stream below. What happens next depends on the Venue:
 
 - The Venue has it and reports something about it, such as a fill. The Order then moves on.
 - The Venue has it and it rests there without a fill. On the Simulator it stays in PENDING_SEND,
@@ -70,6 +70,12 @@ docker compose exec gateway-db psql -U gateway_owner -d gateway -c "
 
 One in PENDING_CANCEL with `is_at_venue` true was accepted, and only its cancel did not get through.
 Repeat that cancel: a restart of the gateway does not.
+
+This is about answers of the Venue. If instead the gateway's *database* was lost while it saved a
+submit or a cancel, the client got an error, but the gateway finds out by itself what was saved once
+the database is back. It then looks a saved Order up at the Venue and sends it, and goes on until the
+Venue answers, or passes the saved cancel on. A cancel of an Order that it is still looking into does
+not have to be repeated. Its log says `A commit failed; will find out whether it went through`.
 
 An Order that is only seconds old may just be on its way. Once the Venue answers again, end the
 others in one of three ways:
