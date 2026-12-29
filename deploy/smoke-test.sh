@@ -149,5 +149,8 @@ fill_order second
 observability lag 1
 docker compose start ledger
 observability lag 0
+# An SLO has a budget once something it counts happened after Prometheus first looked.
+[ "$(as_bot "$account/balances")" = 200 ] || fail "the balances could not be read: $(cat "$work/body")"
+observability budgets 7
 echo
 echo "smoke test passed"

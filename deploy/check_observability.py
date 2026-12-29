@@ -4,6 +4,7 @@ Usage, with GRAFANA_ADMIN_PASSWORD in the environment:
   check_observability.py <Grafana URL> stack <Order ID>       everything is scraped and shown
   check_observability.py <Grafana URL> no-secrets <Order ID>  none of the words on stdin is recorded
   check_observability.py <Grafana URL> lag <events>           the Ledger is this far behind
+  check_observability.py <Grafana URL> budgets <SLOs>         this many SLOs have been measured
 """
 
 import base64
@@ -155,10 +156,6 @@ def check_stack(grafana: Grafana, order_id: str) -> None:
                 f"'{panel['title']}' {target['refId']} has data",
             )
 
-    slos = {each["metric"]["slo"] for each in grafana.query("meridian:slo_objective:ratio")}
-    for slo in sorted(slos):
-        budget = f'meridian:slo_budget_left:ratio{{slo="{slo}"}}'
-        wait_until(partial(has_data, budget), f"{slo} has an error budget")
     if "# TYPE" in grafana.read_without_sign_in("/metrics"):
         sys.exit("observability: Grafana serves its metrics without a sign-in")
     if boards["services"]["uid"] in grafana.read_without_sign_in("/api/search"):
@@ -186,6 +183,13 @@ def check_lag(grafana: Grafana, events: int) -> None:
     )
 
 
+def check_budgets(grafana: Grafana, slos: int) -> None:
+    wait_until(
+        lambda: len(grafana.query("meridian:slo_budget_left:ratio")) == slos,
+        f"{slos} SLOs have an error budget",
+    )
+
+
 def main() -> None:
     url, check, argument = sys.argv[1:]
     grafana = Grafana(url)
@@ -196,6 +200,8 @@ def main() -> None:
             check_no_secrets(grafana, argument, sys.stdin.read().split())
         case "lag":
             check_lag(grafana, int(argument))
+        case "budgets":
+            check_budgets(grafana, int(argument))
         case _:
             sys.exit(__doc__)
 
