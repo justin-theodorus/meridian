@@ -73,8 +73,9 @@ Repeat that cancel: a restart of the gateway does not.
 
 This is about answers of the Venue. If instead the gateway's *database* was lost while it saved a
 submit or a cancel, the client got an error, but the gateway finds out by itself what was saved once
-the database is back. It then looks a saved Order up at the Venue and sends it, or passes the saved
-cancel on. Its log says `A commit failed; will find out whether it went through`.
+the database is back. It then looks a saved Order up at the Venue and sends it, and goes on until the
+Venue answers, or passes the saved cancel on. A cancel of an Order that it is still looking into does
+not have to be repeated. Its log says `A commit failed; will find out whether it went through`.
 
 An Order that is only seconds old may just be on its way. Once the Venue answers again, end the
 others in one of three ways:

@@ -129,8 +129,9 @@ class OrderRouter:
         try:
             yield follow_ups
         except BaseException:
-            for follow_up in follow_ups:
+            if follow_ups:
                 logger.warning("A commit failed; will find out whether it went through")
+            for follow_up in follow_ups:
                 task = asyncio.ensure_future(follow_up())
                 self._after_lost_commits.add(task)
                 task.add_done_callback(self._after_lost_commits.discard)
