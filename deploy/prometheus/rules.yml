@@ -43,40 +43,40 @@ groups:
       # SLOs that count events. Each sum is over one process, so it falls only when that restarts,
       # which `increase` allows for. Summed first, because a series such as the first 503 begins at
       # 1, and `increase` alone would miss it.
-      - record: meridian:slo_events:total
+      - record: meridian:slo_events_total
         labels: { slo: gateway-requests, service: gateway }
         expr: sum(http_server_request_duration_seconds_count{job="gateway"})
-      - record: meridian:slo_failed_events:total
+      - record: meridian:slo_failed_events_total
         labels: { slo: gateway-requests, service: gateway }
         expr: |
           sum(http_server_request_duration_seconds_count{job="gateway", status=~"5.."})
           or sum(http_server_request_duration_seconds_count{job="gateway"}) * 0
-      - record: meridian:slo_events:total
+      - record: meridian:slo_events_total
         labels: { slo: gateway-latency, service: gateway }
-        expr: sum(meridian_order_to_ack_seconds_count{venue="simulator"})
-      - record: meridian:slo_failed_events:total
+        expr: sum(meridian_order_to_ack_seconds_count{job="gateway", venue="simulator"})
+      - record: meridian:slo_failed_events_total
         labels: { slo: gateway-latency, service: gateway }
         expr: |
-          sum(meridian_order_to_ack_seconds_count{venue="simulator"})
-          - sum(meridian_order_to_ack_seconds_bucket{venue="simulator", le="0.05"})
-      - record: meridian:slo_events:total
+          sum(meridian_order_to_ack_seconds_count{job="gateway", venue="simulator"})
+          - sum(meridian_order_to_ack_seconds_bucket{job="gateway", venue="simulator", le="0.05"})
+      - record: meridian:slo_events_total
         labels: { slo: gateway-answers, service: gateway }
-        expr: sum(meridian_order_sends_total)
-      - record: meridian:slo_failed_events:total
+        expr: sum(meridian_order_sends_total{job="gateway"})
+      - record: meridian:slo_failed_events_total
         labels: { slo: gateway-answers, service: gateway }
-        expr: sum(meridian_order_sends_total{outcome="unknown"})
-      - record: meridian:slo_events:total
+        expr: sum(meridian_order_sends_total{job="gateway", outcome="unknown"})
+      - record: meridian:slo_events_total
         labels: { slo: gateway-publishing, service: gateway }
-        expr: sum(meridian_outbox_publish_delay_seconds_count{topic="fills"})
-      - record: meridian:slo_failed_events:total
+        expr: sum(meridian_outbox_publish_delay_seconds_count{job="gateway-relay", topic="fills"})
+      - record: meridian:slo_failed_events_total
         labels: { slo: gateway-publishing, service: gateway }
         expr: |
-          sum(meridian_outbox_publish_delay_seconds_count{topic="fills"})
-          - sum(meridian_outbox_publish_delay_seconds_bucket{topic="fills", le="1.0"})
-      - record: meridian:slo_events:total
+          sum(meridian_outbox_publish_delay_seconds_count{job="gateway-relay", topic="fills"})
+          - sum(meridian_outbox_publish_delay_seconds_bucket{job="gateway-relay", topic="fills", le="1.0"})
+      - record: meridian:slo_events_total
         labels: { slo: ledger-reads, service: ledger }
         expr: sum(http_server_request_duration_seconds_count{job="ledger-api"})
-      - record: meridian:slo_failed_events:total
+      - record: meridian:slo_failed_events_total
         labels: { slo: ledger-reads, service: ledger }
         expr: |
           sum(http_server_request_duration_seconds_count{job="ledger-api", status=~"5.."})
@@ -98,7 +98,7 @@ groups:
 
       - record: meridian:slo_error_ratio:14d
         expr: |
-          increase(meridian:slo_failed_events:total[14d]) / (increase(meridian:slo_events:total[14d]) > 0)
+          increase(meridian:slo_failed_events_total[14d]) / (increase(meridian:slo_events_total[14d]) > 0)
           or avg_over_time(meridian:slo_failing:bool[14d])
       # 1 is all of it. Below 0 the SLO is missed.
       - record: meridian:slo_budget_left:ratio

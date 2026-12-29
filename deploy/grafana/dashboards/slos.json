@@ -239,7 +239,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "(increase(meridian:slo_failed_events:total[1h]) / (increase(meridian:slo_events:total[1h]) > 0) or avg_over_time(meridian:slo_failing:bool[1h])) / (1 - meridian:slo_objective:ratio)",
+          "expr": "(increase(meridian:slo_failed_events_total[1h]) / (increase(meridian:slo_events_total[1h]) > 0) or avg_over_time(meridian:slo_failing:bool[1h])) / (1 - meridian:slo_objective:ratio)",
           "legendFormat": "{{slo}}"
         }
       ],
