@@ -16,9 +16,9 @@ class FaultResult(BaseModel):
     orders_under_way: int
     """Saved but not acknowledged by the Venue, or filled but not booked, when the fault struck."""
     recovery_seconds_by_venue: dict[str, float | None] | None = None
-    """For each Venue, from the start of the repair until a fill of an Order submitted there after it
-    was booked. None for a Venue where that did not happen before the round ended, and for all of
-    them in files from before this was measured per Venue."""
+    """For each Venue, from the start of the repair until a fill of an Order submitted there after
+    it was booked. None for a Venue where that did not happen before the round ended, and for all
+    of them in files from before this was measured per Venue."""
 
     @property
     def recovery_seconds(self) -> float | None:
@@ -127,8 +127,8 @@ def _render_target(target: str, runs: Sequence[RunResult]) -> str:
             "",
             "Orders under way had not been acknowledged by the Venue, or had a fill that was not "
             "booked, when a fault struck. Recovery is from the start of the repair until a fill "
-            "of a new Order at the slowest Venue was booked. A submit without an Order was refused, "
-            "for example by the submit limit, or got no answer.",
+            "of a new Order at the slowest Venue was booked. A submit without an Order was "
+            "refused, for example by the submit limit, or got no answer.",
             "",
             f"Machines: {', '.join(sorted({run.machine for run in runs}))}",
             "",
