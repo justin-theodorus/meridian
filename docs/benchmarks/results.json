@@ -282,9 +282,7 @@
           "fills": 53,
           "orders_under_way": 11,
           "faults": 1,
-          "recovery_seconds": [
-            3.3
-          ],
+          "recovery_seconds": null,
           "duplicate_fills": 0,
           "differences": 0
         },
@@ -294,11 +292,7 @@
           "fills": 121,
           "orders_under_way": 32,
           "faults": 3,
-          "recovery_seconds": [
-            2.6,
-            3.0,
-            4.0
-          ],
+          "recovery_seconds": null,
           "duplicate_fills": 0,
           "differences": 0
         },
@@ -308,11 +302,7 @@
           "fills": 240,
           "orders_under_way": 251,
           "faults": 3,
-          "recovery_seconds": [
-            26.8,
-            18.0,
-            9.2
-          ],
+          "recovery_seconds": null,
           "duplicate_fills": 0,
           "differences": 0
         },
@@ -332,11 +322,7 @@
           "fills": 274,
           "orders_under_way": 79,
           "faults": 3,
-          "recovery_seconds": [
-            3.4,
-            3.3,
-            3.4
-          ],
+          "recovery_seconds": null,
           "duplicate_fills": 0,
           "differences": 0
         },
@@ -346,11 +332,7 @@
           "fills": 796,
           "orders_under_way": 953,
           "faults": 3,
-          "recovery_seconds": [
-            1.5,
-            30.2,
-            11.7
-          ],
+          "recovery_seconds": null,
           "duplicate_fills": 0,
           "differences": 0
         },
@@ -360,20 +342,7 @@
           "fills": 597,
           "orders_under_way": 219,
           "faults": 12,
-          "recovery_seconds": [
-            0.5,
-            1.1,
-            2.3,
-            1.4,
-            0.2,
-            1.1,
-            2.1,
-            1.0,
-            0.4,
-            1.1,
-            2.3,
-            0.9
-          ],
+          "recovery_seconds": null,
           "duplicate_fills": 0,
           "differences": 0
         },
@@ -383,11 +352,7 @@
           "fills": 174,
           "orders_under_way": 34,
           "faults": 3,
-          "recovery_seconds": [
-            0.2,
-            0.2,
-            0.7
-          ],
+          "recovery_seconds": null,
           "duplicate_fills": 0,
           "differences": 0
         }

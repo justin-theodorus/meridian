@@ -152,7 +152,7 @@ class ChaosRun(_Model):
     orders_under_way: int
     faults: int
     recovery_seconds: list[float] | None
-    """One per fault. None if what the harness timed is not the recovery of what was broken."""
+    """One per fault. None if not measured yet."""
     duplicate_fills: int
     differences: int
 
@@ -161,8 +161,12 @@ class ChaosTarget(_Model):
     measured_on: date
     runs: list[ChaosRun]
 
+    @property
+    def has_recoveries(self) -> bool:
+        return any(run.recovery_seconds for run in self.runs)
+
     def recoveries(self, scenario: str) -> list[float]:
-        """Of every run of the scenario, empty if they were not timed."""
+        """Of every run of the scenario, empty if not measured yet."""
         return [
             seconds
             for run in self.runs

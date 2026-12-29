@@ -39,6 +39,7 @@ def tables(results: Results) -> dict[str, str]:
         "load-tests": "\n\n".join(_load_test(each) for each in results.load_tests),
         "cpu-per-order": _cpu_per_order(results.load_test.last_step_within_goal),
         "chaos.compose": _chaos(results.chaos.compose),
+        "chaos.recovery-chart": _recovery_chart(results.chaos.compose),
         "chaos.kind": _NOT_YET if kind is None else _chaos(kind),
         "realism": _realism(results.realism),
     }
@@ -227,6 +228,10 @@ def _pending(results: Results) -> str:
             ),
             (results.coverage is None, "the recorder's coverage over 7 days"),
             (results.backtest_week is None, "a Backtest over those 7 days"),
+            (
+                any(run.recovery_seconds is None for run in results.chaos.compose.runs),
+                "the time to recover from each fault",
+            ),
             (results.chaos.kind is None, "chaos runs that kill Kubernetes pods"),
         )
         if is_waiting
@@ -304,7 +309,7 @@ def _chaos(target: ChaosTarget) -> str:
                 f"{sum(run.fills for run in runs):,}",
                 str(sum(run.duplicate_fills for run in runs)),
                 str(sum(run.differences for run in runs)),
-                median_and_longest(recoveries) if recoveries else "not measured",
+                median_and_longest(recoveries) if recoveries else NOT_MEASURED,
             )
         )
     header = (
@@ -318,6 +323,15 @@ def _chaos(target: ChaosTarget) -> str:
         "Recovery, median and longest",
     )
     return f"{_table(header, rows)}\n\nMeasured on {target.measured_on}."
+
+
+def _recovery_chart(target: ChaosTarget) -> str:
+    if not target.has_recoveries:
+        return "> **Recovery times are not measured yet.** Their chart appears here with them."
+    return """<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="benchmarks/recovery-dark.svg">
+  <img alt="Dot chart of the time to recover" src="benchmarks/recovery-light.svg">
+</picture>"""
 
 
 def _provenance(run: LaptopRun) -> str:

@@ -34,9 +34,10 @@ def charts(results: Results) -> dict[str, str]:
     drawings: dict[str, Callable[[Results, Theme], str]] = {
         "engine-throughput": _engine_throughput,
         "load-latency": _load_latency,
-        "recovery": _recovery,
         "realism": _realism,
     }
+    if results.chaos.compose.has_recoveries:
+        drawings["recovery"] = _recovery
     return {
         f"{name}-{mode}.svg": draw(results, theme)
         for name, draw in drawings.items()
@@ -132,7 +133,7 @@ def _recovery(results: Results, theme: Theme) -> str:
         y = top + pitch * index + pitch / 2
         body.append(_text(left - 14, y + 4, name, theme.ink, anchor="end"))
         if not seconds:
-            body.append(_text(left + 8, y + 4, "not measured", theme.quiet_ink))
+            body.append(_text(left + 8, y + 4, "not measured yet", theme.quiet_ink))
             continue
         body += [_dot(scale(each), y, theme.series[0], theme) for each in seconds]
         median = f"median {statistics.median(seconds):.1f} s"

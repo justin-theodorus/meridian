@@ -1,5 +1,8 @@
 """How numbers are written, the same way in every table and sentence."""
 
+import statistics
+from collections.abc import Sequence
+
 from meridian.benchmarks._results import ChaosTarget, LaptopRun
 
 NOT_MEASURED = "**not measured yet**"
@@ -13,6 +16,12 @@ def chaos_totals(target: ChaosTarget) -> str:
         f"{sum(run.orders for run in runs):,} Orders, {sum(run.fills for run in runs):,} fills "
         f"and {sum(run.faults for run in runs)} faults"
     )
+
+
+def median_and_max(seconds: Sequence[float]) -> str:
+    if not seconds:
+        return NOT_MEASURED
+    return f"{statistics.median(seconds):.1f} s in the median, {max(seconds):.1f} s at most"
 
 
 def laptop(is_quiet: bool) -> str:

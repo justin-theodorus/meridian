@@ -1,11 +1,8 @@
 """Every number and table that a document can show, by the name of its marker."""
 
-import statistics
-from collections.abc import Sequence
-
 from meridian.benchmarks._results import Results
 from meridian.benchmarks._tables import tables
-from meridian.benchmarks._wording import chaos_totals, millions
+from meridian.benchmarks._wording import chaos_totals, median_and_max, millions
 
 
 def facts(results: Results) -> dict[str, str]:
@@ -45,9 +42,9 @@ def _other_numbers(results: Results) -> dict[str, str]:
     return {
         "stack.machine": results.stack_machine,
         "chaos.totals": chaos_totals(chaos),
-        "chaos.gateway": _median_and_max(chaos.recoveries("kill-gateway")),
-        "chaos.ledger": _median_and_max(chaos.recoveries("kill-ledger")),
-        "chaos.redpanda": _median_and_max(chaos.recoveries("restart-redpanda")),
+        "chaos.gateway": median_and_max(chaos.recoveries("kill-gateway")),
+        "chaos.ledger": median_and_max(chaos.recoveries("kill-ledger")),
+        "chaos.redpanda": median_and_max(chaos.recoveries("restart-redpanda")),
         "crash.per-million": f"{loop.seconds_per_million_records:.1f} seconds",
         "crash.per-day": f"{loop.seconds_per_million_records * day.records / 1e6:.0f} seconds",
         "backtest.records": f"{day.records / 1e6:.1f} million",
@@ -56,7 +53,3 @@ def _other_numbers(results: Results) -> dict[str, str]:
         "engine.one-thread": millions(results.engine.records_per_second.one_thread),
         "engine.from-tape": millions(results.engine.records_per_second.one_thread_from_tape),
     }
-
-
-def _median_and_max(seconds: Sequence[float]) -> str:
-    return f"{statistics.median(seconds):.1f} s in the median, {max(seconds):.1f} s at most"

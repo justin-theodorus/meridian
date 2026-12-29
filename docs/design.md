@@ -163,11 +163,11 @@ Shown by the [chaos runs](benchmarks.md#chaos-on-the-stack) on real market data 
 
 | What fails | What happens | Runbook |
 | --- | --- | --- |
-| The gateway dies between saving and sending | It asks the exchange before sending again. Trading was back after <!-- chaos.gateway -->3.1 s in the median, 4.0 s at most<!-- /chaos.gateway --> | [kill-gateway](runbooks/kill-gateway.md) |
-| The Ledger dies | Trading goes on and the books catch up: <!-- chaos.ledger -->18.0 s in the median, 26.8 s at most<!-- /chaos.ledger -->, most of it waiting for the bus | [kill-ledger](runbooks/kill-ledger.md) |
+| The gateway dies between saving and sending | It asks the exchange before sending again. Trading is back after: <!-- chaos.gateway -->**not measured yet**<!-- /chaos.gateway --> | [kill-gateway](runbooks/kill-gateway.md) |
+| The Ledger dies | Trading goes on and the books catch up, once the bus has given up on the dead one. Time until then: <!-- chaos.ledger -->**not measured yet**<!-- /chaos.ledger --> | [kill-ledger](runbooks/kill-ledger.md) |
 | The Simulator dies | It rebuilds itself from its Tape; the gateway drops the fills it already has | [kill-simulator](runbooks/kill-simulator.md) |
 | The Simulator hangs and the gateway is replaced meanwhile | Submits of the old gateway are refused, however late they arrive | [freeze-simulator](runbooks/freeze-simulator.md) |
-| The bus restarts | Events wait in the gateway's database: <!-- chaos.redpanda -->11.7 s in the median, 30.2 s at most<!-- /chaos.redpanda --> | [restart-redpanda](runbooks/restart-redpanda.md) |
+| The bus restarts | Events wait in the gateway's database. Back after: <!-- chaos.redpanda -->**not measured yet**<!-- /chaos.redpanda --> | [restart-redpanda](runbooks/restart-redpanda.md) |
 | Connections are cut or slow | Requests are repeated with the same key, and events with the same ID | [drop-network](runbooks/drop-network.md), [delay-network](runbooks/delay-network.md) |
 
 Three more are covered by tests, not by chaos runs: a recorder that dies while writing cuts the torn

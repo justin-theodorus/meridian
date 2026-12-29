@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 
 from meridian.benchmarks import DOCUMENTS, RESULTS, Results, claims, facts, load_results, render
+from meridian.benchmarks._charts import charts
 from meridian.benchmarks._documents import fill
 
 ROOT = Path(__file__).parent.parent
@@ -67,10 +68,28 @@ def test_a_result_that_is_missing_is_shown_as_not_measured(results: Results) -> 
     )
 
     known = facts(missing)
-    assert known["claims"].count("not measured yet") == 3
+    assert known["claims"].count("not measured yet") >= 3
     assert "Not measured yet" in known["coverage"]
     assert "Not measured yet" in known["chaos.kind"]
     assert "7 days" in known["claims.pending"]
+
+
+def test_recovery_times_and_their_chart_wait_for_a_measurement(results: Results) -> None:
+    def with_times(seconds: list[float] | None) -> Results:
+        target = results.chaos.compose
+        runs = [run.model_copy(update={"recovery_seconds": seconds}) for run in target.runs]
+        compose = target.model_copy(update={"runs": runs})
+        chaos = results.chaos.model_copy(update={"compose": compose})
+        return results.model_copy(update={"chaos": chaos})
+
+    missing, measured = with_times(None), with_times([1.0, 4.0])
+
+    assert facts(missing)["chaos.gateway"] == "**not measured yet**"
+    assert "recover" in facts(missing)["claims.pending"]
+    assert "recovery-light.svg" not in charts(missing)
+    assert facts(measured)["chaos.gateway"] == "2.5 s in the median, 4.0 s at most"
+    assert "recovery-light.svg" in facts(measured)["chaos.recovery-chart"]
+    assert "recovery-light.svg" in charts(measured)
 
 
 def test_a_result_that_arrives_replaces_the_placeholder(results: Results) -> None:

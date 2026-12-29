@@ -1,10 +1,9 @@
 """What the README claims, each with its number and where both come from."""
 
-import statistics
 from dataclasses import dataclass
 
 from meridian.benchmarks._results import Results
-from meridian.benchmarks._wording import NOT_MEASURED, busy, chaos_totals, millions
+from meridian.benchmarks._wording import NOT_MEASURED, busy, chaos_totals, median_and_max, millions
 
 
 @dataclass(frozen=True, slots=True)
@@ -23,7 +22,6 @@ def claims(results: Results) -> list[Claim]:
 
 def _stack_claims(results: Results) -> list[Claim]:
     load, chaos, kind = results.load_test, results.chaos.compose, results.chaos.kind
-    gateway = chaos.recoveries("kill-gateway")
     return [
         Claim(
             "No Order is placed twice, and the books match the exchange, while parts of the system "
@@ -33,8 +31,8 @@ def _stack_claims(results: Results) -> list[Claim]:
             "src/meridian/chaos/README.md",
         ),
         Claim(
-            "Trading goes on soon after the gateway is killed",
-            f"{statistics.median(gateway):.1f} s median, {max(gateway):.1f} s at most",
+            "How soon trading goes on after the gateway is killed",
+            median_and_max(chaos.recoveries("kill-gateway")),
             "chaos-on-the-stack",
             "src/meridian/chaos/README.md",
         ),

@@ -14,6 +14,7 @@ Still to come:
 - a repeat of every number marked as measured on a busy laptop
 - the recorder's coverage over 7 days
 - a Backtest over those 7 days
+- the time to recover from each fault
 - chaos runs that kill Kubernetes pods
 
 <!-- /claims.pending -->
@@ -241,35 +242,31 @@ Binance feed, one Account on the real Binance testnet and two on the Simulator.
 
 | Scenario | Faults | Orders | Under way when a fault struck | Fills | Placed or booked twice | Differences | Recovery, median and longest |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| `kill-gateway` | 4 | 250 | 43 | 174 | 0 | 0 | 3.1 s, 4.0 s |
-| `kill-ledger` | 3 | 351 | 251 | 240 | 0 | 0 | 18.0 s, 26.8 s |
-| `kill-simulator` | 3 | 424 | 149 | 198 | 0 | 0 | not measured |
-| `freeze-simulator` | 3 | 408 | 79 | 274 | 0 | 0 | 3.4 s, 3.4 s |
-| `restart-redpanda` | 3 | 1,433 | 953 | 796 | 0 | 0 | 11.7 s, 30.2 s |
-| `drop-network` | 12 | 888 | 219 | 597 | 0 | 0 | 1.1 s, 2.3 s |
-| `delay-network` | 3 | 252 | 34 | 174 | 0 | 0 | 0.2 s, 0.7 s |
+| `kill-gateway` | 4 | 250 | 43 | 174 | 0 | 0 | **not measured yet** |
+| `kill-ledger` | 3 | 351 | 251 | 240 | 0 | 0 | **not measured yet** |
+| `kill-simulator` | 3 | 424 | 149 | 198 | 0 | 0 | **not measured yet** |
+| `freeze-simulator` | 3 | 408 | 79 | 274 | 0 | 0 | **not measured yet** |
+| `restart-redpanda` | 3 | 1,433 | 953 | 796 | 0 | 0 | **not measured yet** |
+| `drop-network` | 12 | 888 | 219 | 597 | 0 | 0 | **not measured yet** |
+| `delay-network` | 3 | 252 | 34 | 174 | 0 | 0 | **not measured yet** |
 
 Measured on 2026-12-29.
 
 <!-- /chaos.compose -->
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="benchmarks/recovery-dark.svg">
-  <img alt="Dot chart of the seconds to recover from each fault, by scenario" src="benchmarks/recovery-light.svg">
-</picture>
+<!-- chaos.recovery-chart -->
 
-Recovery is from the start of the repair until a new Order was filled and that fill was in the books.
-There are only 3 faults per scenario in most rows, so the times are a rough size.
+> **Recovery times are not measured yet.** Their chart appears here with them.
 
-- **`kill-simulator` has no recovery time.** The harness counts the first fill on any Account, and
-  trading on the testnet goes on while the Simulator is dead. The times it saved can therefore be
-  those of a testnet fill, so they are left out here. The checks for duplicates and differences are not affected.
+<!-- /chaos.recovery-chart -->
+
+The first runs also timed the recovery, but the harness stopped its clock at the first new fill on any
+Account, even one that the fault did not touch. Those times are not published, and the runs will be
+repeated. The counts of Orders, fills, duplicates and differences do not depend on the clock.
+
 - **`restart-redpanda` met two limits.** The Bots send without pauses while a fault lasts, so the
   gateway refused some submits with its limit per Account, and the testnet rejected some Orders with a
   limit of its own.
-- **`kill-ledger` is slow** because the message bus waits for the dead Ledger's session to expire
-  before it lets the new one read. Trading goes on meanwhile.
-
 - **Harness:** [`src/meridian/chaos`](../src/meridian/chaos/README.md)
 - **Repeat it:** `uv run python -m meridian.chaos --project <name> --target <name> all`
 - **It does not show** an Order left open on the testnet without a fill, because the comparison with
