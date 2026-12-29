@@ -1,0 +1,51 @@
+# Added to compose.yaml for the scenarios of `python -m meridian.chaos` that break the network: it
+# puts Toxiproxy on every connection that may go through a proxy.
+#
+# The gateway reaches the Simulator directly all the same. Toxiproxy would break ADR 0011 there: it
+# can hand a request from a gateway that is long dead to a Simulator that has since restarted
+# (ADR 0021).
+services:
+  toxiproxy:
+    image: ghcr.io/shopify/toxiproxy:2.13.0
+    command: ["-host=0.0.0.0", "-config=/toxiproxy.json"]
+    restart: unless-stopped
+    ports:
+      # The Bots' way to the gateway, and Toxiproxy's API, which has no authentication.
+      - "127.0.0.1:${CHAOS_GATEWAY_PORT:-8001}:8000"
+      - "127.0.0.1:${CHAOS_TOXIPROXY_PORT:-8474}:8474"
+    volumes:
+      - ./deploy/chaos/toxiproxy.json:/toxiproxy.json:ro
+
+  gateway:
+    environment:
+      MERIDIAN_GATEWAY_DATABASE_URL: postgresql://gateway_app:${GATEWAY_APP_PASSWORD}@toxiproxy:5432/gateway
+    depends_on:
+      toxiproxy: { condition: service_started }
+
+  gateway-relay:
+    environment:
+      MERIDIAN_GATEWAY_RELAY_DATABASE_URL: postgresql://gateway_relay:${GATEWAY_RELAY_PASSWORD}@toxiproxy:5432/gateway
+      MERIDIAN_KAFKA_BOOTSTRAP_SERVERS: toxiproxy:29092
+    depends_on:
+      toxiproxy: { condition: service_started }
+
+  ledger:
+    environment:
+      MERIDIAN_LEDGER_DATABASE_URL: postgresql://ledger_app:${LEDGER_APP_PASSWORD}@toxiproxy:5433/ledger
+      MERIDIAN_KAFKA_BOOTSTRAP_SERVERS: toxiproxy:29092
+    depends_on:
+      toxiproxy: { condition: service_started }
+
+  redpanda:
+    # As in compose.yaml, plus the listener `chaos`. A client that starts there is sent to the
+    # address it advertises, so all of its traffic goes through Toxiproxy.
+    command:
+      - redpanda
+      - start
+      - --smp=1
+      - --memory=1G
+      - --overprovisioned
+      - --kafka-addr=internal://0.0.0.0:9092,host://0.0.0.0:19092,chaos://0.0.0.0:29092
+      - --advertise-kafka-addr=internal://redpanda:9092,host://127.0.0.1:19092,chaos://toxiproxy:29092
+      - --rpc-addr=redpanda:33145
+      - --advertise-rpc-addr=redpanda:33145

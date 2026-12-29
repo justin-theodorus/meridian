@@ -2,18 +2,22 @@
 
 It checks keys, signatures and timestamps as Binance does. A market order fills at once; a limit
 order rests until the test says what becomes of it.
+
+Run by itself (`python tests/gateway/fake_binance.py <port> <WebSocket port>`), its balances follow
+its fills and are large enough for a long run.
 """
 
 import hashlib
 import hmac
 import json
+import sys
 import time
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from decimal import Decimal
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from itertools import count
-from threading import RLock, Thread
+from threading import Event, RLock, Thread
 from typing import Any, Self
 from urllib.parse import parse_qsl, urlencode, urlsplit
 from zlib import crc32
@@ -78,9 +82,16 @@ class BinanceOrder:
 class FakeBinance(ThreadingHTTPServer):
     daemon_threads = True
 
-    def __init__(self, first_id: int = 1) -> None:
+    def __init__(
+        self,
+        first_id: int = 1,
+        *,
+        host: str = "127.0.0.1",
+        port: int = 0,
+        websocket_port: int = 0,
+    ) -> None:
         """`first_id` is what order and trade IDs start at, also after a reset."""
-        super().__init__(("127.0.0.1", 0), _Handler)
+        super().__init__((host, port), _Handler)
         self.balances: list[dict[str, str]] = [
             {"asset": "BTC", "free": "1.00000000", "locked": "0.00000000"},
             {"asset": "USDT", "free": "9000.50000000", "locked": "999.50000000"},
@@ -112,7 +123,7 @@ class FakeBinance(ThreadingHTTPServer):
         self._trade_ids = count(first_id)
         self._lock = RLock()
         self._streams: dict[ServerConnection, str] = {}
-        self._websocket: Server = serve(self._serve_stream, "127.0.0.1", 0)
+        self._websocket: Server = serve(self._serve_stream, host, websocket_port)
         self._serving = [
             Thread(target=self.serve_forever, kwargs={"poll_interval": 0.01}),
             Thread(target=self._websocket.serve_forever),
@@ -499,3 +510,14 @@ class _Handler(BaseHTTPRequestHandler):
 
     def log_message(self, format: str, *args: Any) -> None:
         pass
+
+
+def _run_until_killed(port: int, websocket_port: int) -> None:
+    with FakeBinance(host="0.0.0.0", port=port, websocket_port=websocket_port) as binance:
+        binance.settles_fills = True
+        binance.hold(BTC="1000", USDT="100000000")
+        Event().wait()
+
+
+if __name__ == "__main__":
+    _run_until_killed(int(sys.argv[1]), int(sys.argv[2]))

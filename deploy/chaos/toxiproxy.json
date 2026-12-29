@@ -1,0 +1,6 @@
+[
+  {"name": "gateway", "listen": "0.0.0.0:8000", "upstream": "gateway:8000", "enabled": true},
+  {"name": "gateway-db", "listen": "0.0.0.0:5432", "upstream": "gateway-db:5432", "enabled": true},
+  {"name": "ledger-db", "listen": "0.0.0.0:5433", "upstream": "ledger-db:5432", "enabled": true},
+  {"name": "redpanda", "listen": "0.0.0.0:29092", "upstream": "redpanda:29092", "enabled": true}
+]
