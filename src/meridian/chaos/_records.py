@@ -131,12 +131,12 @@ class LedgerRecords(_Record):
 
 
 async def read_gateway(stack: Stack, account_ids: Collection[UUID]) -> GatewayRecords:
-    answer = await _query(stack, "gateway", _GATEWAY_SQL, account_ids)
+    answer = await query(stack, "gateway", _GATEWAY_SQL, account_ids)
     return GatewayRecords.model_validate_json(answer)
 
 
 async def read_ledger(stack: Stack, account_ids: Collection[UUID]) -> LedgerRecords:
-    answer = await _query(stack, "ledger", _LEDGER_SQL, account_ids)
+    answer = await query(stack, "ledger", _LEDGER_SQL, account_ids)
     return LedgerRecords.model_validate_json(answer)
 
 
@@ -153,21 +153,23 @@ async def read_simulator(stack: Stack, account_ids: Collection[UUID]) -> Audit:
 async def read_known_accounts(stack: Stack, account_ids: Collection[UUID]) -> set[UUID]:
     """Those of the Accounts that the project's own gateway has."""
     sql = "SELECT id FROM accounts WHERE id = ANY(:'accounts'::uuid[])"
-    return {UUID(line) for line in (await _query(stack, "gateway", sql, account_ids)).split()}
+    return {UUID(line) for line in (await query(stack, "gateway", sql, account_ids)).split()}
 
 
 async def read_database_time(stack: Stack) -> datetime:
-    answer = await _query(stack, "gateway", "SELECT to_json(clock_timestamp()) #>> '{}'", ())
+    answer = await query(stack, "gateway", "SELECT to_json(clock_timestamp()) #>> '{}'", ())
     return datetime.fromisoformat(answer.strip())
 
 
-async def _query(stack: Stack, database: str, sql: str, account_ids: Collection[UUID]) -> str:
+async def query(stack: Stack, database: str, sql: str, account_ids: Collection[UUID]) -> str:
+    """Run the statement as the database's owner. It names the Accounts as `:'accounts'::uuid[]`."""
     accounts = "{" + ",".join(str(account_id) for account_id in account_ids) + "}"
     return await stack.execute(
         f"{database}-db",
         *("psql", "--no-psqlrc", "-U", f"{database}_owner", "-d", database, "-qtA"),
-        *("-v", "ON_ERROR_STOP=1", "-v", f"accounts={accounts}"),
-        stdin=sql,
+        *("-v", "ON_ERROR_STOP=1"),
+        # Not as an argument, whose length Linux limits.
+        stdin=f"\\set accounts '{accounts}'\n{sql}",
     )
 
 
