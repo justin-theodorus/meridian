@@ -19,6 +19,8 @@ We tried it on Kubernetes 1.37 with a server frozen behind a Service, clients in
 | made, request sent, client alive, server killed | the client got a connection reset, the next pod got nothing |
 | not made yet, because the server's queue was full | went on to the dead pod's address and timed out, although the next pod was already serving others |
 
+The last row also stops the fills for as long as the gateway's request for updates waits for its connection. That request therefore gives up on connecting after 2 seconds and tries again, while it still waits 30 seconds for an answer on a connection that is made. Giving up is safe, because nothing was sent yet.
+
 The Simulator's Service publishes its pod also while it is not ready. Otherwise a gateway would be refused while the Simulator hangs, and requests would not queue in front of it as they do without Kubernetes. It is also what lets `freeze-simulator` test the fence of ADR 0011.
 
 So no service mesh, ingress or other proxy that ends connections may be put between the gateway and the Simulator. Such proxies accept a request before they have a connection to the pod, and many repeat it by themselves. Other modes of kube-proxy also work in the kernel, but we have not tried them.
