@@ -31,7 +31,10 @@ date --utc +%FT%T.%6NZ
 """
 """Ends a pod's only container and prints when it had ended."""
 _CTR = "ctr --namespace k8s.io tasks"
-_RESUME = f'! {_CTR} list | grep "^$1 .*PAUSED" || {_CTR} resume "$1"'
+_RESUME = f"""
+tasks=$({_CTR} list)
+if grep --quiet "^$1 .*PAUSED" <<<"$tasks"; then {_CTR} resume "$1"; fi
+"""
 
 logger = logging.getLogger(__name__)
 

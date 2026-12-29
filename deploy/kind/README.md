@@ -43,6 +43,8 @@ deploy/kind/stack.sh kubectl port-forward service/grafana 3000
 - The gateway and the Simulator are StatefulSets, so that a new one starts only once the last one is gone. ADR 0022 says why, and what must never be put between them. Never delete their pods with `--force`.
 - `up` applies the parts one after another: databases and Redpanda, then the migrations and topics, then the Ledger, then the gateway and the Simulator.
 - There are no liveness probes, as Compose does not restart an unhealthy service either. A pod that exits is started again.
+- The gateway's limits and the Simulator's Queue model are not taken from the environment. Change them in `base/`.
+- Prometheus, Tempo and Grafana read their configuration when they start. Delete their pods after a change to it.
 - The volumes are inside the node's container, so they are gone when the cluster is deleted.
 
 ## Chaos

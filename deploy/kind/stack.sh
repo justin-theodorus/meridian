@@ -64,7 +64,11 @@ get_tools() {
 # With this cluster's kubeconfig only, never the user's own.
 kubectl() { "$kubectl" --kubeconfig "$state/kubeconfig" --namespace meridian "$@"; }
 
-is_there() { "$kind" get clusters 2>/dev/null | grep --quiet --line-regexp --fixed-strings "$cluster"; }
+is_there() {
+  local clusters
+  clusters=$("$kind" get clusters 2>/dev/null)
+  grep --quiet --line-regexp --fixed-strings "$cluster" <<<"$clusters"
+}
 
 ensure_cluster() {
   (umask 077 && mkdir -p "$state")
@@ -109,6 +113,15 @@ ensure_secret() {
 config_map() {
   kubectl create configmap "$1" --from-file "$root/deploy/$2" --dry-run=client --output yaml |
     kubectl apply --server-side --filename -
+}
+
+configure_observability() {
+  ensure_secret grafana GRAFANA_ADMIN_PASSWORD
+  config_map tempo tempo
+  config_map prometheus prometheus
+  config_map grafana-datasources grafana/provisioning/datasources
+  config_map grafana-providers grafana/provisioning/dashboards
+  config_map grafana-dashboards grafana/dashboards
 }
 
 # Builds each image and loads it under a tag of its content, so that only changed ones restart pods.
@@ -157,18 +170,11 @@ up() {
   ensure_secret gateway-master-key GATEWAY_MASTER_KEY
   ensure_secret ledger-db LEDGER_OWNER_PASSWORD LEDGER_APP_PASSWORD
 
+  [[ " ${components[*]-} " != *" observability "* ]] || configure_observability
+
   {
     printf 'resources: [../../../../deploy/kind/base]\ncomponents:\n'
-    for component in ${components[@]+"${components[@]}"}; do
-      printf '  - ../../../../deploy/kind/%s\n' "$component"
-      [ "$component" = observability ] || continue
-      ensure_secret grafana GRAFANA_ADMIN_PASSWORD >&2
-      config_map tempo tempo >&2
-      config_map prometheus prometheus >&2
-      config_map grafana-datasources grafana/provisioning/datasources >&2
-      config_map grafana-providers grafana/provisioning/dashboards >&2
-      config_map grafana-dashboards grafana/dashboards >&2
-    done
+    [ -z "${components[*]-}" ] || printf '  - ../../../../deploy/kind/%s\n' "${components[@]}"
     echo 'images:'
   } >"$state/kustomization.yaml"
   load_images
@@ -206,7 +212,7 @@ command=${1:-}
 [ $# = 0 ] || shift
 case $command in
   up | cli | kubectl | down) get_tools ;;
-  *) fail "$(sed -n '2,/^set/s/^#\( \|$\)//p' "$0")" ;;
+  *) fail "$(sed -n '2,/^set/s/^# \{0,1\}//p' "$0")" ;;
 esac
 case $command in
   down)

@@ -25,6 +25,7 @@ clean_up() {
       $stack kubectl logs --selector "app.kubernetes.io/name=$name" --prefix --tail 100 || true
     done
   fi
+  rm -f "${cookies:-}"
   $stack down || true
 }
 trap clean_up EXIT

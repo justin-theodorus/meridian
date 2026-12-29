@@ -59,16 +59,24 @@ def _kill(service: str) -> Callable[[Target, int], Awaitable[list[Fault]]]:
         async with target.bots.mid_order():
             await target.stack.kill(service)
         struck_at = await target.stack.ended_at(service)
-        if target.stack.replaces_what_was_killed:
-            repaired_at = struck_at
-        else:
-            await asyncio.sleep(OUTAGE_SECONDS)
-            repaired_at = target.now()
-            await target.stack.repair(service)
-        await target.stack.wait_until_healthy(service)
+        repaired_at = await _repair_killed(target, service, struck_at, OUTAGE_SECONDS)
         return [Fault(f"killed {service}", struck_at, repaired_at)]
 
     return strike
+
+
+async def _repair_killed(
+    target: Target, service: str, struck_at: datetime, outage_seconds: float = 0
+) -> datetime:
+    """Wait until a killed service is healthy again. Returns when its repair began."""
+    if target.stack.replaces_what_was_killed:
+        repaired_at = struck_at
+    else:
+        await asyncio.sleep(outage_seconds)
+        repaired_at = target.now()
+        await target.stack.repair(service)
+    await target.stack.wait_until_healthy(service)
+    return repaired_at
 
 
 async def _freeze_simulator(target: Target, _: int) -> list[Fault]:
@@ -81,9 +89,7 @@ async def _freeze_simulator(target: Target, _: int) -> list[Fault]:
     async with target.bots.mid_order():
         await target.stack.kill("gateway")
     struck_at = await target.stack.ended_at("gateway")
-    repaired_at = target.now()
-    await target.stack.repair("gateway")
-    await target.stack.wait_until_healthy("gateway")
+    repaired_at = await _repair_killed(target, "gateway", struck_at)
     await target.stack.repair("simulator")
     await target.stack.wait_until_healthy("simulator")
     return [Fault("froze simulator and killed gateway", struck_at, repaired_at)]

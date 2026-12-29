@@ -28,6 +28,7 @@ export GATEWAY_COOKIE_SECURE=false
 clean_up() {
   local status=$?
   [ "$status" = 0 ] || docker compose logs --no-color --tail 200 || true
+  rm -f "${cookies:-}"
   docker compose --profile cli down --volumes --remove-orphans >/dev/null 2>&1 || true
 }
 trap clean_up EXIT
