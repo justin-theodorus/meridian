@@ -102,9 +102,7 @@ Three rules carry the claim that nothing happens twice:
 
 ## Capacity estimates
 
-Measured numbers link to the benchmark page. What is worked out from them is an estimate and says so. The
-benchmark page also says which ones were taken on a busy laptop, and estimates from those are just as
-rough.
+Measured numbers link to the benchmark page. What is worked out from them is an estimate and says so.
 
 ### Orders: one processor for the gateway
 
@@ -135,17 +133,17 @@ This is the tightest limit. The [load test](benchmarks.md#load-test) found p99 u
 
 ### Backtests: a week in minutes
 
-A day of BTCUSDT is about <!-- backtest.records -->5.9 million<!-- /backtest.records --> market records and takes <!-- backtest.day -->14.4 seconds<!-- /backtest.day --> with the reference strategy
+A day of BTCUSDT is about <!-- backtest.records -->5.9 million<!-- /backtest.records --> market records and takes <!-- backtest.day -->14.8 seconds<!-- /backtest.day --> with the reference strategy
 ([measured](benchmarks.md#backtests)). A week of such days would take about <!-- backtest.week-estimate -->1.7 minutes<!-- /backtest.week-estimate -->. The engine alone is much faster in
-memory (<!-- engine.one-thread -->2.91 million<!-- /engine.one-thread --> records a second) than when it reads the
-Tape (<!-- engine.from-tape -->0.66 million<!-- /engine.from-tape -->), so unpacking and decoding the Tape is the
+memory (<!-- engine.one-thread -->2.73 million<!-- /engine.one-thread --> records a second) than when it reads the
+Tape (<!-- engine.from-tape -->0.64 million<!-- /engine.from-tape -->), so unpacking and decoding the Tape is the
 first thing to improve, before the engine.
 
 ### Rebuilding the Simulator takes longer every day
 
 In the [crash loop](benchmarks.md#rebuilding-the-simulator) each million records on the Tape added
-about <!-- crash.per-million -->3.3 seconds<!-- /crash.per-million --> to a restart. A day of BTCUSDT alone
-would then add about <!-- crash.per-day -->19 seconds<!-- /crash.per-day -->, so after weeks a restart would take
+about <!-- crash.per-million -->4.2 seconds<!-- /crash.per-million --> to a restart. A day of BTCUSDT alone
+would then add about <!-- crash.per-day -->25 seconds<!-- /crash.per-day -->, so after weeks a restart would take
 many minutes. Saved snapshots of the book would fix this and are not built. Until then, a long-running
 Simulator needs a new Tape now and then, together with a new gateway database.
 

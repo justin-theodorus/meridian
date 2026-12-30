@@ -100,7 +100,6 @@ def _live_engines(live: LiveEngines) -> str:
                 ("BTCUSDT and ETHUSDT, one engine each", millions(live.both_symbols)),
                 ("BTCUSDT alone", millions(live.btcusdt)),
                 ("ETHUSDT alone", millions(live.ethusdt)),
-                ("Both, in one engine, as it was before", millions(live.one_engine_for_both)),
             ],
         )
         + f"\n\n{_provenance(live)}"

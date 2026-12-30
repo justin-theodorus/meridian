@@ -63,11 +63,11 @@ too. "p99" is the time that 99 of 100 stay under.
 | The same check, with Kubernetes pods killed | [0 duplicates and 0 differences over 5,037 Orders, 3,092 fills and 15 faults](docs/benchmarks.md#chaos-on-kubernetes) | [code](src/meridian/chaos/README.md) |
 | An Order is confirmed within 50 ms in 99 of 100 cases, but only at a low rate | [up to 62.5 Orders a second; the goal of 500 was **missed**](docs/benchmarks.md#load-test) | [code](src/meridian/loadtest/README.md) |
 | One Bot cannot reach another's Account, also under load | [2,344 of 2,344 attempts refused](docs/benchmarks.md#load-test) | [code](src/meridian/loadtest/README.md) |
-| The C++ engine replays recorded market data fast | [2.91 million records a second (busy laptop)](docs/benchmarks.md#engine) | [code](cpp/benchmarks/README.md) |
-| A lock-free queue in front of the engine beats one with a lock | [p99 2.9 µs against 15 µs (busy laptop)](docs/benchmarks.md#engine) | [code](cpp/benchmarks/README.md) |
-| A Backtest of a whole day takes seconds, with a strategy in Python | [14.4 s for 5,921,119 records (busy laptop)](docs/benchmarks.md#backtests) | [code](src/meridian/backtest/__main__.py) |
+| The C++ engine replays recorded market data fast | [2.73 million records a second](docs/benchmarks.md#engine) | [code](cpp/benchmarks/README.md) |
+| A lock-free queue in front of the engine beats one with a lock | [p99 5.4 µs against 10.2 µs](docs/benchmarks.md#engine) | [code](cpp/benchmarks/README.md) |
+| A Backtest of a whole day takes seconds, with a strategy in Python | [14.8 s for 5,921,119 records](docs/benchmarks.md#backtests) | [code](src/meridian/backtest/__main__.py) |
 | The time a Backtest of a week of my own recording takes | [**not measured yet**](docs/benchmarks.md#backtests) | [code](src/meridian/backtest/__main__.py) |
-| A killed Simulator rebuilds exactly the same state | [100 of 100 times, 0.414 s median (busy laptop)](docs/benchmarks.md#rebuilding-the-simulator) | [code](tests/test_simulator_crashes.py) |
+| A killed Simulator rebuilds exactly the same state | [100 of 100 times, 0.447 s median](docs/benchmarks.md#rebuilding-the-simulator) | [code](tests/test_simulator_crashes.py) |
 | Simulated fills are like those of the real test exchange | [**not well**: a waiting Order fills after 6.2 s, there after 17.7 s](docs/benchmarks.md#realism) | [code](src/meridian/realism/README.md) |
 | How much of the market the recorder catches | [**not measured yet**](docs/benchmarks.md#coverage) | [code](src/meridian/coverage/__main__.py) |
 
@@ -80,7 +80,6 @@ they do not show.
 
 Still to come:
 
-- a repeat of every number marked as measured on a busy laptop
 - the recorder's coverage over 7 days
 - a Backtest over those 7 days
 

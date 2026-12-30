@@ -11,7 +11,6 @@ and the charts. A test fails while they differ. A `null` in the file means not m
 
 Still to come:
 
-- a repeat of every number marked as measured on a busy laptop
 - the recorder's coverage over 7 days
 - a Backtest over those 7 days
 
@@ -33,16 +32,14 @@ The **Tape** is the file of all of them.
 | CPU | Apple M4, 4 performance and 6 efficiency cores |
 | Memory | 16 GB |
 | Operating system | macOS 15.7.3, arm64 |
-| CPU governor | macOS has none; low power mode and power source were not kept for these runs |
+| CPU governor | macOS has none; low power mode off, on mains power |
 | Compiler | Apple clang 17.0.0 |
 | Build | CMake preset `bench` (Release), `-O3 -DNDEBUG -std=c++20` |
 
 <!-- /laptop -->
 
-These were read from the machine on 30 December 2026. The benchmark program prints them with every
-run, but the output of the runs below was not kept. Numbers marked **busy** were taken while other
-programs used the processor. They will be repeated on a quiet laptop on mains power, and until then
-they are only a rough size.
+The benchmark program prints these with every run. The desktop and a few idle programs
+were open, and used less than one of the ten cores when the runs below began.
 
 **The stack** runs on <!-- stack.machine -->one EC2 m7g.xlarge in Singapore (4 Graviton vCPUs, 16 GB)<!-- /stack.machine -->. Every
 service, both databases, the monitoring and the load generator share its processors, so a service with
@@ -63,18 +60,17 @@ a lock-free ring, and the same queue with an ordinary lock.
 
 |  | Records a second | p99 match latency | of that, inside the engine |
 | --- | --- | --- | --- |
-| Engine alone, records in memory | 2.91 million |  |  |
-| Engine alone, reading the Tape from disk | 0.66 million |  |  |
-| Behind the lock-free ring | 2.66 million | 2.9 µs | 0.38 µs |
-| Behind the queue with a lock | 0.98 million | 15 µs | 0.42 µs |
+| Engine alone, records in memory | 2.73 million |  |  |
+| Engine alone, reading the Tape from disk | 0.64 million |  |  |
+| Behind the lock-free ring | 2.31 million | 5.4 µs | 0.46 µs |
+| Behind the queue with a lock | 0.94 million | 10.2 µs | 0.46 µs |
 
-Measured on 2026-12-26 at commit `caffa4f`, on a laptop that was **busy** with other work. An earlier run gave 1.42 million records a second for the queue with a lock, so expect these numbers to move. Throughput is over the first 1,000,000 market records of a recorded day. Latency is at 100,000 commands a second.
+Measured on 2026-12-30 at commit `5ea5b31`, on a laptop that was quiet. Each number is the median of 10 repetitions. The p99 match latency ranged from 4.6 to 7.3 µs behind the ring, and from 9.0 µs to 1.6 ms behind the lock. Throughput is over the first 1,000,000 market records of a recorded day. Latency is at 100,000 commands a second.
 
 <!-- /engine -->
 
 The match latency is from the moment an Order was due until the engine had dealt with it, wait in the
-queue included. Most of it is that wait. The engine has changed since this commit, so the repeat
-also covers newer code.
+queue included. Most of it is that wait.
 
 The live Simulator runs one engine per symbol, each on its own thread:
 
@@ -82,12 +78,11 @@ The live Simulator runs one engine per symbol, each on its own thread:
 
 | Market data | Records a second |
 | --- | --- |
-| BTCUSDT and ETHUSDT, one engine each | 2.60 million |
-| BTCUSDT alone | 1.61 million |
-| ETHUSDT alone | 2.30 million |
-| Both, in one engine, as it was before | 1.71 million |
+| BTCUSDT and ETHUSDT, one engine each | 2.69 million |
+| BTCUSDT alone | 1.64 million |
+| ETHUSDT alone | 2.32 million |
 
-Measured on 2026-12-27 at commit `6ecff9e`, on a laptop that was **busy** with other work.
+Measured on 2026-12-30 at commit `5ea5b31`, on a laptop that was quiet. Each number is the median of 10 repetitions.
 
 <!-- /live-engines -->
 
@@ -107,10 +102,10 @@ change of the best price:
 
 | Tape | Market records | Time | Records a second |
 | --- | --- | --- | --- |
-| 1 day of BTCUSDT | 5,921,119 | 14.4 s | 0.41 million |
+| 1 day of BTCUSDT | 5,921,119 | 14.8 s | 0.40 million |
 | 7 days of BTCUSDT from the recorder | **not measured yet** |  |  |
 
-Measured on 2026-12-26 at commit `6c62be6`, on a laptop that was **busy** with other work.
+Measured on 2026-12-30 at commit `5ea5b31`, on a laptop that was quiet. The median of 3 runs.
 
 <!-- /backtests -->
 
@@ -127,10 +122,10 @@ Preparing and checking such a day:
 | One imported day, both symbols |  |
 | --- | --- |
 | Tape records | 19,586,060 |
-| Import of the downloaded day | 320 s |
+| Import of the downloaded day | 282 s |
 | Coverage report | 31 s |
 
-Measured on 2026-12-26 and 27, on a laptop that was **busy** with other work.
+Measured on 2026-12-30, on a laptop that was quiet.
 
 <!-- /tools -->
 
@@ -148,12 +143,12 @@ never killed.
 |  |  |
 | --- | --- |
 | Rebuilds after a kill, all identical | 100 |
-| Median time to answer again | 0.414 s |
-| Longest | 0.665 s |
-| With an empty Tape | 0.184 s |
-| With the last Tape, 135,974 records | 0.626 s |
+| Median time to answer again | 0.447 s |
+| Longest | 0.842 s |
+| With an empty Tape | 0.245 s |
+| With the last Tape, 140,180 records | 0.84 s |
 
-Measured on 2026-12-26 at commit `4e2e5bc`, on a laptop that was **busy** with other work.
+Measured on 2026-12-30 at commit `5ea5b31`, on a laptop that was quiet. With the proportional Queue model. With the pessimistic one all 100 rebuilds were identical too, with a median of 0.484 s.
 
 <!-- /crash-loop -->
 

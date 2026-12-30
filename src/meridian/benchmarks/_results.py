@@ -53,7 +53,6 @@ class LiveEngines(LaptopRun):
     """Records per second."""
 
     records: int
-    one_engine_for_both: float
     both_symbols: float
     btcusdt: float
     ethusdt: float
