@@ -16,6 +16,10 @@ def facts(results: Results) -> dict[str, str]:
     return {**_load_numbers(results), **_other_numbers(results), **blocks}
 
 
+def _seconds(value: float | None) -> str:
+    return NOT_MEASURED if value is None else f"{value:g} seconds"
+
+
 def _load_numbers(results: Results) -> dict[str, str]:
     load = results.load_test
     knee = load.last_step_within_goal
@@ -31,9 +35,8 @@ def _load_numbers(results: Results) -> dict[str, str]:
         "load.overload-minutes": f"{load.overload.seconds / 60:g}",
         "load.overload-p50": ms(load.overload.p50_ms),
         "load.refusal-p99": ms(load.overload.refusal_p99_ms),
-        "load.fills-late": NOT_MEASURED
-        if load.overload_fills_late_seconds is None
-        else f"{load.overload_fills_late_seconds} seconds",
+        "load.fills-late": _seconds(load.overload_fills_late_seconds),
+        "load.fills-late-before": _seconds(results.load_tests[-2].overload_fills_late_seconds),
         "load.collapse-acks": f"{results.load_tests[0].overload.acks_per_second:g}",
         "load.limit-sent": f"{load.limit.sent:,}",
         "load.limit-taken": f"{load.limit.taken:,}",

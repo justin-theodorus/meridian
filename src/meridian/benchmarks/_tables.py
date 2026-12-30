@@ -283,7 +283,7 @@ def _load_test(test: LoadTest) -> str:
             for step in steps
         ],
     )
-    return f"Measured on {test.measured_on} with {test.bots:,} Bots.\n\n{table}"
+    return f"Measured on {test.measured_on} with {test.bots:,} Bots, {test.gateway}.\n\n{table}"
 
 
 def _cpu_per_order(step: LoadStep) -> str:

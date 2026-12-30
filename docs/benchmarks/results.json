@@ -70,6 +70,7 @@
   "load_tests": [
     {
       "measured_on": "2026-12-29",
+      "gateway": "before the gateway refused new Orders under overload",
       "bots": 2000,
       "goal_orders_per_second": 500,
       "goal_p99_ms": 50,
@@ -301,6 +302,7 @@
     },
     {
       "measured_on": "2026-12-30",
+      "gateway": "since the gateway refuses new Orders under overload",
       "bots": 2000,
       "goal_orders_per_second": 500,
       "goal_p99_ms": 50,
@@ -484,6 +486,163 @@
       "foreign_requests_refused": 2336,
       "own_lists_checked": 584,
       "overload_fills_late_seconds": 134
+    },
+    {
+      "measured_on": "2026-12-30",
+      "gateway": "since fills also come before new Orders",
+      "bots": 2000,
+      "goal_orders_per_second": 500,
+      "goal_p99_ms": 50,
+      "knee": [
+        68.8,
+        75.0
+      ],
+      "steady": {
+        "orders_per_second": 40.0,
+        "seconds": 600,
+        "acks_per_second": 40.0,
+        "refused_per_second": 0.0,
+        "p50_ms": 17.7,
+        "p99_ms": 40.4,
+        "refusal_p99_ms": null,
+        "sent_late_p99_ms": 2.6,
+        "settled_after_seconds": 0,
+        "gateway_cpus": 0.71,
+        "database_cpus": 0.36,
+        "simulator_cpus": 0.16,
+        "ledger_cpus": 0.09
+      },
+      "overload": {
+        "orders_per_second": 500.0,
+        "seconds": 600,
+        "acks_per_second": 69.1,
+        "refused_per_second": 430.9,
+        "p50_ms": 245.9,
+        "p99_ms": 445.3,
+        "refusal_p99_ms": 17.4,
+        "sent_late_p99_ms": 36.7,
+        "settled_after_seconds": 0,
+        "gateway_cpus": 0.99,
+        "database_cpus": 0.35,
+        "simulator_cpus": 0.16,
+        "ledger_cpus": 0.13
+      },
+      "search": [
+        {
+          "orders_per_second": 25.0,
+          "seconds": 60,
+          "acks_per_second": 25.0,
+          "refused_per_second": 0.0,
+          "p50_ms": 13.5,
+          "p99_ms": 24.5,
+          "refusal_p99_ms": null,
+          "sent_late_p99_ms": 1.2,
+          "settled_after_seconds": 0,
+          "gateway_cpus": 0.36,
+          "database_cpus": 0.11,
+          "simulator_cpus": 0.12,
+          "ledger_cpus": 0.04
+        },
+        {
+          "orders_per_second": 50.0,
+          "seconds": 60,
+          "acks_per_second": 50.0,
+          "refused_per_second": 0.0,
+          "p50_ms": 13.2,
+          "p99_ms": 25.9,
+          "refusal_p99_ms": null,
+          "sent_late_p99_ms": 2.1,
+          "settled_after_seconds": 0,
+          "gateway_cpus": 0.65,
+          "database_cpus": 0.21,
+          "simulator_cpus": 0.16,
+          "ledger_cpus": 0.08
+        },
+        {
+          "orders_per_second": 62.5,
+          "seconds": 60,
+          "acks_per_second": 62.5,
+          "refused_per_second": 0.0,
+          "p50_ms": 15.8,
+          "p99_ms": 39.3,
+          "refusal_p99_ms": null,
+          "sent_late_p99_ms": 1.5,
+          "settled_after_seconds": 0,
+          "gateway_cpus": 0.79,
+          "database_cpus": 0.27,
+          "simulator_cpus": 0.18,
+          "ledger_cpus": 0.11
+        },
+        {
+          "orders_per_second": 68.8,
+          "seconds": 60,
+          "acks_per_second": 68.8,
+          "refused_per_second": 0.0,
+          "p50_ms": 16.7,
+          "p99_ms": 37.4,
+          "refusal_p99_ms": null,
+          "sent_late_p99_ms": 2.1,
+          "settled_after_seconds": 0,
+          "gateway_cpus": 0.85,
+          "database_cpus": 0.3,
+          "simulator_cpus": 0.19,
+          "ledger_cpus": 0.12
+        },
+        {
+          "orders_per_second": 75.0,
+          "seconds": 60,
+          "acks_per_second": 75.0,
+          "refused_per_second": 0.0,
+          "p50_ms": 17.9,
+          "p99_ms": 54.7,
+          "refusal_p99_ms": null,
+          "sent_late_p99_ms": 2.0,
+          "settled_after_seconds": 0,
+          "gateway_cpus": 0.93,
+          "database_cpus": 0.32,
+          "simulator_cpus": 0.19,
+          "ledger_cpus": 0.13
+        },
+        {
+          "orders_per_second": 75.0,
+          "seconds": 60,
+          "acks_per_second": 75.0,
+          "refused_per_second": 0.0,
+          "p50_ms": 18.4,
+          "p99_ms": 144.7,
+          "refusal_p99_ms": null,
+          "sent_late_p99_ms": 2.1,
+          "settled_after_seconds": 0,
+          "gateway_cpus": 0.93,
+          "database_cpus": 0.32,
+          "simulator_cpus": 0.2,
+          "ledger_cpus": 0.13
+        },
+        {
+          "orders_per_second": 100.0,
+          "seconds": 60,
+          "acks_per_second": 88.0,
+          "refused_per_second": 12.1,
+          "p50_ms": 191.7,
+          "p99_ms": 282.6,
+          "refusal_p99_ms": 12.7,
+          "sent_late_p99_ms": 2.2,
+          "settled_after_seconds": 0,
+          "gateway_cpus": 0.99,
+          "database_cpus": 0.39,
+          "simulator_cpus": 0.17,
+          "ledger_cpus": 0.15
+        }
+      ],
+      "limit": {
+        "sent": 12100,
+        "taken": 6149,
+        "allowed": 6160,
+        "refused": 5951
+      },
+      "foreign_requests_refused": 2344,
+      "own_lists_checked": 586,
+      "overload_fills_late_seconds": 0.64
     }
   ],
   "chaos": {
@@ -492,107 +651,107 @@
       "runs": [
         {
           "scenario": "kill-gateway",
-          "orders": 273,
-          "fills": 187,
-          "orders_under_way": 32,
+          "orders": 276,
+          "fills": 189,
+          "orders_under_way": 19,
           "faults": 3,
           "recovery_seconds": [
-            7.6,
-            5.4,
-            4.3
+            5.8,
+            5.9,
+            4.1
           ],
           "duplicate_fills": 0,
           "differences": 0
         },
         {
           "scenario": "kill-ledger",
-          "orders": 572,
-          "fills": 390,
-          "orders_under_way": 25,
+          "orders": 584,
+          "fills": 395,
+          "orders_under_way": 20,
           "faults": 3,
           "recovery_seconds": [
             6.9,
-            7.0,
-            6.8
+            6.9,
+            6.9
           ],
           "duplicate_fills": 0,
           "differences": 0
         },
         {
           "scenario": "kill-simulator",
-          "orders": 432,
-          "fills": 203,
-          "orders_under_way": 118,
+          "orders": 467,
+          "fills": 225,
+          "orders_under_way": 110,
           "faults": 3,
           "recovery_seconds": [
-            2.9,
-            2.6,
-            2.7
+            3.4,
+            2.8,
+            3.1
           ],
           "duplicate_fills": 0,
           "differences": 0
         },
         {
           "scenario": "freeze-simulator",
-          "orders": 401,
-          "fills": 270,
-          "orders_under_way": 71,
+          "orders": 419,
+          "fills": 285,
+          "orders_under_way": 72,
           "faults": 3,
           "recovery_seconds": [
-            3.5,
             3.4,
-            3.3
+            3.6,
+            3.5
           ],
           "duplicate_fills": 0,
           "differences": 0
         },
         {
           "scenario": "restart-redpanda",
-          "orders": 1709,
-          "fills": 970,
-          "orders_under_way": 626,
+          "orders": 1735,
+          "fills": 980,
+          "orders_under_way": 658,
           "faults": 3,
           "recovery_seconds": [
-            1.6,
+            1.7,
             11.6,
-            12.8
+            11.6
           ],
           "duplicate_fills": 0,
           "differences": 0
         },
         {
           "scenario": "drop-network",
-          "orders": 883,
-          "fills": 595,
-          "orders_under_way": 168,
+          "orders": 869,
+          "fills": 585,
+          "orders_under_way": 211,
           "faults": 12,
           "recovery_seconds": [
-            1.6,
             1.2,
-            2.4,
-            1.0,
-            0.2,
-            1.3,
-            2.2,
-            0.8,
-            1.3,
+            1.7,
+            2.5,
+            1.1,
+            0.3,
             1.2,
-            2.4,
-            1.0
+            2.3,
+            0.9,
+            0.9,
+            1.1,
+            2.5,
+            1.3
           ],
           "duplicate_fills": 0,
           "differences": 0
         },
         {
           "scenario": "delay-network",
-          "orders": 307,
-          "fills": 210,
+          "orders": 314,
+          "fills": 216,
           "orders_under_way": 19,
           "faults": 3,
           "recovery_seconds": [
-            0.2,
-            0.6,
-            1.0
+            0.9,
+            1.0,
+            0.4
           ],
           "duplicate_fills": 0,
           "differences": 0

@@ -6,54 +6,60 @@
 <text x="24.0" y="52.0" fill="#666666" font-size="13" text-anchor="start">Seconds until a new Order was filled and booked, one dot per fault</text>
 <line x1="150.0" x2="150.0" y1="84" y2="308" stroke="#e7e7e7"/>
 <text x="150.0" y="328.0" fill="#666666" font-size="13" text-anchor="middle">0</text>
+<line x1="230.0" x2="230.0" y1="84" y2="308" stroke="#e7e7e7"/>
+<text x="230.0" y="328.0" fill="#666666" font-size="13" text-anchor="middle">2</text>
 <line x1="310.0" x2="310.0" y1="84" y2="308" stroke="#e7e7e7"/>
-<text x="310.0" y="328.0" fill="#666666" font-size="13" text-anchor="middle">5</text>
+<text x="310.0" y="328.0" fill="#666666" font-size="13" text-anchor="middle">4</text>
+<line x1="390.0" x2="390.0" y1="84" y2="308" stroke="#e7e7e7"/>
+<text x="390.0" y="328.0" fill="#666666" font-size="13" text-anchor="middle">6</text>
 <line x1="470.0" x2="470.0" y1="84" y2="308" stroke="#e7e7e7"/>
-<text x="470.0" y="328.0" fill="#666666" font-size="13" text-anchor="middle">10</text>
+<text x="470.0" y="328.0" fill="#666666" font-size="13" text-anchor="middle">8</text>
+<line x1="550.0" x2="550.0" y1="84" y2="308" stroke="#e7e7e7"/>
+<text x="550.0" y="328.0" fill="#666666" font-size="13" text-anchor="middle">10</text>
 <line x1="630.0" x2="630.0" y1="84" y2="308" stroke="#e7e7e7"/>
-<text x="630.0" y="328.0" fill="#666666" font-size="13" text-anchor="middle">15</text>
+<text x="630.0" y="328.0" fill="#666666" font-size="13" text-anchor="middle">12</text>
 <text x="136.0" y="104.0" fill="#191919" font-size="13" text-anchor="end">kill-gateway</text>
-<circle cx="393.2" cy="100.0" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
-<circle cx="322.8" cy="100.0" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
-<circle cx="287.6" cy="100.0" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
-<text x="405.2" y="104.0" fill="#191919" font-size="13" text-anchor="start">median 5.4 s</text>
+<circle cx="382.0" cy="100.0" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<circle cx="386.0" cy="100.0" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<circle cx="314.0" cy="100.0" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<text x="398.0" y="104.0" fill="#191919" font-size="13" text-anchor="start">median 5.8 s</text>
 <text x="136.0" y="136.0" fill="#191919" font-size="13" text-anchor="end">kill-ledger</text>
-<circle cx="370.8" cy="132.0" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
-<circle cx="374.0" cy="132.0" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
-<circle cx="367.6" cy="132.0" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
-<text x="386.0" y="136.0" fill="#191919" font-size="13" text-anchor="start">median 6.9 s</text>
+<circle cx="426.0" cy="132.0" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<circle cx="426.0" cy="132.0" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<circle cx="426.0" cy="132.0" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<text x="438.0" y="136.0" fill="#191919" font-size="13" text-anchor="start">median 6.9 s</text>
 <text x="136.0" y="168.0" fill="#191919" font-size="13" text-anchor="end">kill-simulator</text>
-<circle cx="242.8" cy="164.0" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
-<circle cx="233.2" cy="164.0" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
-<circle cx="236.4" cy="164.0" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
-<text x="254.8" y="168.0" fill="#191919" font-size="13" text-anchor="start">median 2.7 s</text>
+<circle cx="286.0" cy="164.0" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<circle cx="262.0" cy="164.0" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<circle cx="274.0" cy="164.0" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<text x="298.0" y="168.0" fill="#191919" font-size="13" text-anchor="start">median 3.1 s</text>
 <text x="136.0" y="200.0" fill="#191919" font-size="13" text-anchor="end">freeze-simulator</text>
-<circle cx="262.0" cy="196.0" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
-<circle cx="258.8" cy="196.0" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
-<circle cx="255.6" cy="196.0" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
-<text x="274.0" y="200.0" fill="#191919" font-size="13" text-anchor="start">median 3.4 s</text>
+<circle cx="286.0" cy="196.0" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<circle cx="294.0" cy="196.0" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<circle cx="290.0" cy="196.0" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<text x="306.0" y="200.0" fill="#191919" font-size="13" text-anchor="start">median 3.5 s</text>
 <text x="136.0" y="232.0" fill="#191919" font-size="13" text-anchor="end">restart-redpanda</text>
-<circle cx="201.2" cy="228.0" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
-<circle cx="521.2" cy="228.0" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
-<circle cx="559.6" cy="228.0" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
-<text x="571.6" y="232.0" fill="#191919" font-size="13" text-anchor="start">median 11.6 s</text>
+<circle cx="218.0" cy="228.0" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<circle cx="614.0" cy="228.0" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<circle cx="614.0" cy="228.0" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<text x="626.0" y="232.0" fill="#191919" font-size="13" text-anchor="start">median 11.6 s</text>
 <text x="136.0" y="264.0" fill="#191919" font-size="13" text-anchor="end">drop-network</text>
-<circle cx="201.2" cy="260.0" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
-<circle cx="188.4" cy="260.0" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
-<circle cx="226.8" cy="260.0" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
-<circle cx="182.0" cy="260.0" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
-<circle cx="156.4" cy="260.0" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
-<circle cx="191.6" cy="260.0" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
-<circle cx="220.4" cy="260.0" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
-<circle cx="175.6" cy="260.0" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
-<circle cx="191.6" cy="260.0" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
-<circle cx="188.4" cy="260.0" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
-<circle cx="226.8" cy="260.0" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
-<circle cx="182.0" cy="260.0" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
-<text x="238.8" y="264.0" fill="#191919" font-size="13" text-anchor="start">median 1.2 s</text>
+<circle cx="198.0" cy="260.0" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<circle cx="218.0" cy="260.0" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<circle cx="250.0" cy="260.0" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<circle cx="194.0" cy="260.0" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<circle cx="162.0" cy="260.0" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<circle cx="198.0" cy="260.0" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<circle cx="242.0" cy="260.0" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<circle cx="186.0" cy="260.0" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<circle cx="186.0" cy="260.0" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<circle cx="194.0" cy="260.0" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<circle cx="250.0" cy="260.0" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<circle cx="202.0" cy="260.0" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<text x="262.0" y="264.0" fill="#191919" font-size="13" text-anchor="start">median 1.2 s</text>
 <text x="136.0" y="296.0" fill="#191919" font-size="13" text-anchor="end">delay-network</text>
-<circle cx="156.4" cy="292.0" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
-<circle cx="169.2" cy="292.0" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
-<circle cx="182.0" cy="292.0" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
-<text x="194.0" y="296.0" fill="#191919" font-size="13" text-anchor="start">median 0.6 s</text>
+<circle cx="186.0" cy="292.0" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<circle cx="190.0" cy="292.0" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<circle cx="166.0" cy="292.0" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<text x="202.0" y="296.0" fill="#191919" font-size="13" text-anchor="start">median 0.9 s</text>
 </svg>

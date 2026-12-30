@@ -131,6 +131,8 @@ class SubmitLimit(_Model):
 
 class LoadTest(_Model):
     measured_on: date
+    gateway: str
+    """What tells the measured version from the others, as the end of a sentence."""
     bots: int
     goal_orders_per_second: float
     goal_p99_ms: float
@@ -142,7 +144,7 @@ class LoadTest(_Model):
     limit: SubmitLimit
     foreign_requests_refused: int
     own_lists_checked: int
-    overload_fills_late_seconds: int | None
+    overload_fills_late_seconds: float | None
     """The longest time from a fill to the gateway's record of it. None if not measured."""
 
     @property

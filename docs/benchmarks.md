@@ -166,7 +166,7 @@ rate. The clock runs from the moment an Order was due until the gateway saved th
 acceptance. Refused Orders are not in p50 and p99, and have a column of their own.
 
 **The goal was <!-- load.goal -->500<!-- /load.goal --> Orders a second for 10 minutes with p99 under
-50 ms. It was missed by far.** p99 crosses 50 ms between <!-- load.knee -->65.7 and 68.8<!-- /load.knee --> Orders
+50 ms. It was missed by far.** p99 crosses 50 ms between <!-- load.knee -->68.8 and 75<!-- /load.knee --> Orders
 a second.
 
 <picture>
@@ -176,7 +176,7 @@ a second.
 
 <!-- load-tests -->
 
-Measured on 2026-12-29 with 2,000 Bots.
+Measured on 2026-12-29 with 2,000 Bots, before the gateway refused new Orders under overload.
 
 | Orders a second | Held for | Confirmed a second | Refused a second | p50 | p99 | Gateway CPUs |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -195,7 +195,7 @@ Measured on 2026-12-29 with 2,000 Bots.
 | 100 | 60 s | 100 | 0 | 40.6 ms | 157.9 ms | 1.03 |
 | 500 | 600 s | 2.9 | 0 | never | never | 0.92 |
 
-Measured on 2026-12-30 with 2,000 Bots.
+Measured on 2026-12-30 with 2,000 Bots, since the gateway refuses new Orders under overload.
 
 | Orders a second | Held for | Confirmed a second | Refused a second | p50 | p99 | Gateway CPUs |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -211,22 +211,35 @@ Measured on 2026-12-30 with 2,000 Bots.
 | 100 | 60 s | 94.5 | 5.5 | 186.3 ms | 262.0 ms | 1.02 |
 | 500 | 600 s | 73.1 | 427 | 240.6 ms | 390.0 ms | 1.02 |
 
+Measured on 2026-12-30 with 2,000 Bots, since fills also come before new Orders.
+
+| Orders a second | Held for | Confirmed a second | Refused a second | p50 | p99 | Gateway CPUs |
+| --- | --- | --- | --- | --- | --- | --- |
+| 25 | 60 s | 25 | 0 | 13.5 ms | 24.5 ms | 0.36 |
+| 40 | 600 s | 40 | 0 | 17.7 ms | 40.4 ms | 0.71 |
+| 50 | 60 s | 50 | 0 | 13.2 ms | 25.9 ms | 0.65 |
+| 62.5 | 60 s | 62.5 | 0 | 15.8 ms | 39.3 ms | 0.79 |
+| 68.8 | 60 s | 68.8 | 0 | 16.7 ms | 37.4 ms | 0.85 |
+| 75 | 60 s | 75 | 0 | 17.9 ms | 54.7 ms | 0.93 |
+| 75 | 60 s | 75 | 0 | 18.4 ms | 144.7 ms | 0.93 |
+| 100 | 60 s | 88 | 12.1 | 191.7 ms | 282.6 ms | 0.99 |
+| 500 | 600 s | 69.1 | 430.9 | 245.9 ms | 445.3 ms | 0.99 |
+
 <!-- /load-tests -->
 
 - **Why it stops there:** the gateway is one Python process, so it can use one processor. An Order
-  takes about <!-- load.cpu-per-order -->13 ms<!-- /load.cpu-per-order --> of it.
+  takes about <!-- load.cpu-per-order -->12 ms<!-- /load.cpu-per-order --> of it.
 - **Above that it confirms what it can and refuses the rest.** At <!-- load.goal -->500<!-- /load.goal -->
-  Orders a second it kept confirming about <!-- load.overload-acks -->73.1<!-- /load.overload-acks --> a second for
+  Orders a second it kept confirming about <!-- load.overload-acks -->69.1<!-- /load.overload-acks --> a second for
   the whole <!-- load.overload-minutes -->10<!-- /load.overload-minutes --> minutes, and 99 of 100 refusals came
-  within <!-- load.refusal-p99 -->20.2 ms<!-- /load.refusal-p99 -->. No Order was lost or left without an answer. A confirmed
-  Order took <!-- load.overload-p50 -->240.6 ms<!-- /load.overload-p50 --> at the median, because it waits for its turn.
-- **Fills fall behind there.** The gateway saves fills one after another, and while new Orders keep its
-  processor full it does not keep up. In that run it recorded a fill up to <!-- load.fills-late -->134 seconds<!-- /load.fills-late -->
-  after it happened. At 100 Orders a second this begins, and up to 75 it was 0.14 seconds at most. None
-  was lost, and all were booked a minute after the load ended.
-- **The run of the day before shows the gateway without that refusal.** It collapsed: it
+  within <!-- load.refusal-p99 -->17.4 ms<!-- /load.refusal-p99 -->. No Order was lost or left without an answer. A confirmed
+  Order took <!-- load.overload-p50 -->245.9 ms<!-- /load.overload-p50 --> at the median, because it waits for its turn.
+- **Fills come first.** New Orders wait while fills do, so in that run the gateway recorded every fill
+  within <!-- load.fills-late -->0.64 seconds<!-- /load.fills-late -->. The version before confirmed a few more Orders a
+  second, but recorded fills up to <!-- load.fills-late-before -->134 seconds<!-- /load.fills-late-before --> late.
+- **The first of the three runs shows the gateway without any of this.** It collapsed: it
   confirmed <!-- load.collapse-acks -->2.9<!-- /load.collapse-acks --> Orders a second, because it worked on
-  requests that nobody waited for any more. The change is in [ADR 0023](adr/0023-a-gate-before-the-app-refuses-submits-under-overload.md). The load generator
+  requests that nobody waited for any more. Both changes are in [ADR 0023](adr/0023-a-gate-before-the-app-refuses-submits-under-overload.md). The load generator
   was overloaded in that run too, so the number is not a clean measure of the gateway.
 
 During the <!-- load.steady-minutes -->10<!-- /load.steady-minutes --> minutes at <!-- load.steady-rate -->40<!-- /load.steady-rate --> Orders a second, two attacks ran as well:
@@ -234,8 +247,8 @@ During the <!-- load.steady-minutes -->10<!-- /load.steady-minutes --> minutes a
 - **The limit per Account held.** One Account sent <!-- load.limit-sent -->12,100<!-- /load.limit-sent -->
   Orders on top. Its limit allows at most <!-- load.limit-allowed -->6,160<!-- /load.limit-allowed -->;
   the gateway took <!-- load.limit-taken -->6,149<!-- /load.limit-taken --> and refused <!-- load.limit-refused -->5,951<!-- /load.limit-refused -->. No other Bot was refused.
-- **Accounts stayed apart.** All <!-- load.foreign-refused -->2,336<!-- /load.foreign-refused --> attempts to
-  reach another Bot's Account were refused, and <!-- load.own-lists -->584<!-- /load.own-lists --> lists of a Bot's own Orders held none of another's.
+- **Accounts stayed apart.** All <!-- load.foreign-refused -->2,344<!-- /load.foreign-refused --> attempts to
+  reach another Bot's Account were refused, and <!-- load.own-lists -->586<!-- /load.own-lists --> lists of a Bot's own Orders held none of another's.
 
 In the overloaded run the limit per Account was not reached, because the gateway refused most of that
 Account's Orders for overload first. Accounts stayed apart there too.
@@ -252,19 +265,19 @@ Bots trade while parts of the system are killed, frozen, restarted or cut off. A
 must exist once, and the books must match the exchange. These runs were on the stack with the real
 Binance feed, one Account on the real Binance testnet and two on the Simulator.
 
-**Result: <!-- chaos.totals -->0 duplicates and 0 differences over 4,577 Orders, 2,825 fills and 30 faults<!-- /chaos.totals -->.**
+**Result: <!-- chaos.totals -->0 duplicates and 0 differences over 4,664 Orders, 2,875 fills and 30 faults<!-- /chaos.totals -->.**
 
 <!-- chaos.compose -->
 
 | Scenario | Faults | Orders | Under way when a fault struck | Fills | Placed or booked twice | Differences | Recovery, median and longest |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| `kill-gateway` | 3 | 273 | 32 | 187 | 0 | 0 | 5.4 s, 7.6 s |
-| `kill-ledger` | 3 | 572 | 25 | 390 | 0 | 0 | 6.9 s, 7.0 s |
-| `kill-simulator` | 3 | 432 | 118 | 203 | 0 | 0 | 2.7 s, 2.9 s |
-| `freeze-simulator` | 3 | 401 | 71 | 270 | 0 | 0 | 3.4 s, 3.5 s |
-| `restart-redpanda` | 3 | 1,709 | 626 | 970 | 0 | 0 | 11.6 s, 12.8 s |
-| `drop-network` | 12 | 883 | 168 | 595 | 0 | 0 | 1.2 s, 2.4 s |
-| `delay-network` | 3 | 307 | 19 | 210 | 0 | 0 | 0.6 s, 1.0 s |
+| `kill-gateway` | 3 | 276 | 19 | 189 | 0 | 0 | 5.8 s, 5.9 s |
+| `kill-ledger` | 3 | 584 | 20 | 395 | 0 | 0 | 6.9 s, 6.9 s |
+| `kill-simulator` | 3 | 467 | 110 | 225 | 0 | 0 | 3.1 s, 3.4 s |
+| `freeze-simulator` | 3 | 419 | 72 | 285 | 0 | 0 | 3.5 s, 3.6 s |
+| `restart-redpanda` | 3 | 1,735 | 658 | 980 | 0 | 0 | 11.6 s, 11.6 s |
+| `drop-network` | 12 | 869 | 211 | 585 | 0 | 0 | 1.2 s, 2.5 s |
+| `delay-network` | 3 | 314 | 19 | 216 | 0 | 0 | 0.9 s, 1.0 s |
 
 Measured on 2026-12-30.
 
