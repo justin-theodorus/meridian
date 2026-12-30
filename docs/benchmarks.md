@@ -202,6 +202,9 @@ Measured on 2026-12-29 with 2,000 Bots.
 - **At <!-- load.goal -->500<!-- /load.goal --> it does not slow down, it collapses.** Requests wait up to
   30 seconds for one of four database connections, while Bots give up after 10. So the gateway works
   on requests that nobody waits for any more. It recovered by itself <!-- load.overload-settled -->211 seconds<!-- /load.overload-settled --> after the load ended.
+- **That run is from before the gateway refused overload.** It now turns away at once what it cannot
+  handle ([ADR 0023](adr/0023-a-gate-before-the-app-refuses-submits-under-overload.md)). This machine
+  has not repeated the run since.
 - **The <!-- load.overload-acks -->2.9<!-- /load.overload-acks --> confirmed Orders a second in that row
   are not a clean measure of the gateway.** The load generator was overloaded too, and sent its Orders
   up to <!-- load.overload-late -->99 seconds<!-- /load.overload-late --> late. In every other row, 99 of 100

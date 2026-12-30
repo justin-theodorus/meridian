@@ -24,6 +24,9 @@ Why these targets:
 
 - **50 ms at 99%** is the project's own latency goal, a p99 order-to-ack under 50 ms. Orders on the
   Binance testnet are left out, because most of their latency is the distance to Binance.
+- **Requests** counts a submit that was [refused for overload](runbooks/overload.md) as failed. The
+  gateway did what it should, but the User still has no Order. Without it, a gateway that turns most
+  Orders away would look perfect. `gateway-latency` covers only the Orders it took.
 - **Answers** has a tight target because each send without an answer leaves an Order in PENDING_SEND
   that someone may have to [act on](runbooks/README.md#orders-without-an-answer). It covers both
   Venues, so an outage of the testnet uses this budget too.

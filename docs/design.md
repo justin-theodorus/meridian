@@ -98,6 +98,7 @@ Three rules carry the claim that nothing happens twice:
 | Live streams read the outbox, and prices skip it | A client that was away resumes without a hole | Prices are dropped while the bus is down | [0012](adr/0012-streams-replay-the-outbox.md), [0013](adr/0013-ticks-bypass-the-outbox.md) |
 | A Bot's submit waits for the exchange's answer | A strategy written for Backtests runs live unchanged | A slow exchange holds the strategy up | [0015](adr/0015-a-bots-submit-waits-for-the-venue.md) |
 | An Order's trace is saved with it | One trace from submit to booking, also hours later | A column more on Orders and events | [0014](adr/0014-an-orders-trace-is-stored-with-it.md) |
+| New submits that the gateway cannot get to soon are refused at once | Under overload it goes on confirming Orders, and cancels and fills get through | A client has to send a refused Order again | [0023](adr/0023-a-gate-before-the-app-refuses-submits-under-overload.md) |
 | The gateway also serves the dashboard | One public entry point and strict cookies | Page and API are deployed together | [0019](adr/0019-the-gateway-serves-the-dashboard.md) |
 
 ## Capacity estimates
@@ -181,9 +182,10 @@ Two rules decide what the gateway finishes after a crash:
   that an order never arrived, so there a market Order whose send was interrupted is in practice
   always canceled.
 
-Three more are covered by tests, not by chaos runs: a recorder that dies while writing cuts the torn
+Four more are covered by tests, not by chaos runs: a recorder that dies while writing cuts the torn
 record off when it starts again; a hole in Binance's numbering is recorded and the book fetched anew;
-and a testnet that wipes an Account is noticed and booked.
+a testnet that wipes an Account is noticed and booked; and a gateway with more new Orders than it can
+handle [refuses the rest](runbooks/overload.md).
 
 ### Known gaps
 
@@ -191,7 +193,6 @@ These are open. None of them has a fix yet.
 
 | Gap | What happens | What to do meanwhile |
 | --- | --- | --- |
-| **Overload makes the gateway collapse** | Far above its limit it confirms almost nothing, because it works on requests whose senders have given up. It still places those Orders, late. It recovered by itself after the [load test](benchmarks.md#load-test) | Keep the rate low. The limit per Account stops one Bot, not many together |
 | **A running gateway does not chase a lost answer** | An Order whose first send got no answer from the exchange can stay PENDING_SEND, and count toward the limits, until a cancel or a restart | [Look for such Orders](runbooks/README.md#orders-without-an-answer) after an incident |
 | **A cancel is given up when the exchange does not know the Order** | The gateway repeats a cancel until the exchange reports the Order's end, but stops after 3 answers in a row that no such Order is open. The Order then stays PENDING_CANCEL if that report never comes | [Look for such Orders](runbooks/README.md#orders-without-an-answer) after an incident |
 | **The drift check misses open testnet orders** | It compares balances and fills. An order left open on the testnet without a fill shows in neither. On the Simulator it is found | Look at the testnet's open orders by hand |
@@ -213,7 +214,7 @@ These are open. None of them has a fix yet.
 
 ## What comes next
 
-1. Answer overload with a quick refusal instead of a long wait, then repeat the load test.
+1. Repeat the load test on the stack's machine, now that the gateway refuses what it cannot handle.
 2. Look up a send that got no answer without waiting for a cancel or a restart.
 3. Lower the gateway's cost per Order, or split Accounts over several gateways.
 4. Snapshots of the Simulator's book, so that a restart no longer depends on the length of its Tape.

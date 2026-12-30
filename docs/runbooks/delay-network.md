@@ -33,7 +33,7 @@ time.
 
 - Orders arrive at the Venue late, so market Orders fill at a later price.
 - Fewer Orders fit through, because each holds locks and one of the gateway's few database
-  connections for longer. Above that rate requests queue.
+  connections for longer. Above that rate the gateway [refuses new submits](overload.md).
 - A send that takes longer than 10 seconds counts as
   [without an answer](README.md#orders-without-an-answer), and then the delay has become an outage.
 - Cancels and Kill switches are late as well.
