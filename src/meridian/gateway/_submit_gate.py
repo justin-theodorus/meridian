@@ -19,7 +19,7 @@ from meridian.telemetry import mark_received, measure_request
 
 SUBMITS_AT_ONCE = 2
 """Half of the database connections (`database.py`)."""
-WAITING_SUBMITS = 8
+WAITING_SUBMITS = 16
 """Enough for a small burst, and few enough that the last one does not wait for long."""
 MAX_WAIT_SECONDS = 1.0
 """Reached only when the submits before it are stuck, as when the database hangs."""
