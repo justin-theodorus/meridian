@@ -17,4 +17,6 @@ We rejected:
 - **Uvicorn's `limit_concurrency`.** It would refuse cancels and health checks too.
 - **More connections.** The gateway's CPU is full, not Postgres.
 
+**Fills still fall behind.** They get their connection, but one loop saves them one after another on the same full CPU. On the stack's machine, ten minutes at 500 Orders a second left them up to 134 seconds late, while up to 75 a second they were on time. The gate looks only at submits and does not notice.
+
 A database that hangs now stops new submits once two of them wait for it, where it took four before. All of them fail then either way, but all except those two now fail within a second instead of 30. Two turns also leave a little throughput unused at times. We measured 2 or 3 turns and 8 or 16 waiting under load, and the differences were smaller than the noise.

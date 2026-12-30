@@ -22,7 +22,10 @@ client got the 503.
 - Refused submits saved nothing. A client may repeat them with the same Idempotency key. Bots of the
   SDK do so by themselves, after the time in `Retry-After`, and stop after a minute without success.
 - The Orders that were taken are sent and booked as usual, only later.
-- Cancels, Kill switches, fills and the dashboard keep working, but are slower.
+- Cancels, Kill switches and the dashboard keep working, but are slower.
+- **Fills are recorded late**, by up to about two minutes in ten minutes at 500 Orders a second. Until
+  then positions, Exposure and Daily loss do not include them, so the Daily loss limit acts late. Their
+  Orders still count as open, so the position limits stay on the safe side.
 - The books are right.
 
 ## Recovery
@@ -43,4 +46,5 @@ client got the 503.
    send at once, and start the gateway again. Read
    [Orders without an answer](README.md#orders-without-an-answer) first.
 4. **Do not restart the gateway** to get rid of the load. The clients come back with it.
-5. Nothing has to be repaired. The gateway is back to normal within seconds after the load ends.
+5. Nothing has to be repaired. The gateway is back to normal about a minute after
+   the load ends, once it has recorded the fills that waited.
