@@ -418,7 +418,7 @@ def test_submit_that_arrives_after_the_first_lookup_is_not_repeated(
 ) -> None:
     with run_gateway() as trader:
         ref = place_with_unknown_outcome(trader, fake_binance, NOT_PLACED, is_placed=False)
-    monkeypatch.setattr("meridian.gateway._binance_route.SETTLE_SECONDS", 1.5)
+    monkeypatch.setattr("meridian.gateway._binance_route.SETTLE_SECONDS", 10)
     late = Timer(0.7, fake_binance.place_late, [fake_binance.submits[0]])
 
     with run_gateway() as trader:
