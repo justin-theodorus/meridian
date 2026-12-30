@@ -261,12 +261,21 @@ def _backtests(day: Backtest, week: Backtest | None) -> str:
 def _load_test(test: LoadTest) -> str:
     steps = sorted([test.steady, test.overload, *test.search], key=lambda s: s.orders_per_second)
     table = _table(
-        ("Orders a second", "Held for", "Confirmed a second", "p50", "p99", "Gateway CPUs"),
+        (
+            "Orders a second",
+            "Held for",
+            "Confirmed a second",
+            "Refused a second",
+            "p50",
+            "p99",
+            "Gateway CPUs",
+        ),
         [
             (
                 f"{step.orders_per_second:g}",
                 f"{step.seconds} s",
                 f"{step.acks_per_second:g}",
+                f"{step.refused_per_second:g}",
                 ms(step.p50_ms),
                 ms(step.p99_ms),
                 f"{step.gateway_cpus:g}",

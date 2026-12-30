@@ -1,23 +1,27 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 406" width="760" height="406" role="img" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif">
 <title>Time until an Order is confirmed</title>
-<desc>Milliseconds, one pair of dots per try. No dot at 500 Orders a second: the gateway collapsed there</desc>
+<desc>Milliseconds, one pair of dots per try. Orders refused for overload are not in it</desc>
 <rect width="100%" height="100%" fill="#ffffff"/>
 <text x="24" y="30" fill="#191919" font-size="17" font-weight="600">Time until an Order is confirmed</text>
-<text x="24.0" y="52.0" fill="#666666" font-size="13" text-anchor="start">Milliseconds, one pair of dots per try. No dot at 500 Orders a second: the gateway collapsed there</text>
+<text x="24.0" y="52.0" fill="#666666" font-size="13" text-anchor="start">Milliseconds, one pair of dots per try. Orders refused for overload are not in it</text>
 <circle cx="29.0" cy="78.0" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
 <text x="41.0" y="82.0" fill="#191919" font-size="13" text-anchor="start">half of the Orders (p50)</text>
 <circle cx="229.0" cy="78.0" r="5" fill="#f47230" stroke="#ffffff" stroke-width="2"/>
 <text x="241.0" y="82.0" fill="#191919" font-size="13" text-anchor="start">99 of 100 Orders (p99)</text>
 <line x1="62" x2="736" y1="348.0" y2="348.0" stroke="#e7e7e7"/>
 <text x="52.0" y="352.0" fill="#666666" font-size="13" text-anchor="end">0</text>
-<line x1="62" x2="736" y1="288.0" y2="288.0" stroke="#e7e7e7"/>
-<text x="52.0" y="292.0" fill="#666666" font-size="13" text-anchor="end">100</text>
+<line x1="62" x2="736" y1="308.0" y2="308.0" stroke="#e7e7e7"/>
+<text x="52.0" y="312.0" fill="#666666" font-size="13" text-anchor="end">50</text>
+<line x1="62" x2="736" y1="268.0" y2="268.0" stroke="#e7e7e7"/>
+<text x="52.0" y="272.0" fill="#666666" font-size="13" text-anchor="end">100</text>
 <line x1="62" x2="736" y1="228.0" y2="228.0" stroke="#e7e7e7"/>
-<text x="52.0" y="232.0" fill="#666666" font-size="13" text-anchor="end">200</text>
-<line x1="62" x2="736" y1="168.0" y2="168.0" stroke="#e7e7e7"/>
-<text x="52.0" y="172.0" fill="#666666" font-size="13" text-anchor="end">300</text>
+<text x="52.0" y="232.0" fill="#666666" font-size="13" text-anchor="end">150</text>
+<line x1="62" x2="736" y1="188.0" y2="188.0" stroke="#e7e7e7"/>
+<text x="52.0" y="192.0" fill="#666666" font-size="13" text-anchor="end">200</text>
+<line x1="62" x2="736" y1="148.0" y2="148.0" stroke="#e7e7e7"/>
+<text x="52.0" y="152.0" fill="#666666" font-size="13" text-anchor="end">250</text>
 <line x1="62" x2="736" y1="108.0" y2="108.0" stroke="#e7e7e7"/>
-<text x="52.0" y="112.0" fill="#666666" font-size="13" text-anchor="end">400</text>
+<text x="52.0" y="112.0" fill="#666666" font-size="13" text-anchor="end">300</text>
 <text x="62.0" y="368.0" fill="#666666" font-size="13" text-anchor="middle">0</text>
 <text x="189.6" y="368.0" fill="#666666" font-size="13" text-anchor="middle">20</text>
 <text x="317.2" y="368.0" fill="#666666" font-size="13" text-anchor="middle">40</text>
@@ -25,33 +29,27 @@
 <text x="572.4" y="368.0" fill="#666666" font-size="13" text-anchor="middle">80</text>
 <text x="700.0" y="368.0" fill="#666666" font-size="13" text-anchor="middle">100</text>
 <text x="411.0" y="390.0" fill="#666666" font-size="13" text-anchor="middle">Orders a second</text>
-<line x1="62" x2="736" y1="318.0" y2="318.0" stroke="#666666" stroke-width="1.5" stroke-dasharray="6 4"/>
-<text x="68.0" y="311.0" fill="#666666" font-size="13" text-anchor="start">goal for p99: 50 ms</text>
-<circle cx="317.2" cy="336.4" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
-<circle cx="317.2" cy="322.0" r="5" fill="#f47230" stroke="#ffffff" stroke-width="2"/>
-<circle cx="221.5" cy="339.7" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
-<circle cx="221.5" cy="334.4" r="5" fill="#f47230" stroke="#ffffff" stroke-width="2"/>
-<circle cx="381.0" cy="338.9" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
-<circle cx="381.0" cy="330.4" r="5" fill="#f47230" stroke="#ffffff" stroke-width="2"/>
-<circle cx="700.0" cy="322.6" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
-<circle cx="700.0" cy="166.6" r="5" fill="#f47230" stroke="#ffffff" stroke-width="2"/>
-<circle cx="700.0" cy="323.6" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
-<circle cx="700.0" cy="253.3" r="5" fill="#f47230" stroke="#ffffff" stroke-width="2"/>
-<circle cx="540.5" cy="334.7" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
-<circle cx="540.5" cy="263.3" r="5" fill="#f47230" stroke="#ffffff" stroke-width="2"/>
-<circle cx="540.5" cy="334.9" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
-<circle cx="540.5" cy="308.1" r="5" fill="#f47230" stroke="#ffffff" stroke-width="2"/>
-<circle cx="460.8" cy="337.6" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
-<circle cx="460.8" cy="324.7" r="5" fill="#f47230" stroke="#ffffff" stroke-width="2"/>
-<circle cx="500.9" cy="336.5" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
-<circle cx="500.9" cy="301.0" r="5" fill="#f47230" stroke="#ffffff" stroke-width="2"/>
-<circle cx="500.9" cy="336.6" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
-<circle cx="500.9" cy="321.4" r="5" fill="#f47230" stroke="#ffffff" stroke-width="2"/>
-<circle cx="500.9" cy="336.5" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
-<circle cx="500.9" cy="316.0" r="5" fill="#f47230" stroke="#ffffff" stroke-width="2"/>
-<circle cx="481.2" cy="337.1" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
-<circle cx="481.2" cy="314.6" r="5" fill="#f47230" stroke="#ffffff" stroke-width="2"/>
-<circle cx="481.2" cy="336.9" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
-<circle cx="481.2" cy="316.7" r="5" fill="#f47230" stroke="#ffffff" stroke-width="2"/>
-<text x="688.0" y="184.6" fill="#191919" font-size="13" text-anchor="end">302 ms</text>
+<line x1="62" x2="736" y1="308.0" y2="308.0" stroke="#666666" stroke-width="1.5" stroke-dasharray="6 4"/>
+<text x="68.0" y="301.0" fill="#666666" font-size="13" text-anchor="start">goal for p99: 50 ms</text>
+<circle cx="317.2" cy="331.9" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<circle cx="317.2" cy="309.8" r="5" fill="#f47230" stroke="#ffffff" stroke-width="2"/>
+<circle cx="221.5" cy="336.3" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<circle cx="221.5" cy="327.0" r="5" fill="#f47230" stroke="#ffffff" stroke-width="2"/>
+<circle cx="381.0" cy="335.9" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<circle cx="381.0" cy="323.4" r="5" fill="#f47230" stroke="#ffffff" stroke-width="2"/>
+<circle cx="460.8" cy="333.4" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<circle cx="460.8" cy="313.2" r="5" fill="#f47230" stroke="#ffffff" stroke-width="2"/>
+<circle cx="481.2" cy="332.9" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<circle cx="481.2" cy="311.1" r="5" fill="#f47230" stroke="#ffffff" stroke-width="2"/>
+<circle cx="500.9" cy="332.2" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<circle cx="500.9" cy="290.2" r="5" fill="#f47230" stroke="#ffffff" stroke-width="2"/>
+<circle cx="500.9" cy="332.4" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<circle cx="500.9" cy="303.3" r="5" fill="#f47230" stroke="#ffffff" stroke-width="2"/>
+<circle cx="540.5" cy="330.8" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<circle cx="540.5" cy="292.9" r="5" fill="#f47230" stroke="#ffffff" stroke-width="2"/>
+<circle cx="540.5" cy="329.7" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<circle cx="540.5" cy="290.9" r="5" fill="#f47230" stroke="#ffffff" stroke-width="2"/>
+<circle cx="700.0" cy="199.0" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<circle cx="700.0" cy="138.4" r="5" fill="#f47230" stroke="#ffffff" stroke-width="2"/>
+<text x="688.0" y="156.4" fill="#191919" font-size="13" text-anchor="end">262 ms</text>
 </svg>

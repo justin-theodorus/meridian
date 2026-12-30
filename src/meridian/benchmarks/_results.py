@@ -108,8 +108,12 @@ class LoadStep(_Model):
     orders_per_second: float
     seconds: int
     acks_per_second: float
+    refused_per_second: float
     p50_ms: float | None
     p99_ms: float | None
+    """Of all Orders that were not refused. None if it was never reached."""
+    refusal_p99_ms: float | None
+    """From the send to the refusal. None if none was refused."""
     sent_late_p99_ms: float
     settled_after_seconds: int
     gateway_cpus: float
@@ -138,6 +142,8 @@ class LoadTest(_Model):
     limit: SubmitLimit
     foreign_requests_refused: int
     own_lists_checked: int
+    overload_fills_late_seconds: int | None
+    """The longest time from a fill to the gateway's record of it. None if not measured."""
 
     @property
     def last_step_within_goal(self) -> LoadStep:

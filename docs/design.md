@@ -98,7 +98,7 @@ Three rules carry the claim that nothing happens twice:
 | Live streams read the outbox, and prices skip it | A client that was away resumes without a hole | Prices are dropped while the bus is down | [0012](adr/0012-streams-replay-the-outbox.md), [0013](adr/0013-ticks-bypass-the-outbox.md) |
 | A Bot's submit waits for the exchange's answer | A strategy written for Backtests runs live unchanged | A slow exchange holds the strategy up | [0015](adr/0015-a-bots-submit-waits-for-the-venue.md) |
 | An Order's trace is saved with it | One trace from submit to booking, also hours later | A column more on Orders and events | [0014](adr/0014-an-orders-trace-is-stored-with-it.md) |
-| New submits that the gateway cannot get to soon are refused at once | Under overload it goes on confirming Orders, and cancels and fills get through | A client has to send a refused Order again | [0023](adr/0023-a-gate-before-the-app-refuses-submits-under-overload.md) |
+| New submits that the gateway cannot get to soon are refused at once | Under overload it goes on confirming Orders, and cancels get through | A client has to send a refused Order again, and fills are still recorded late | [0023](adr/0023-a-gate-before-the-app-refuses-submits-under-overload.md) |
 | The gateway also serves the dashboard | One public entry point and strict cookies | Page and API are deployed together | [0019](adr/0019-the-gateway-serves-the-dashboard.md) |
 
 ## Capacity estimates
@@ -107,29 +107,29 @@ Measured numbers link to the benchmark page. What is worked out from them is an 
 
 ### Orders: one processor for the gateway
 
-This is the tightest limit. The [load test](benchmarks.md#load-test) found p99 under 50 ms up to <!-- load.within-goal -->62.5<!-- /load.within-goal --> Orders a second, with these processor times:
+This is the tightest limit. The [load test](benchmarks.md#load-test) found p99 under 50 ms up to <!-- load.within-goal -->65.7<!-- /load.within-goal --> Orders a second, with these processor times:
 
 <!-- cpu-per-order -->
 
-| Service | CPUs used at 62.5 Orders a second | CPU time per Order |
+| Service | CPUs used at 65.7 Orders a second | CPU time per Order |
 | --- | --- | --- |
-| Gateway | 0.82 | 13.1 ms |
-| Gateway's Postgres | 0.3 | 4.8 ms |
-| Simulator, market data included | 0.19 | 3.0 ms |
-| Ledger | 0.11 | 1.8 ms |
+| Gateway | 0.88 | 13.4 ms |
+| Gateway's Postgres | 0.32 | 4.9 ms |
+| Simulator, market data included | 0.2 | 3.0 ms |
+| Ledger | 0.12 | 1.8 ms |
 
 <!-- /cpu-per-order -->
 
-- **The ceiling of one gateway** is about <!-- load.one-cpu-ceiling -->76<!-- /load.one-cpu-ceiling -->
+- **The ceiling of one gateway** is about <!-- load.one-cpu-ceiling -->75<!-- /load.one-cpu-ceiling -->
   Orders a second, where its one processor is full. Waiting times rise well before that.
-- **The goal of <!-- load.goal -->500<!-- /load.goal --> Orders a second** would take about <!-- load.cpus-for-goal -->6.6<!-- /load.cpus-for-goal --> processors for the gateway alone, if its cost
+- **The goal of <!-- load.goal -->500<!-- /load.goal --> Orders a second** would take about <!-- load.cpus-for-goal -->6.7<!-- /load.cpus-for-goal --> processors for the gateway alone, if its cost
   per Order stayed the same. The stack's machine has 4. So it needs several gateway processes, a much
   cheaper path per Order, or both.
 - **Several gateways are not possible today.** Send recovery, the submit limit and the wake-up of
   streams all assume one gateway per database. Splitting Accounts over gateways, each with a database
   of its own, fits the design best, because Accounts share little besides their User and the global Kill switch.
 - **What today's gateway is enough for:** <!-- load.bots -->2,000<!-- /load.bots --> Bots that each send an
-  Order every <!-- load.seconds-between-orders -->32<!-- /load.seconds-between-orders --> seconds, evenly
+  Order every <!-- load.seconds-between-orders -->30<!-- /load.seconds-between-orders --> seconds, evenly
   spread. For one person that is plenty.
 
 ### Backtests: a week in minutes
@@ -158,15 +158,15 @@ much per running day. Nothing deletes either, so an Operator has to.
 
 ### What it survives
 
-Shown by the [chaos runs](benchmarks.md#chaos-on-the-stack) on real market data and the real testnet: <!-- chaos.totals -->0 duplicates and 0 differences over 4,492 Orders, 2,774 fills and 30 faults<!-- /chaos.totals -->.
+Shown by the [chaos runs](benchmarks.md#chaos-on-the-stack) on real market data and the real testnet: <!-- chaos.totals -->0 duplicates and 0 differences over 4,577 Orders, 2,825 fills and 30 faults<!-- /chaos.totals -->.
 
 | What fails | What happens | Runbook |
 | --- | --- | --- |
-| The gateway dies between saving and sending | It asks the exchange before sending again. Trading is back after: <!-- chaos.gateway -->4.6 s in the median, 5.4 s at most<!-- /chaos.gateway --> | [kill-gateway](runbooks/kill-gateway.md) |
-| The Ledger dies | Trading goes on and the books catch up, once the bus has given up on the dead one. Time until then: <!-- chaos.ledger -->6.8 s in the median, 6.8 s at most<!-- /chaos.ledger --> | [kill-ledger](runbooks/kill-ledger.md) |
+| The gateway dies between saving and sending | It asks the exchange before sending again. Trading is back after: <!-- chaos.gateway -->5.4 s in the median, 7.6 s at most<!-- /chaos.gateway --> | [kill-gateway](runbooks/kill-gateway.md) |
+| The Ledger dies | Trading goes on and the books catch up, once the bus has given up on the dead one. Time until then: <!-- chaos.ledger -->6.9 s in the median, 7.0 s at most<!-- /chaos.ledger --> | [kill-ledger](runbooks/kill-ledger.md) |
 | The Simulator dies | It rebuilds itself from its Tape; the gateway drops the fills it already has | [kill-simulator](runbooks/kill-simulator.md) |
 | The Simulator hangs and the gateway is replaced meanwhile | Submits of the old gateway are refused, however late they arrive | [freeze-simulator](runbooks/freeze-simulator.md) |
-| The bus restarts | Events wait in the gateway's database. Back after: <!-- chaos.redpanda -->11.6 s in the median, 11.7 s at most<!-- /chaos.redpanda --> | [restart-redpanda](runbooks/restart-redpanda.md) |
+| The bus restarts | Events wait in the gateway's database. Back after: <!-- chaos.redpanda -->11.6 s in the median, 12.8 s at most<!-- /chaos.redpanda --> | [restart-redpanda](runbooks/restart-redpanda.md) |
 | Connections are cut or slow | Requests are repeated with the same key, and events with the same ID | [drop-network](runbooks/drop-network.md), [delay-network](runbooks/delay-network.md) |
 
 Two rules decide what the gateway finishes after a crash:
@@ -208,13 +208,13 @@ These are open. None of them has a fix yet.
   shown or logged.
 - Accounts are kept apart twice, by the queries and by Postgres
   ([ADR 0010](adr/0010-row-level-security-for-isolation.md)). The
-  [load test](benchmarks.md#load-test) attacked this: all <!-- load.foreign-refused -->2,344<!-- /load.foreign-refused --> attempts were refused.
+  [load test](benchmarks.md#load-test) attacked this: all <!-- load.foreign-refused -->2,336<!-- /load.foreign-refused --> attempts were refused.
 - Only the gateway is public by design, and it listens on the machine itself. It limits new Orders but
   not reads or the size of a request, so it is not ready for the open internet.
 
 ## What comes next
 
-1. Repeat the load test on the stack's machine, now that the gateway refuses what it cannot handle.
+1. Keep fills current under overload: save them in batches, or take fewer new Orders while they are behind.
 2. Look up a send that got no answer without waiting for a cancel or a restart.
 3. Lower the gateway's cost per Order, or split Accounts over several gateways.
 4. Snapshots of the Simulator's book, so that a restart no longer depends on the length of its Tape.

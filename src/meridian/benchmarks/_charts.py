@@ -112,8 +112,7 @@ def _load_latency(results: Results, theme: Theme) -> str:
     legend = _legend([("half of the Orders (p50)", 0), ("99 of 100 Orders (p99)", 1)], theme)
     return _svg(
         "Time until an Order is confirmed",
-        f"Milliseconds, one pair of dots per try. No dot at "
-        f"{test.overload.orders_per_second:g} Orders a second: the gateway collapsed there",
+        "Milliseconds, one pair of dots per try. Orders refused for overload are not in it",
         bottom + 58,
         [legend, *body],
         theme,

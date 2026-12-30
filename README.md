@@ -58,11 +58,11 @@ too. "p99" is the time that 99 of 100 stay under.
 
 | What is claimed | Measured | How it is measured |
 | --- | --- | --- |
-| No Order is placed twice, and the books match the exchange, while parts of the system are killed or cut off | [0 duplicates and 0 differences over 4,492 Orders, 2,774 fills and 30 faults](docs/benchmarks.md#chaos-on-the-stack) | [code](src/meridian/chaos/README.md) |
-| How soon trading goes on after the gateway is killed | [4.6 s in the median, 5.4 s at most](docs/benchmarks.md#chaos-on-the-stack) | [code](src/meridian/chaos/README.md) |
+| No Order is placed twice, and the books match the exchange, while parts of the system are killed or cut off | [0 duplicates and 0 differences over 4,577 Orders, 2,825 fills and 30 faults](docs/benchmarks.md#chaos-on-the-stack) | [code](src/meridian/chaos/README.md) |
+| How soon trading goes on after the gateway is killed | [5.4 s in the median, 7.6 s at most](docs/benchmarks.md#chaos-on-the-stack) | [code](src/meridian/chaos/README.md) |
 | The same check, with Kubernetes pods killed | [0 duplicates and 0 differences over 5,037 Orders, 3,092 fills and 15 faults](docs/benchmarks.md#chaos-on-kubernetes) | [code](src/meridian/chaos/README.md) |
-| An Order is confirmed within 50 ms in 99 of 100 cases, but only at a low rate | [up to 62.5 Orders a second; the goal of 500 was **missed**](docs/benchmarks.md#load-test) | [code](src/meridian/loadtest/README.md) |
-| One Bot cannot reach another's Account, also under load | [2,344 of 2,344 attempts refused](docs/benchmarks.md#load-test) | [code](src/meridian/loadtest/README.md) |
+| An Order is confirmed within 50 ms in 99 of 100 cases, but only at a low rate | [up to 65.7 Orders a second; the goal of 500 was **missed**](docs/benchmarks.md#load-test) | [code](src/meridian/loadtest/README.md) |
+| One Bot cannot reach another's Account, also under load | [2,336 of 2,336 attempts refused](docs/benchmarks.md#load-test) | [code](src/meridian/loadtest/README.md) |
 | The C++ engine replays recorded market data fast | [2.73 million records a second](docs/benchmarks.md#engine) | [code](cpp/benchmarks/README.md) |
 | A lock-free queue in front of the engine beats one with a lock | [p99 5.4 µs against 10.2 µs](docs/benchmarks.md#engine) | [code](cpp/benchmarks/README.md) |
 | A Backtest of a whole day takes seconds, with a strategy in Python | [14.8 s for 5,921,119 records](docs/benchmarks.md#backtests) | [code](src/meridian/backtest/__main__.py) |

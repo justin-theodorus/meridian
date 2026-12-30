@@ -2,7 +2,13 @@
 
 from meridian.benchmarks._results import Results
 from meridian.benchmarks._tables import tables
-from meridian.benchmarks._wording import chaos_totals, median_and_max, millions
+from meridian.benchmarks._wording import (
+    NOT_MEASURED,
+    chaos_totals,
+    median_and_max,
+    millions,
+    ms,
+)
 
 
 def facts(results: Results) -> dict[str, str]:
@@ -22,8 +28,13 @@ def _load_numbers(results: Results) -> dict[str, str]:
         "load.steady-rate": f"{load.steady.orders_per_second:g}",
         "load.steady-minutes": f"{load.steady.seconds / 60:g}",
         "load.overload-acks": f"{load.overload.acks_per_second:g}",
-        "load.overload-late": f"{load.overload.sent_late_p99_ms / 1000:.0f} seconds",
-        "load.overload-settled": f"{load.overload.settled_after_seconds} seconds",
+        "load.overload-minutes": f"{load.overload.seconds / 60:g}",
+        "load.overload-p50": ms(load.overload.p50_ms),
+        "load.refusal-p99": ms(load.overload.refusal_p99_ms),
+        "load.fills-late": NOT_MEASURED
+        if load.overload_fills_late_seconds is None
+        else f"{load.overload_fills_late_seconds} seconds",
+        "load.collapse-acks": f"{results.load_tests[0].overload.acks_per_second:g}",
         "load.limit-sent": f"{load.limit.sent:,}",
         "load.limit-taken": f"{load.limit.taken:,}",
         "load.limit-allowed": f"{load.limit.allowed:,}",
