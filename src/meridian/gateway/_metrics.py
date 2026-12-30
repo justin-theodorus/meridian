@@ -33,6 +33,9 @@ ORDER_SENDS = Counter(
 VENUE_STREAM_FAILURES = Counter(
     "meridian_venue_stream_failures", "Times a Venue's update stream failed", ["venue"]
 )
+SUBMITS_REFUSED = Counter(
+    "meridian_submits_refused", "New submits refused because the gateway is overloaded"
+)
 PUBLISH_DELAY = Histogram(
     "meridian_outbox_publish_delay_seconds",
     "Time from the start of the transaction that saved an event until the bus confirmed it",

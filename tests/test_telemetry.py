@@ -12,6 +12,7 @@ from telemetry_tools import free_port, scrape
 from meridian.telemetry import (
     HttpTelemetry,
     current_traceparent,
+    mark_received,
     order_traceparent,
     span,
     telemetry,
@@ -98,6 +99,21 @@ def test_request_started_from_another_requests_context_gets_its_own_trace() -> N
         asyncio.run(HttpTelemetry(app)(scope, receive, send))
 
     assert seen == [None]
+
+
+def test_a_request_that_waited_further_out_is_measured_from_its_arrival() -> None:
+    async def app(scope: Scope, receive: Receive, send: Send) -> None:
+        assert scope["state"]["received_at"] == arrived
+
+    async def receive_nothing() -> Message:
+        raise AssertionError("the app does not read")
+
+    async def send_nothing(message: Message) -> None:
+        raise AssertionError("the app does not answer")
+
+    scope: Scope = {"type": "http", "method": "GET", "path": "/"}
+    arrived = mark_received(scope)
+    asyncio.run(HttpTelemetry(app)(scope, receive_nothing, send_nothing))
 
 
 @pytest.mark.parametrize(

@@ -1,5 +1,6 @@
 """Spans, and the W3C `traceparent` strings that carry a trace between processes and over time."""
 
+import time
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 
@@ -7,6 +8,8 @@ from opentelemetry import trace
 from opentelemetry.context import Context
 from opentelemetry.trace import Span, SpanKind, Status, StatusCode
 from opentelemetry.trace.propagation.tracecontext import TraceContextTextMapPropagator
+
+_NS_PER_SECOND = 1_000_000_000
 
 _tracer = trace.get_tracer("meridian")
 _propagator = TraceContextTextMapPropagator()
@@ -45,13 +48,20 @@ def start_span(
     kind: SpanKind,
     parent: str | None = None,
     attributes: Mapping[str, str] | None = None,
+    seconds_ago: float = 0,
 ) -> Span:
     """Start a span that the caller ends, without making it the current one.
 
-    Without a `parent` it starts a trace, whatever the current span is.
+    Without a `parent` it starts a trace, whatever the current span is. What it covers may have
+    begun `seconds_ago`.
     """
-    context = _context_of(parent) or Context()
-    return _tracer.start_span(name, context=context, kind=kind, attributes=attributes)
+    return _tracer.start_span(
+        name,
+        context=_context_of(parent) or Context(),
+        kind=kind,
+        attributes=attributes,
+        start_time=time.time_ns() - round(seconds_ago * _NS_PER_SECOND),
+    )
 
 
 def describe_span(**ids: object) -> None:
