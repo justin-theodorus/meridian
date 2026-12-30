@@ -367,7 +367,7 @@
     {
       "id": 7,
       "title": "Outbox publish delay, p99",
-      "description": "From the start of the transaction that saved an event until the bus confirmed it.",
+      "description": "From the start of the transaction that saved an event until the bus confirmed it. 'updates behind' is not a p99: it is how long the oldest update of a Venue, such as a fill, has waited until now to be recorded, which comes before the outbox.",
       "type": "timeseries",
       "datasource": {
         "type": "prometheus",
@@ -388,6 +388,15 @@
           },
           "expr": "histogram_quantile(0.99, sum by (le, topic) (rate(meridian_outbox_publish_delay_seconds_bucket[$__rate_interval])))",
           "legendFormat": "{{topic}}"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "meridian_venue_updates_behind_seconds",
+          "legendFormat": "updates behind {{venue}}"
         }
       ],
       "fieldConfig": {

@@ -98,7 +98,7 @@ Three rules carry the claim that nothing happens twice:
 | Live streams read the outbox, and prices skip it | A client that was away resumes without a hole | Prices are dropped while the bus is down | [0012](adr/0012-streams-replay-the-outbox.md), [0013](adr/0013-ticks-bypass-the-outbox.md) |
 | A Bot's submit waits for the exchange's answer | A strategy written for Backtests runs live unchanged | A slow exchange holds the strategy up | [0015](adr/0015-a-bots-submit-waits-for-the-venue.md) |
 | An Order's trace is saved with it | One trace from submit to booking, also hours later | A column more on Orders and events | [0014](adr/0014-an-orders-trace-is-stored-with-it.md) |
-| New submits that the gateway cannot get to soon are refused at once | Under overload it goes on confirming Orders, and cancels get through | A client has to send a refused Order again, and fills are still recorded late | [0023](adr/0023-a-gate-before-the-app-refuses-submits-under-overload.md) |
+| New submits that the gateway cannot get to soon are refused at once | Under overload it goes on confirming Orders, cancels get through, and fills are recorded within about a second | A client has to send a refused Order again, and fewer are confirmed, because fills come first | [0023](adr/0023-a-gate-before-the-app-refuses-submits-under-overload.md) |
 | The gateway also serves the dashboard | One public entry point and strict cookies | Page and API are deployed together | [0019](adr/0019-the-gateway-serves-the-dashboard.md) |
 
 ## Capacity estimates
@@ -214,7 +214,6 @@ These are open. None of them has a fix yet.
 
 ## What comes next
 
-1. Keep fills current under overload: save them in batches, or take fewer new Orders while they are behind.
-2. Look up a send that got no answer without waiting for a cancel or a restart.
-3. Lower the gateway's cost per Order, or split Accounts over several gateways.
-4. Snapshots of the Simulator's book, so that a restart no longer depends on the length of its Tape.
+1. Look up a send that got no answer without waiting for a cancel or a restart.
+2. Lower the gateway's cost per Order, or split Accounts over several gateways.
+3. Snapshots of the Simulator's book, so that a restart no longer depends on the length of its Tape.

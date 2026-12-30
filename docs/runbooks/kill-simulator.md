@@ -45,5 +45,7 @@ hangs instead, see [freeze-simulator](freeze-simulator.md).
 6. Release the Kill switches you engaged.
 7. [Check the books](README.md#check-the-books-afterwards).
 
+If gateway and Simulator both restart, the gateway goes on where it was, however long the Tape is.
+
 If the Simulator does not start, read its log before anything else. **Never remove its volume to get
 it going**: the Tape on it belongs together with the gateway's database.
