@@ -74,7 +74,7 @@ Three rules carry the claim that nothing happens twice:
 
 1. **Save before sending.** A crash between the two leaves an Order that is known to be in doubt.
    After a restart the gateway asks the exchange for it by its ID, and sends it again only if the
-   exchange never had it.
+   exchange never had it. A market Order that is 10 seconds old by then ends as CANCELED instead.
 2. **Write the event with the change.** The fill and its message to the Ledger are saved in one
    transaction (the outbox), so neither can exist without the other.
 3. **Expect repeats.** The bus may deliver twice. Fills carry the exchange's ID and events their own,
@@ -168,6 +168,19 @@ Shown by the [chaos runs](benchmarks.md#chaos-on-the-stack) on real market data 
 | The bus restarts | Events wait in the gateway's database. Back after: <!-- chaos.redpanda -->11.6 s in the median, 11.7 s at most<!-- /chaos.redpanda --> | [restart-redpanda](runbooks/restart-redpanda.md) |
 | Connections are cut or slow | Requests are repeated with the same key, and events with the same ID | [drop-network](runbooks/drop-network.md), [delay-network](runbooks/delay-network.md) |
 
+Two rules decide what the gateway finishes after a crash:
+
+- **A saved cancel is passed on until the exchange reports the Order's end**, or keeps saying that no
+  such Order is open. A restart, or the release of a Kill switch, does not stop that. Repeats wait 5
+  seconds, then twice as long each time up to 30, and at most 50 go to one exchange per round of 5
+  seconds, so that an exchange that is down or limits requests is not flooded.
+- **Recovery sends no market Order that is 10 seconds old or older**, by the database's clock. Nothing
+  protects its price, so it would trade at one from another time. A normal send may take 10 seconds
+  too, and a quick restart of the gateway takes less. Limit Orders are still sent, because they never
+  trade at a worse price than theirs. On the testnet the gateway can only be sure after 16 seconds
+  that an order never arrived, so there a market Order whose send was interrupted is in practice
+  always canceled.
+
 Three more are covered by tests, not by chaos runs: a recorder that dies while writing cuts the torn
 record off when it starts again; a hole in Binance's numbering is recorded and the book fetched anew;
 and a testnet that wipes an Account is noticed and booked.
@@ -179,9 +192,8 @@ These are open. None of them has a fix yet.
 | Gap | What happens | What to do meanwhile |
 | --- | --- | --- |
 | **Overload makes the gateway collapse** | Far above its limit it confirms almost nothing, because it works on requests whose senders have given up. It still places those Orders, late. It recovered by itself after the [load test](benchmarks.md#load-test) | Keep the rate low. The limit per Account stops one Bot, not many together |
-| **A cancel can be lost in a crash** | If the gateway or the Simulator dies before the cancel of an accepted Order gets through, a restart does not repeat it. The Order stays PENDING_CANCEL and can still be filled | [Cancel it again](runbooks/README.md#orders-without-an-answer), or engage the Kill switch |
-| **Recovery sends old Orders** | After a restart, an Order that the exchange never got is sent again however old it is. So is one whose submit lost the database just as it was saved, once the database is back. A market Order can then trade at a price from another time | [Cancel what is no longer wanted](runbooks/README.md#orders-without-an-answer) before starting the gateway, or as soon as the database is back |
 | **A running gateway does not chase a lost answer** | An Order whose first send got no answer from the exchange can stay PENDING_SEND, and count toward the limits, until a cancel or a restart | [Look for such Orders](runbooks/README.md#orders-without-an-answer) after an incident |
+| **A cancel is given up when the exchange does not know the Order** | The gateway repeats a cancel until the exchange reports the Order's end, but stops after 3 answers in a row that no such Order is open. The Order then stays PENDING_CANCEL if that report never comes | [Look for such Orders](runbooks/README.md#orders-without-an-answer) after an incident |
 | **The drift check misses open testnet orders** | It compares balances and fills. An order left open on the testnet without a fill shows in neither. On the Simulator it is found | Look at the testnet's open orders by hand |
 | **The books cannot be repaired by a tool** | An event the Ledger can never book goes to a dead-letter topic, and that Account's books miss it ([ADR 0016](adr/0016-unusable-events-go-to-a-dead-letter-topic.md)) | The dashboard in Grafana counts them. The repair is by hand |
 | **One of everything** | Each service runs once, on one machine, so each restart is an outage | None. The [service goals](slos.md) allow for it |
@@ -202,6 +214,6 @@ These are open. None of them has a fix yet.
 ## What comes next
 
 1. Answer overload with a quick refusal instead of a long wait, then repeat the load test.
-2. Repeat lost cancels after a restart, and stop sending market Orders that are too old.
+2. Look up a send that got no answer without waiting for a cancel or a restart.
 3. Lower the gateway's cost per Order, or split Accounts over several gateways.
 4. Snapshots of the Simulator's book, so that a restart no longer depends on the length of its Tape.

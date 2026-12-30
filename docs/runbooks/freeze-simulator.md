@@ -35,7 +35,7 @@ Order was placed too, and still showed PENDING_SEND.
    open connection, so submits that still wait there are lost and their Orders are not placed. That
    is safe: the gateway still has them as unanswered.
 2. **Do not restart the gateway to get rid of the errors.** It would not help, and it sends every
-   Order again that the Simulator does not have. If the gateway died as well, start it as in
+   limit Order again that the Simulator does not have. If the gateway died as well, start it as in
    [kill-gateway](kill-gateway.md). The order does not matter: an Order that both an old submit and
    the new gateway try to place is placed once.
 3. Wait until `docker compose ps simulator` says `healthy` and new Orders are accepted.
