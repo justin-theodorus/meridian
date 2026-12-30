@@ -106,7 +106,7 @@ def batch(cursor: int, updates: int) -> httpx.Response:
     return httpx.Response(200, content=json.dumps(body))
 
 
-class Simulator:
+class ScriptedSimulator:
     """Answers one poll after another from a script, and then never again."""
 
     def __init__(self, *answers: httpx.Response) -> None:
@@ -130,7 +130,7 @@ def test_the_cursor_is_saved_and_sent_only_once_its_updates_are_dealt_with(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr("meridian.gateway.simulator_venue._SAVE_SECONDS", 0)
-    simulator, cursors = Simulator(batch(10, 2), batch(20, 1)), Cursors()
+    simulator, cursors = ScriptedSimulator(batch(10, 2), batch(20, 1)), Cursors()
 
     async def follow() -> None:
         async with simulator.venue(cursors) as venue:
@@ -149,7 +149,7 @@ def test_the_cursor_is_saved_and_sent_only_once_its_updates_are_dealt_with(
 
 
 def test_the_cursor_is_saved_at_most_once_a_second() -> None:
-    simulator, cursors = Simulator(*(batch(n, 1) for n in range(1, 6))), Cursors()
+    simulator, cursors = ScriptedSimulator(*(batch(n, 1) for n in range(1, 6))), Cursors()
 
     async def follow() -> None:
         async with simulator.venue(cursors) as venue:
@@ -164,7 +164,7 @@ def test_the_cursor_is_saved_at_most_once_a_second() -> None:
 
 
 def test_a_new_gateway_goes_on_from_the_saved_cursor() -> None:
-    simulator = Simulator(batch(20, 1))
+    simulator = ScriptedSimulator(batch(20, 1))
 
     async def follow() -> None:
         async with simulator.venue(Cursors(TapePosition(10, 5))) as venue:
@@ -175,8 +175,30 @@ def test_a_new_gateway_goes_on_from_the_saved_cursor() -> None:
     assert simulator.polls == [{"after": "10", "tape_id": "5"}]
 
 
+def test_updates_that_come_while_the_cursor_is_saved_count_as_waiting() -> None:
+    simulator = ScriptedSimulator(batch(10, 1), batch(20, 1))
+
+    class SlowCursors(Cursors):
+        async def save(self, position: TapePosition) -> None:
+            await asyncio.sleep(0.2)
+            await super().save(position)
+
+    async def follow() -> None:
+        async with simulator.venue(SlowCursors()) as venue:
+            updates = venue.updates()
+            await anext(updates)
+            first = venue.waiting_since()
+            following = asyncio.ensure_future(anext(updates))
+            await asyncio.sleep(0.1)
+            assert venue.waiting_since() == first is not None
+            await following
+            assert venue.waiting_since() == pytest.approx(first, abs=0.1)
+
+    asyncio.run(asyncio.wait_for(follow(), 10))
+
+
 def test_updates_wait_since_the_answer_before_theirs() -> None:
-    simulator = Simulator(batch(10, 1), batch(20, 1))
+    simulator = ScriptedSimulator(batch(10, 1), batch(20, 1))
 
     async def follow() -> None:
         async with simulator.venue(Cursors()) as venue:

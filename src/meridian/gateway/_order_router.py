@@ -120,7 +120,9 @@ class OrderRouter:
             )
         ]
         for venue in self._adapters:
-            UPDATES_BEHIND.labels(venue.value).set_function(partial(self._seconds_behind, venue))
+            UPDATES_BEHIND.labels(venue.value).set_function(
+                partial(self._venue_seconds_behind, venue)
+            )
         try:
             yield
         finally:
@@ -422,9 +424,9 @@ class OrderRouter:
 
     def seconds_behind(self) -> float:
         """How long the oldest update that is not recorded yet has been waiting, at any Venue."""
-        return max(map(self._seconds_behind, self._adapters), default=0)
+        return max(map(self._venue_seconds_behind, self._adapters), default=0)
 
-    def _seconds_behind(self, venue: Venue) -> float:
+    def _venue_seconds_behind(self, venue: Venue) -> float:
         since = self._adapters[venue].waiting_since()
         return 0 if since is None else max(0, time.monotonic() - since)
 

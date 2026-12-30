@@ -161,7 +161,8 @@ class BinanceRoute:
             await asyncio.gather(*tasks, return_exceptions=True)
 
     def waiting_since(self) -> float | None:
-        return None if self._feed is None else self._feed.updates.waiting_since()
+        feed = self._feed
+        return None if feed is None else feed.updates.waiting_since()
 
     async def balances(self, account_id: UUID) -> dict[str, Decimal]:
         """Everything the Account holds at the testnet per Asset, free or locked."""

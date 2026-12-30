@@ -148,17 +148,18 @@ class SimulatorVenue:
             response.raise_for_status()
             batch = UpdateBatch.model_validate_json(response.content)
             answered_at = time.monotonic()
-            # They all came after the last answer, and none during a poll that had to wait.
+            # They came after the last answer, but the poll itself may have been a wait for them. So
+            # this is up to one batch's work too early, and never too early by an idle wait.
             self._waiting_since = answered_at - handling_seconds if batch.updates else None
             try:
                 for update in batch.updates:
                     yield _reported(update)
+                if batch.cursor is not None:
+                    self._position = TapePosition(batch.cursor, batch.tape_id)
+                    await self._save_position(self._position)
             finally:
                 self._waiting_since = None
             handling_seconds = time.monotonic() - answered_at
-            if batch.cursor is not None:
-                self._position = TapePosition(batch.cursor, batch.tape_id)
-                await self._save_position(self._position)
 
     def waiting_since(self) -> float | None:
         return self._waiting_since
