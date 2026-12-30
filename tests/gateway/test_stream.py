@@ -98,6 +98,7 @@ def test_fills_from_before_the_maker_flag_survive_the_upgrade(
         fake_venue.fill(ref, "0.5")
     with psycopg.connect(database.owner) as connection:  # Back to what the release before it left.
         connection.execute("ALTER TABLE fills DROP COLUMN is_maker")
+        connection.execute("DROP TABLE venue_cursors")
         connection.execute("UPDATE alembic_version SET version_num = '0014'")
         connection.execute("UPDATE outbox SET payload = (payload::jsonb - 'is_maker')::text")
     monkeypatch.setenv("MERIDIAN_GATEWAY_OWNER_DATABASE_URL", database.owner)
