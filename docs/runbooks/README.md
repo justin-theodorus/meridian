@@ -59,6 +59,8 @@ testnet's stream below. What happens next depends on the Venue:
 - The Venue never got it. It stays in PENDING_SEND until a cancel, a Kill switch or a restart of the
   gateway.
 
+An Order in PENDING_CANCEL is different: a running gateway goes on with its cancel by itself.
+
 Until then it counts toward the Account's Exposure. List them all:
 
 ```sh
@@ -68,14 +70,18 @@ docker compose exec gateway-db psql -U gateway_owner -d gateway -c "
   FROM orders WHERE status IN ('PENDING_SEND', 'PENDING_CANCEL') ORDER BY created_at"
 ```
 
-One in PENDING_CANCEL with `is_at_venue` true was accepted, and only its cancel did not get through.
-Repeat that cancel: a restart of the gateway does not.
+One in PENDING_CANCEL with `is_at_venue` true was accepted, and only its cancel is not through yet.
+The gateway repeats it, after 5 seconds at first and then up to every 30, also after a restart. If it
+stays there, look in the log for `no longer repeating the cancel`: the Venue said three times that no
+such Order is open, but has not reported how it ended. While the testnet's stream is broken that is
+normal, and the report comes once the stream is back. Otherwise a restart of the gateway, or another
+cancel, asks again. If that does not end it, compare the Order with the Venue by hand.
 
 This is about answers of the Venue. If instead the gateway's *database* was lost while it saved a
 submit or a cancel, the client got an error, but the gateway finds out by itself what was saved once
-the database is back. It then looks a saved Order up at the Venue and sends it, and goes on until the
-Venue answers, or passes the saved cancel on. A cancel of an Order that it is still looking into does
-not have to be repeated. Its log says `A commit failed; will find out whether it went through`.
+the database is back. It then looks a saved Order up at the Venue and sends it, unless it is a market
+Order that is too old by then, and goes on until the Venue answers, or passes the saved cancel on.
+A cancel of an Order that it is still looking into does not have to be repeated. Its log says `A commit failed; will find out whether it went through`.
 
 An Order that is only seconds old may just be on its way. Once the Venue answers again, end the
 others in one of three ways:
@@ -84,7 +90,7 @@ others in one of three ways:
 | --- | --- | --- |
 | Cancel the Order | Looks it up at the Venue and ends it as CANCELED | There are a few |
 | Engage the Account's Kill switch in the dashboard's header, and release it afterwards | The same for every open Order of the Account, also those that are fine | The Account's Orders may all go |
-| Restart the gateway | **Sends it again**, however old it is | The Orders are still wanted |
+| Restart the gateway | **Sends a limit Order again**, however old it is. Ends a market Order as CANCELED if it is 10 seconds old or older | The limit Orders are still wanted |
 
 A cancel, with an API key of the Account or a session:
 
@@ -95,10 +101,13 @@ curl -X DELETE -H "Authorization: Bearer $API_KEY" \
 
 If the Venue already has the Order, a cancel or a Kill switch cancels it there, and a restart only
 records that it was accepted. A cancel that fails because the Venue is away leaves the Order in
-PENDING_CANCEL, and you have to repeat it. An engaged Kill switch repeats its cancels every 5 seconds.
+PENDING_CANCEL until the Venue is back, and the gateway repeats it. That includes the cancels of a
+Kill switch that was released meanwhile.
 
-So **cancel what is no longer wanted before you restart the gateway**. In the check, a market Order
-that had waited for a minute was sent and filled as soon as the gateway came back.
+So **cancel the limit Orders that are no longer wanted before you restart the gateway**. A market Order
+has no price to protect it, so an old one is not sent: it ends with the reason
+`market Order too old to send`. On the testnet that is every market Order whose send was interrupted,
+because the gateway can only be sure after 16 seconds that the testnet never got it.
 
 ## Check the books afterwards
 

@@ -41,6 +41,7 @@ from meridian.gateway.venue import (
     OrderType,
     Side,
     Symbol,
+    UnknownOrderError,
     VenueOrderRef,
     VenueRejectedError,
 )
@@ -302,7 +303,7 @@ def test_cancel_ends_an_open_order_once(tmp_path: Path) -> None:
             assert Decimal((await session.state(order.ref))["filled_quantity"]) == 1
             late = VenueOrderRef(BOB, "late")
             assert (await session.state(late))["state"] == "ACCEPTED"
-            with pytest.raises(httpx.HTTPStatusError, match="404"):
+            with pytest.raises(UnknownOrderError):
                 await session.venue.cancel(VenueOrderRef(BOB, "unknown"), Symbol.BTCUSDT)
 
     run(scenario)

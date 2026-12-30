@@ -25,6 +25,7 @@ from meridian.gateway._order_status import (
     check_transition,
 )
 from meridian.gateway._outbox import record_new_fill, record_order_change, record_venue_reset
+from meridian.gateway._saved_cancels import OpenOrderRef, SavedCancels
 from meridian.gateway._venue_grants import save_grant
 from meridian.gateway.database import Connection, GatewayDatabase
 from meridian.gateway.marks import MarkSource
@@ -33,9 +34,11 @@ from meridian.gateway.venue import (
     CancelReported,
     ExpiryReported,
     FillReported,
+    OrderType,
     ResetReported,
     Side,
     Symbol,
+    UnknownOrderError,
     Venue,
     VenueAdapter,
     VenueOrder,
@@ -47,21 +50,20 @@ from meridian.telemetry import span
 
 RETRY_SECONDS = 1.0
 VENUE_TIMEOUT_SECONDS = 10.0
+MARKET_ORDER_MAX_AGE_SECONDS = 10
+"""Recovery sends no market Order this old, because nothing protects its price. It is as long as a
+first send may take, so recovery trades no later than that, and a quick restart still sends."""
 RESET_REASON = "venue reset"
+TOO_OLD_REASON = "market Order too old to send"
+CANCEL_REPEATS_PER_ROUND = 50
+"""Per Venue, in each round of `OpenOrderCanceler`. That is 10 a second, well within the
+testnet's rate limit, which submits share."""
 
 logger = logging.getLogger(__name__)
 
 
 class VenueNotConnectedError(Exception):
     """This gateway has no adapter for the Account's Venue."""
-
-
-@dataclass(frozen=True, slots=True)
-class OpenOrderRef:
-    """What it takes to cancel an open Order at its Venue."""
-
-    ref: VenueOrderRef
-    symbol: Symbol
 
 
 @dataclass(frozen=True, slots=True)
@@ -90,8 +92,9 @@ class OrderRouter:
         self._unanswered: dict[VenueOrderRef, VenueOrder] = {}
         """The sends that ended without an answer, so that nothing here still submits them."""
         self._recovering: set[VenueOrderRef] = set()
-        """Orders that a task recovers until their outcome is known. A cancel leaves that to it."""
+        """Orders that a task is recovering. A cancel leaves that to it."""
         self._after_lost_commits: set[asyncio.Task[None]] = set()
+        self._saved_cancels = SavedCancels()
 
     @asynccontextmanager
     async def running(self) -> AsyncIterator[None]:
@@ -215,12 +218,75 @@ class OrderRouter:
         return SendOutcome.ACCEPTED if is_acknowledged else SendOutcome.UNKNOWN
 
     async def cancel(self, venue: Venue, ref: VenueOrderRef, symbol: Symbol) -> None:
-        """Pass on a saved cancel request. A failure is logged; the caller may ask again."""
+        """Pass on a saved cancel request, unless that is under way.
+
+        It is due again later, until the Order ends or the Venue keeps saying that it is not open.
+        """
+        if not self._saved_cancels.begin(venue, ref, symbol):
+            return
+        is_unknown = False
         try:
             async with asyncio.timeout(VENUE_TIMEOUT_SECONDS):
                 await self._adapters[venue].cancel(ref, symbol)
+        except UnknownOrderError:
+            # Without an answer to its submit, only a lookup can say that it never arrived.
+            is_unknown = ref not in self._unanswered and ref not in self._recovering
+            logger.info("Order %s: not open at %s, so there is nothing to cancel", ref, venue)
         except Exception:
-            logger.exception("Order %s: its cancel request failed", ref)
+            logger.exception("Order %s: its cancel request failed; will repeat it", ref)
+        finally:
+            if not self._saved_cancels.finish(ref, is_unknown=is_unknown):
+                logger.warning(
+                    "Order %s: %s keeps saying that it is not open, but has not reported its end; "
+                    "no longer repeating the cancel",
+                    ref,
+                    venue,
+                )
+
+    def expect_cancels(self, venue: Venue, orders: Collection[OpenOrderRef]) -> None:
+        """Have these cancels passed on even if nothing else does. Call it before they are saved.
+
+        Those that turn out not to have been saved are dropped when they are due.
+        """
+        for order in orders:
+            self._saved_cancels.expect(venue, order.ref, order.symbol)
+
+    def is_canceling(self, ref: VenueOrderRef) -> bool:
+        """Whether the cancel of this Order is known here, and so is repeated by itself."""
+        return ref in self._saved_cancels
+
+    async def load_saved_cancels(self, venue: Venue) -> None:
+        """Take over the cancels that an earlier gateway saved, and maybe never passed on."""
+        if venue not in self._adapters:
+            return
+        async with self._database.transaction() as connection:
+            cursor = await connection.execute(
+                "SELECT account_id FROM accounts_with_open_orders() WHERE venue = %s",
+                (venue.value,),
+            )
+            account_ids = [row["account_id"] for row in await cursor.fetchall()]
+        for account_id in account_ids:
+            async with self._database.transaction(account_id=account_id) as connection:
+                orders = await _read_canceling(connection, account_id)
+            for order in orders:
+                self._saved_cancels.expect(venue, order.ref, order.symbol, is_due=True)
+
+    async def due_cancels(self, venue: Venue) -> list[list[OpenOrderRef]]:
+        """The cancels to repeat now, per Account, without those whose Order has ended."""
+        accounts: dict[UUID, list[OpenOrderRef]] = {}
+        for order in self._saved_cancels.due(
+            venue, CANCEL_REPEATS_PER_ROUND, skipping=self._recovering
+        ):
+            accounts.setdefault(order.ref.account_id, []).append(order)
+        due: list[list[OpenOrderRef]] = []
+        for account_id, orders in accounts.items():
+            async with self._database.transaction(account_id=account_id) as connection:
+                canceling = await _lock_canceling(connection, account_id, orders)
+            for order in orders:
+                if order.ref.venue_client_order_id not in canceling:
+                    self._saved_cancels.forget(order.ref)
+            due.append([each for each in orders if each.ref.venue_client_order_id in canceling])
+        return due
 
     async def end(self, venue: Venue, ref: VenueOrderRef, symbol: Symbol) -> None:
         """Pass on a saved cancel request, or end the Order if its Venue never got it."""
@@ -228,9 +294,11 @@ class OrderRouter:
         unanswered = self._unanswered.pop(ref, None)
         if unanswered is not None:
             is_recovered = False
+            self._recovering.add(ref)
             try:
                 is_recovered = await self._recover_send(venue, unanswered)
             finally:
+                self._recovering.discard(ref)
                 if not is_recovered:
                     self._unanswered[ref] = unanswered
             if is_recovered:
@@ -279,7 +347,8 @@ class OrderRouter:
     async def _prepare_resend(self, ref: VenueOrderRef) -> _OrderState | None:
         """Return an Order its Venue lacks if it is to be sent again.
 
-        One with a cancel requested ends here, and so does one that a Kill switch blocks.
+        One with a cancel requested ends here, and so do one that a Kill switch blocks and a market
+        Order that is too old.
         """
         async with self._database.transaction(account_id=ref.account_id) as connection:
             await hold_kill_switches(connection, ref.account_id)
@@ -292,8 +361,15 @@ class OrderRouter:
             ):
                 reason = "canceled before it was placed"
                 await _save(connection, ref, order, OrderStatus.CANCELED, reason=reason)
+                self._saved_cancels.forget(ref)
                 return None
-            return order if order.status is OrderStatus.PENDING_SEND else None
+            if order.status is not OrderStatus.PENDING_SEND:
+                return None
+            if await _is_too_old(connection, ref.account_id, order.id):
+                logger.warning("Order %s: not sent again, because it is a market Order", ref)
+                await _save(connection, ref, order, OrderStatus.CANCELED, reason=TOO_OLD_REASON)
+                return None
+            return order
 
     async def _finish_send(
         self,
@@ -329,6 +405,7 @@ class OrderRouter:
             order = await _lock_order(connection, ref)
             if order is not None:
                 await _save(connection, ref, order, OrderStatus.REJECTED, reason=reason)
+        self._saved_cancels.forget(ref)
 
     async def _follow(self, venue: Venue, adapter: VenueAdapter) -> None:
         while True:
@@ -360,15 +437,18 @@ class OrderRouter:
                 parent=order.traceparent,
                 attributes={"meridian.order_id": str(order.id), "meridian.venue": venue.value},
             ):
+                has_ended = True
                 match update:
                     case FillReported():
-                        await _record_fill(connection, venue, order, update)
+                        has_ended = await _record_fill(connection, venue, order, update)
                     case CancelReported(reason=reason):
                         await _record_end(
                             connection, update.ref, order, OrderStatus.CANCELED, reason=reason
                         )
                     case ExpiryReported():
                         await _record_end(connection, update.ref, order, OrderStatus.EXPIRED)
+        if has_ended:
+            self._saved_cancels.forget(update.ref)
 
     async def _record_reset(self, venue: Venue, reset: ResetReported) -> None:
         account_id = reset.account_id
@@ -390,6 +470,8 @@ class OrderRouter:
             for ref, order in lost:
                 await _save(connection, ref, order, OrderStatus.CANCELED, reason=RESET_REASON)
             await record_venue_reset(connection, account_id, grant_id)
+        for ref, _ in lost:
+            self._saved_cancels.forget(ref)
         logger.warning(
             "Account %s: recorded a Venue reset of %s, which canceled %d open Orders",
             account_id,
@@ -448,6 +530,55 @@ async def _read_unacknowledged(connection: Connection, account_id: UUID) -> list
         (account_id,),
     )
     return [venue_order(account_id, row) for row in await cursor.fetchall()]
+
+
+async def _read_canceling(connection: Connection, account_id: UUID) -> list[OpenOrderRef]:
+    """The Orders at the Venue whose cancel was requested. Send recovery has the others."""
+    cursor = await connection.execute(
+        """
+        SELECT venue_client_order_id, symbol FROM orders
+        WHERE account_id = %s AND status = 'PENDING_CANCEL' AND acknowledged_at IS NOT NULL
+        ORDER BY created_at, id
+        """,
+        (account_id,),
+    )
+    return [
+        OpenOrderRef(VenueOrderRef(account_id, row["venue_client_order_id"]), Symbol(row["symbol"]))
+        for row in await cursor.fetchall()
+    ]
+
+
+async def _lock_canceling(
+    connection: Connection, account_id: UUID, orders: Collection[OpenOrderRef]
+) -> set[str]:
+    """Which of the Orders still have a cancel requested, by Venue client order ID.
+
+    Locked, which waits for a request that is still being saved.
+    """
+    cursor = await connection.execute(
+        """
+        SELECT venue_client_order_id, status FROM orders
+        WHERE account_id = %s AND venue_client_order_id = ANY(%s) ORDER BY created_at, id FOR UPDATE
+        """,
+        (account_id, [order.ref.venue_client_order_id for order in orders]),
+    )
+    return {
+        row["venue_client_order_id"]
+        for row in await cursor.fetchall()
+        if row["status"] == OrderStatus.PENDING_CANCEL.value
+    }
+
+
+async def _is_too_old(connection: Connection, account_id: UUID, order_id: UUID) -> bool:
+    """Whether recovery must not send the Order any more, by the database's clock."""
+    cursor = await connection.execute(
+        """
+        SELECT 1 FROM orders WHERE id = %s AND account_id = %s AND type = %s
+          AND clock_timestamp() - created_at >= make_interval(secs => %s)
+        """,
+        (order_id, account_id, OrderType.MARKET.value, MARKET_ORDER_MAX_AGE_SECONDS),
+    )
+    return await cursor.fetchone() is not None
 
 
 _STATE_COLUMNS = """id, symbol, side, status, quantity, filled_quantity,
@@ -518,7 +649,8 @@ def _order_state(row: DictRow) -> _OrderState:
 
 async def _record_fill(
     connection: Connection, venue: Venue, order: _OrderState, fill: FillReported
-) -> None:
+) -> bool:
+    """Record the fill unless it was before. True if it filled the Order."""
     inserted = await connection.execute(
         """
         INSERT INTO fills (order_id, account_id, venue, venue_fill_id, price, quantity, fee,
@@ -547,7 +679,7 @@ async def _record_fill(
         )
         if await recorded.fetchone() is None:
             logger.error("Fill dropped, its ID belongs to another Order's fill: %s", fill)
-        return
+        return False
     if order.filled_quantity + fill.quantity >= order.quantity:
         target = OrderStatus.FILLED
     elif order.status is OrderStatus.PENDING_CANCEL:
@@ -556,6 +688,7 @@ async def _record_fill(
         target = OrderStatus.PARTIALLY_FILLED
     await _save(connection, fill.ref, order, target, fill=fill)
     await record_new_fill(connection, fill.ref.account_id, new_fill["id"])
+    return target is OrderStatus.FILLED
 
 
 async def _record_end(

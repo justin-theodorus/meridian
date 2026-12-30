@@ -32,14 +32,16 @@ crash, or a gateway that hangs and has to be killed.
 4. Do nothing about the interrupted sends. The new gateway looks each one up at its Venue. If the
    Venue has it, the gateway records that. If not, it sends the Order again, and the log says
    `does not have it; sending it again`. An Order whose cancel was requested, or whose Account is
-   under a Kill switch, ends as CANCELED instead.
+   under a Kill switch, ends as CANCELED instead. So does a market Order that is 10 seconds old or
+   older, with the reason `market Order too old to send`. On the testnet that is every interrupted
+   market Order. Submit it anew if it is still wanted.
 
-   **This also sends old Orders** that waited in PENDING_SEND since before the crash. If you do not
+   **This also sends old limit Orders** that waited in PENDING_SEND since before the crash. If you do not
    want those, engage the Kill switch as soon as the gateway answers. That does not stop what was
    already sent, because the lookups begin at once.
-   A cancel of an acknowledged Order is different. If the gateway died before it passed that on, the
-   Order stays in PENDING_CANCEL and open at the Venue, and the new gateway does not repeat the
-   cancel. [List these Orders](README.md#orders-without-an-answer) and cancel them again.
+
+   Nor do anything about cancels. The new gateway passes on those that the old one had saved, and
+   repeats them until their Orders end.
 5. For the testnet, a line `its lookup failed; will look it up again` right after the start is normal.
    The gateway believes only 16 seconds after its start that the testnet never got an Order, and one
    try lasts only 10.

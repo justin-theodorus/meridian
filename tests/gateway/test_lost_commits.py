@@ -14,7 +14,7 @@ from .conftest import GatewayDatabaseUrls, RunGateway
 from .fake_venue import FakeVenue
 from .saved_events import outbox
 from .test_send_recovery import wait_for_status
-from .trader import Trader
+from .trader import MARKET_SELL, Trader
 
 
 class Commit(Enum):
@@ -127,6 +127,24 @@ def test_order_that_was_not_saved_is_never_sent(
 
     assert len(trader.list()) == 1
     assert [order.ref for order in fake_venue.submitted] == [ref]
+
+
+def test_saved_market_order_is_not_sent_once_it_is_too_old(
+    trader: Trader,
+    fake_venue: FakeVenue,
+    lose_answer: LoseAnswer,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("meridian.gateway._order_router.MARKET_ORDER_MAX_AGE_SECONDS", 0)
+    lose_answer(Commit.DONE)
+    with pytest.raises(psycopg.OperationalError):
+        trader.submit(MARKET_SELL, key="k")
+
+    ref = trader.ref(trader.list()[0]["id"])
+    wait_for_status(trader, ref, "CANCELED")
+
+    assert trader.order(ref)["reason"] == "market Order too old to send"
+    assert fake_venue.submitted == []
 
 
 def test_only_the_recovery_looks_up_an_order_that_is_canceled_meanwhile(

@@ -18,6 +18,7 @@ from meridian.simulator.core import (
     to_units,
 )
 from meridian.simulator.messages import (
+    ORDER_NOT_FOUND,
     Balances,
     OrderNotFound,
     OrderView,
@@ -110,7 +111,7 @@ async def cancel_order(key: Key, simulator: CurrentSimulator) -> JSONResponse | 
     """Request a cancel. The updates say whether a fill beat it."""
     if await simulator.cancel(key):
         return None
-    return JSONResponse({"detail": "Order not found"}, status.HTTP_404_NOT_FOUND)
+    return JSONResponse({"detail": ORDER_NOT_FOUND}, status.HTTP_404_NOT_FOUND)
 
 
 @router.get("/updates")

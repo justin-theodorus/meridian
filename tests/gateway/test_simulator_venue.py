@@ -1,12 +1,14 @@
-"""How long the gateway's Simulator adapter waits for a connection and for an answer."""
+"""The gateway's Simulator adapter: how long it waits, and what it makes of an unknown order."""
 
 import asyncio
 import time
+from uuid import uuid4
 
 import httpx
 import pytest
 
 from meridian.gateway.simulator_venue import SimulatorVenue
+from meridian.gateway.venue import Symbol, UnknownOrderError, VenueOrderRef
 
 EMPTY_BATCH = b'{"updates": [], "cursor": 7}'
 
@@ -59,3 +61,26 @@ def test_poll_waits_longer_for_an_answer_than_for_a_connection(
             poll.cancel()
 
     asyncio.run(asyncio.wait_for(poll_twice(), 10))
+
+
+@pytest.mark.parametrize(
+    ("status", "detail", "error"),
+    [
+        (404, "Order not found", UnknownOrderError),
+        (404, "Not Found", httpx.HTTPStatusError),  # Of a server without this route.
+        (503, "Order not found", httpx.HTTPStatusError),
+    ],
+)
+def test_cancel_tells_an_unknown_order_from_a_failure(
+    status: int, detail: str, error: type[Exception]
+) -> None:
+    async def cancel() -> None:
+        async with SimulatorVenue("http://simulator.test") as venue:
+            venue._http._transport = httpx.MockTransport(
+                lambda _: httpx.Response(status, json={"detail": detail})
+            )
+            venue._http._mounts = {}
+            await venue.cancel(VenueOrderRef(uuid4(), "any"), Symbol.BTCUSDT)
+
+    with pytest.raises(error):
+        asyncio.run(cancel())

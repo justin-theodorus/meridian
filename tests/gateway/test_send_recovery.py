@@ -1,6 +1,8 @@
 """Send recovery: every test stops a gateway part way through a send, then starts another."""
 
 import time
+from datetime import timedelta
+from typing import Any
 
 import psycopg
 import pytest
@@ -11,7 +13,7 @@ from .conftest import GatewayDatabaseUrls, RunGateway
 from .fake_venue import TIMEOUT_SECONDS, DuplicateOrderError, FakeVenue
 from .killed_gateway import KillPoint, submit_and_kill
 from .saved_events import outbox
-from .trader import Trader
+from .trader import LIMIT_BUY, MARKET_SELL, Trader
 
 
 @pytest.fixture(autouse=True)
@@ -26,11 +28,20 @@ def wait_for_status(trader: Trader, ref: VenueOrderRef, status: str) -> None:
         time.sleep(0.01)
 
 
-def submit_and_lose(trader: Trader, venue: FakeVenue) -> VenueOrder:
+def submit_and_lose(
+    trader: Trader, venue: FakeVenue, body: dict[str, Any] | None = None
+) -> VenueOrder:
     """Submit an Order that never reaches the Venue, which the gateway cannot know."""
     venue.next_submit_error = ConnectionError("venue unreachable")
-    trader.place()
+    trader.place(body)
     return venue.submitted[-1]
+
+
+def make_older(database: GatewayDatabaseUrls, seconds: float) -> None:
+    with psycopg.connect(database.owner) as connection:
+        connection.execute(
+            "UPDATE orders SET created_at = created_at - %s", (timedelta(seconds=seconds),)
+        )
 
 
 def cancel_unanswered(trader: Trader, venue: FakeVenue, order: VenueOrder) -> None:
@@ -171,6 +182,69 @@ def test_resend_the_venue_refuses_rejects_the_order(
     with run_gateway() as [trader]:
         wait_for_status(trader, order.ref, "REJECTED")
         assert trader.order(order.ref)["reason"] == "insufficient balance"
+
+
+def test_market_order_that_is_too_old_ends_instead_of_being_sent(
+    run_gateway: RunGateway, fake_venue: FakeVenue, database: GatewayDatabaseUrls
+) -> None:
+    with run_gateway() as [trader]:
+        order = submit_and_lose(trader, fake_venue, MARKET_SELL)
+    make_older(database, 10)
+
+    with run_gateway() as [trader]:
+        wait_for_status(trader, order.ref, "CANCELED")
+        assert trader.order(order.ref)["reason"] == "market Order too old to send"
+
+    assert fake_venue.lookups == [order.ref]
+    assert fake_venue.submitted == [order]
+    assert announced(database, order.ref) == [("PENDING_SEND", False), ("CANCELED", True)]
+    with psycopg.connect(database.owner) as connection:
+        row = connection.execute("SELECT open_buy_qty, open_sell_qty FROM exposures").fetchone()
+    assert row == (0, 0)
+
+
+def test_market_order_that_is_young_enough_is_still_sent(
+    run_gateway: RunGateway, fake_venue: FakeVenue, database: GatewayDatabaseUrls
+) -> None:
+    with run_gateway() as [trader]:
+        order = submit_and_lose(trader, fake_venue, MARKET_SELL)
+
+    with run_gateway() as [trader]:
+        wait_for_status(trader, order.ref, "ACCEPTED")
+
+    assert fake_venue.placed == [order]
+
+
+@pytest.mark.parametrize("time_in_force", ["GTC", "IOC"])
+def test_limit_order_is_sent_however_old_it_is(
+    time_in_force: str,
+    run_gateway: RunGateway,
+    fake_venue: FakeVenue,
+    database: GatewayDatabaseUrls,
+) -> None:
+    with run_gateway() as [trader]:
+        body = {**LIMIT_BUY, "time_in_force": time_in_force}
+        order = submit_and_lose(trader, fake_venue, body)
+    make_older(database, 86400)
+
+    with run_gateway() as [trader]:
+        wait_for_status(trader, order.ref, "ACCEPTED")
+
+    assert fake_venue.placed == [order]
+
+
+def test_old_market_order_that_the_venue_has_is_never_ended_by_recovery(
+    run_gateway: RunGateway, fake_venue: FakeVenue, database: GatewayDatabaseUrls
+) -> None:
+    with run_gateway() as [trader]:
+        order = submit_and_lose(trader, fake_venue, MARKET_SELL)
+    fake_venue.place(order)
+    make_older(database, 86400)
+
+    with run_gateway() as [trader]:
+        wait_for_status(trader, order.ref, "ACCEPTED")
+
+    assert fake_venue.submitted == [order]
 
 
 def test_order_canceled_before_it_was_placed_is_never_sent(

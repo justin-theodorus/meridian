@@ -136,6 +136,10 @@ class VenueRejectedError(Exception):
         self.reason = reason
 
 
+class UnknownOrderError(Exception):
+    """The Venue has no such open Order: it ended, or its submit has not arrived."""
+
+
 class VenueResetPendingError(Exception):
     """A Venue reset may have happened that is not booked everywhere yet, so asking again helps.
 
@@ -172,7 +176,11 @@ class VenueAdapter(Protocol):
 
     async def cancel(self, ref: VenueOrderRef, symbol: Symbol) -> None:
         """Ask the Venue to cancel. Safe to repeat, and only a request: `updates` reports the end,
-        in order with any fill that beat it."""
+        in order with any fill that beat it.
+
+        Raises `UnknownOrderError` if the Venue says that it has no such open Order. An adapter
+        whose Venue also takes the cancel of an Order that ended need not raise it for that.
+        """
 
     def updates(self) -> AsyncGenerator[VenueUpdate]:
         """Stream what happens to every Account's Orders, in the order it happened at the Venue.

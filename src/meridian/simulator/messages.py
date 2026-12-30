@@ -13,6 +13,9 @@ from pydantic import BaseModel, Field, PlainSerializer
 
 from meridian.marketdata import Side
 
+ORDER_NOT_FOUND = "Order not found"
+"""The detail of the 404 for a cancel, which tells it from the 404 of anything else."""
+
 Amount = Annotated[Decimal, PlainSerializer(lambda value: format(value, "f"), return_type=str)]
 
 

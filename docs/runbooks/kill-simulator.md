@@ -19,7 +19,8 @@ hangs instead, see [freeze-simulator](freeze-simulator.md).
 - **The gateway goes on taking Orders for Accounts on the Simulator**: the submit gets 201, and the
   Order then stays in PENDING_SEND. It counts toward Exposure, so further Orders can meet a risk
   limit.
-- A cancel gets 202 and stays in PENDING_CANCEL.
+- A cancel gets 202, and its Order stays in PENDING_CANCEL. The gateway repeats the cancel up to every
+  30 seconds until the Simulator is back.
 - Nothing fills on the Simulator, and there are no ticks. The Mid stands still, so open positions and
   Daily loss are valued at an old price, for Accounts on the testnet too. Bots stop submitting after
   5 seconds without a change of the market.
@@ -38,9 +39,9 @@ hangs instead, see [freeze-simulator](freeze-simulator.md).
 4. The gateway connects again by itself and records the fills it missed. **It does not look up the
    Orders that got no answer.** Deal with them as in
    [Orders without an answer](README.md#orders-without-an-answer): cancel what is no longer wanted.
-   Do not restart the gateway for this unless you want all of them sent now.
-5. Repeat every cancel that was requested during the outage. Its Order is still in PENDING_CANCEL, and
-   the same list shows it.
+   Do not restart the gateway for this unless you want all their limit Orders sent now.
+5. Cancels that were requested during the outage need nothing. Their Orders end within about 30
+   seconds after the Simulator is back.
 6. Release the Kill switches you engaged.
 7. [Check the books](README.md#check-the-books-afterwards).
 

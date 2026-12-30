@@ -262,6 +262,34 @@ def test_cancel_asked_for_by_the_user_is_reported_under_the_orders_own_id(
     assert fake_binance.order(ref.venue_client_order_id).status == "CANCELED"
 
 
+@pytest.mark.parametrize("message", ["Unknown order sent.", "Market is closed."])
+def test_only_an_unknown_order_has_nothing_to_cancel(
+    message: str, binance_testnet: BinanceTestnet, fake_binance: FakeBinance
+) -> None:
+    refusal = json.dumps({"code": -2011, "msg": message}).encode()
+    fake_binance.next_answer = (400, refusal)
+    canceling = binance_testnet.cancel_order(CREDENTIALS, "BTCUSDT", "any")
+
+    if message == "Unknown order sent.":
+        assert asyncio.run(canceling) is False
+    else:
+        with pytest.raises(RequestRefusedError):
+            asyncio.run(canceling)
+
+
+def test_cancel_the_testnet_did_not_answer_is_repeated_after_a_restart(
+    run_gateway: RunGateway, fake_binance: FakeBinance
+) -> None:
+    with run_gateway() as trader:
+        ref = place(trader, fake_binance)
+        fake_binance.next_answer = (503, b"")
+        trader.cancel(ref)
+        assert trader.progress(ref) == ("PENDING_CANCEL", "0")
+
+    with run_gateway() as trader:
+        wait_for(trader, ref, "CANCELED", "0")
+
+
 def test_cancel_that_a_fill_beat_changes_nothing(
     run_gateway: RunGateway, fake_binance: FakeBinance
 ) -> None:

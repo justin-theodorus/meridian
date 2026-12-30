@@ -37,11 +37,12 @@ The ports are `gateway-db` and `ledger-db` 5432, `redpanda` 9092, `simulator` 81
   still fill at the Venue. The gateway saves those fills when the database is back. A submit or a
   cancel that got an error may have been saved all the same. The gateway then finishes it once the
   database is back, so **an Order can be placed after its submit got an error**, late if the outage
-  was long. If a client no longer wants it, it must look for the Order and cancel it.
+  was long. A market Order that is 10 seconds old by then is canceled instead. If a client no longer
+  wants a limit Order, it must look for the Order and cancel it.
 - **Ledger to `ledger-db`**, or **to Redpanda**: as when the [Ledger dies](kill-ledger.md#impact).
 - **Relay to Redpanda**: as when [Redpanda is away](restart-redpanda.md#impact), but ticks go on.
 - **Gateway to the testnet**: Orders of Accounts on the testnet stay in PENDING_SEND, and their
-  cancels fail. The Simulator is not affected.
+  cancels fail until the link is back. The Simulator is not affected.
 
 ## Recovery
 
@@ -53,10 +54,10 @@ The ports are `gateway-db` and `ledger-db` 5432, `redpanda` 9092, `simulator` 81
 3. If one does not, its old connection may still wait for an answer that was lost. Restart only that
    service. `gateway-relay` and `ledger` can be restarted at any time. Before you restart the
    gateway, read [Orders without an answer](README.md#orders-without-an-answer), because it then
-   sends old Orders again.
+   sends old limit Orders again.
 4. If the link to the Simulator was the broken one, treat it as a
    [frozen Simulator](freeze-simulator.md#recovery): a submit may still arrive late. The harness
    never breaks this link with a proxy (ADR 0021).
-5. Deal with the [Orders without an answer](README.md#orders-without-an-answer), and repeat cancels
-   that failed.
+5. Deal with the [Orders without an answer](README.md#orders-without-an-answer). The gateway repeats
+   cancels that failed by itself.
 6. [Check the books](README.md#check-the-books-afterwards).
