@@ -21,6 +21,11 @@ SELECT id, account_id, idempotency_key, status,
   extract(epoch FROM created_at), extract(epoch FROM acknowledged_at)
 FROM orders WHERE account_id = ANY(:'accounts'::uuid[]) AND created_at >= '{since}'
 """
+_FILLS_SQL = """
+SELECT f.order_id, extract(epoch FROM f.recorded_at - f.filled_at)
+FROM fills f JOIN orders o ON o.id = f.order_id
+WHERE f.account_id = ANY(:'accounts'::uuid[]) AND o.created_at >= '{since}'
+"""
 _GATEWAY_BACKLOG_SQL = f"""
 WITH open_orders AS (
   SELECT id, account_id, created_at FROM orders
@@ -63,6 +68,14 @@ class SavedOrder:
 
 
 @dataclass(frozen=True, slots=True)
+class RecordedFill:
+    order_id: UUID
+    delay_seconds: float
+    """From the match, by the Simulator's clock, until the gateway began to save the fill, by the
+    clock of its database."""
+
+
+@dataclass(frozen=True, slots=True)
 class Backlog:
     """What the stack still has to do for the Accounts."""
 
@@ -98,6 +111,15 @@ def _saved_order(line: str) -> SavedOrder:
         float(created_at),
         float(acknowledged_at) if acknowledged_at else None,
     )
+
+
+async def read_fills(
+    stack: Stack, account_ids: Collection[UUID], since: datetime
+) -> list[RecordedFill]:
+    """The fills of the Orders that were created since then."""
+    answer = await query(stack, "gateway", _FILLS_SQL.format(since=since.isoformat()), account_ids)
+    lines = (line.split("|") for line in answer.splitlines())
+    return [RecordedFill(UUID(order_id), float(seconds)) for order_id, seconds in lines]
 
 
 async def read_backlog(stack: Stack, account_ids: Collection[UUID]) -> Backlog:

@@ -26,11 +26,12 @@ from meridian.loadtest._guards import Prober, check_limit, order_problems
 from meridian.loadtest._measure import (
     acknowledged_at,
     clock_offset,
+    fill_delays,
     gateway_p99_at_most_ms,
     spread,
     windows,
 )
-from meridian.loadtest._records import SavedOrder, _saved_order
+from meridian.loadtest._records import RecordedFill, SavedOrder, _saved_order
 from meridian.loadtest._results import (
     REPORT_FILE,
     ClockOffset,
@@ -289,6 +290,18 @@ def test_an_order_without_an_accepted_ack_counts_as_never_acknowledged() -> None
     assert acknowledged_at(submits, orders, IN_STEP) == [0.02, math.inf, math.inf, math.inf]
 
 
+def test_only_the_fills_of_measured_orders_count_as_late() -> None:
+    measured = [submit(1), submit(2)]
+    orders = by_key(saved(0), saved(1), saved(2))
+    fills = [
+        RecordedFill(UUID(int=100), 60),
+        RecordedFill(UUID(int=101), 0.05),
+        RecordedFill(UUID(int=101), 3),
+    ]
+
+    assert fill_delays(measured, orders, fills) == [0.05, 3]
+
+
 def test_a_database_with_another_clock_is_corrected() -> None:
     submits = [submit(number, sent=0, answered=0.01 + number / 1000) for number in range(3)]
     for each in submits:
@@ -415,6 +428,18 @@ def test_the_report_shows_refusals_and_reads_results_from_before_them(tmp_path: 
     assert "| never | 61.0 ms | 440.5 | 7.0 ms |" in report
     assert "440.5/s were refused for overload" in summarize(after)
     assert "refused" not in summarize(before)
+
+
+def test_the_report_shows_how_late_fills_were_and_reads_results_without_it(
+    tmp_path: Path,
+) -> None:
+    late = Spread(p50_ms=20, p90_ms=9000, p99_ms=130_000, max_ms=134_000)
+    save_result(result(step(100)), tmp_path)
+    save_result(result(step(500).model_copy(update={"fill_delay": late}), minute=1), tmp_path)
+
+    report = (tmp_path / REPORT_FILE).read_text()
+
+    assert "| 0.02 s | 130.00 s | 134.00 s |" in report
 
 
 def test_the_limit_holds_if_no_more_got_in_than_it_allows() -> None:

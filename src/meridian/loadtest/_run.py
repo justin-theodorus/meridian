@@ -24,16 +24,19 @@ from meridian.loadtest._guards import RUNAWAY_FACTOR, Prober, check_limit, order
 from meridian.loadtest._measure import (
     acknowledged_at,
     clock_offset,
+    fill_delays,
     gateway_p99_at_most_ms,
     spread,
     windows,
 )
 from meridian.loadtest._records import (
     SERVICES,
+    RecordedFill,
     SavedOrder,
     read_ack_counts,
     read_backlog,
     read_cpu_seconds,
+    read_fills,
     read_orders,
     read_submit_limit,
     read_venues,
@@ -205,9 +208,10 @@ async def _step(session: _Session, rate: float, *, is_guarded: bool) -> Step:
     settled_after = await _settle(session)
     after = _Usage(await read_ack_counts(stack), cpu_seconds)
     saved = await read_orders(stack, session.account_ids, since)
+    fills = await read_fills(stack, session.account_ids, since)
 
     orders = {order.idempotency_key: order for order in saved}
-    step = _measured(plan, rate, start_at + plan.warm_up_seconds, load.submits, orders)
+    step = _measured(plan, rate, start_at + plan.warm_up_seconds, load.submits, orders, fills)
     limit, problems = _check(session, load, orders)
     if settled_after is None:
         problems.append(f"the stack did not settle in {plan.settle_timeout_seconds:g} s")
@@ -236,6 +240,7 @@ def _measured(
     start_at: float,
     submits: Sequence[Submit],
     orders: Mapping[str, SavedOrder],
+    fills: Sequence[RecordedFill],
 ) -> Step:
     """The latencies of what was due from `start_at` on, which is after the warm-up."""
     offset = clock_offset(submits)
@@ -270,6 +275,7 @@ def _measured(
                 if each.answered_at is not None and each.sent_at is not None
             ]
         ),
+        fill_delay=spread(fill_delays(measured, orders, fills)),
         failures=failures(measured),
         resent=sum(each.is_resent for each in measured),
         orders_by_status=_by_status(measured, orders),
