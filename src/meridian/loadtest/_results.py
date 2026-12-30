@@ -80,6 +80,12 @@ class Step(BaseModel):
     None if it is beyond the last bucket, or if there were no acks."""
     send_delay: Spread
     """How late the generator sent."""
+    order_to_ack_of_acknowledged: Spread | None = None
+    """Without the Orders that were refused or never acknowledged. None in results from before the
+    gateway refused any, like the two below."""
+    refused_per_second: float | None = None
+    """What the overloaded gateway answered with 503 and Retry-After. Not among the failures."""
+    send_to_refusal: Spread | None = None
     failures: dict[str, int]
     resent: int
     orders_by_status: dict[str, int]
@@ -184,6 +190,7 @@ def _render(run: LoadResult) -> str:
     title = "search for the knee" if run.is_search else "sustained run"
     header = (
         *("Orders/s due", "Seconds", "Acks/s", "Order-to-ack p50", "p99", "p99 from send"),
+        *("p99 of the acknowledged", "Refused/s", "Send to refusal p99"),
         *("Order-to-answer p99", "Sent late p99", "Failed", "Settled after", "Gateway CPUs"),
         "Result",
     )
@@ -195,6 +202,9 @@ def _render(run: LoadResult) -> str:
             _ms(step.order_to_ack.p50_ms),
             _ms(step.order_to_ack.p99_ms),
             _ms(step.order_to_ack_from_send.p99_ms),
+            _p99_or_blank(step.order_to_ack_of_acknowledged),
+            "" if step.refused_per_second is None else step.refused_per_second,
+            _p99_or_blank(step.send_to_refusal) if step.refused_per_second else "",
             _ms(step.order_to_answer.p99_ms),
             _ms(step.send_delay.p99_ms),
             sum(step.failures.values()),
@@ -253,6 +263,8 @@ def summarize(run: LoadResult) -> str:
         f"{step.orders_per_second:g} Orders/s for {step.seconds:g} s {kept}: "
         f"{step.acks_per_second:g} acks/s, p99 order-to-ack {_ms(step.order_to_ack.p99_ms)}."
     )
+    if step.refused_per_second:
+        answer += f" {step.refused_per_second:g}/s were refused for overload."
     broke = next((w for w in step.windows if not _is_fast(w.order_to_ack)), None)
     if broke is not None and step.verdict is not Verdict.WITHIN:
         answer += f" p99 first reached {TARGET_P99_MS} ms after {broke.from_seconds} s."
@@ -276,6 +288,10 @@ def _guards(run: LoadResult) -> list[str]:
                 f"{isolation.unanswered} probes got no answer."
             )
     return lines
+
+
+def _p99_or_blank(latency: Spread | None) -> str:
+    return "" if latency is None else _ms(latency.p99_ms)
 
 
 def _ms(value: float | None) -> str:

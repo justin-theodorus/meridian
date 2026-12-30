@@ -246,6 +246,7 @@ def _measured(
         start_at <= ack < start_at + plan.seconds
         for ack in acknowledged_at(submits, orders, offset)
     )
+    refused = [each for each in measured if each.is_refused]
     due = [each.due_at for each in measured]
     sent = [each.sent_at or each.due_at for each in measured]
     return Step(
@@ -258,6 +259,17 @@ def _measured(
         order_to_ack_from_send=spread(_since(sent, acknowledged)),
         order_to_answer=spread([_answer_seconds(each) for each in measured]),
         send_delay=spread(_since(due, sent)),
+        order_to_ack_of_acknowledged=spread(
+            [seconds for seconds in _since(due, acknowledged) if math.isfinite(seconds)]
+        ),
+        refused_per_second=round(len(refused) / plan.seconds, 1),
+        send_to_refusal=spread(
+            [
+                each.answered_at - each.sent_at
+                for each in refused
+                if each.answered_at is not None and each.sent_at is not None
+            ]
+        ),
         failures=failures(measured),
         resent=sum(each.is_resent for each in measured),
         orders_by_status=_by_status(measured, orders),

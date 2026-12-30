@@ -42,7 +42,15 @@ from meridian.loadtest._results import (
     summarize,
 )
 from meridian.loadtest._run import next_rate
-from meridian.loadtest._traffic import Bots, Clock, Instruction, Submit, allow_connections
+from meridian.loadtest._traffic import (
+    REFUSED,
+    Bots,
+    Clock,
+    Instruction,
+    Submit,
+    allow_connections,
+    failures,
+)
 
 ALICE = BotAccount(id=UUID(int=1), api_key=SecretStr("alice-key"))
 BOB = BotAccount(id=UUID(int=2), api_key=SecretStr("bob-key"))
@@ -167,9 +175,10 @@ async def server(answer: Callable[[], bytes], delay: float = 0) -> AsyncIterator
         running.close()
 
 
-def http(status: str, body: object) -> bytes:
+def http(status: str, body: object, *headers: str) -> bytes:
     content = json.dumps(body).encode()
-    return f"HTTP/1.1 {status}\r\nContent-Length: {len(content)}\r\n\r\n".encode() + content
+    head = [f"HTTP/1.1 {status}", f"Content-Length: {len(content)}", *headers]
+    return "\r\n".join([*head, "", ""]).encode() + content
 
 
 def created() -> bytes:
@@ -215,6 +224,15 @@ def test_what_was_not_taken_says_why(monkeypatch: pytest.MonkeyPatch) -> None:
 
     assert {each.failure for each in refused} == {"HTTP 429"}
     assert {each.failure for each in unanswered} == {"no answer in time"}
+
+
+def test_a_refusal_for_overload_is_counted_apart_from_failures() -> None:
+    overloaded = put_load(lambda: http("503 Service Unavailable", {}, "Retry-After: 1"))
+    disconnected = put_load(lambda: http("503 Service Unavailable", {}))
+
+    assert all(each.is_refused and each.answered_at for each in overloaded)
+    assert failures(overloaded) == {}
+    assert failures(disconnected) == {"HTTP 503": len(disconnected)}
 
 
 def test_a_submit_whose_connection_closed_is_sent_again() -> None:
@@ -379,6 +397,26 @@ def test_the_report_covers_every_run_and_shows_problems(tmp_path: Path) -> None:
     assert "PROBLEM: at 200/s: an Order is gone" in report
 
 
+def test_the_report_shows_refusals_and_reads_results_from_before_them(tmp_path: Path) -> None:
+    before = result(missed(500), is_search=False)
+    overloaded = missed(500).model_copy(
+        update={
+            "refused_per_second": 440.5,
+            "order_to_ack_of_acknowledged": latency(61),
+            "send_to_refusal": latency(7),
+        }
+    )
+    after = result(overloaded, is_search=False, minute=1)
+
+    save_result(before, tmp_path)
+    save_result(after, tmp_path)
+
+    report = (tmp_path / REPORT_FILE).read_text()
+    assert "| never | 61.0 ms | 440.5 | 7.0 ms |" in report
+    assert "440.5/s were refused for overload" in summarize(after)
+    assert "refused" not in summarize(before)
+
+
 def test_the_limit_holds_if_no_more_got_in_than_it_allows() -> None:
     """Also if the gateway took them long after the Bot had given up on them."""
     taken = [submit(number, answered=None) for number in range(210)]
@@ -409,6 +447,18 @@ def test_every_order_must_be_the_one_its_bot_was_told_of() -> None:
     assert "gone" in gone
     assert "another Bot" in misplaced
     assert "other than this run's Bots" in foreign
+
+
+def test_a_refused_submit_must_not_be_saved() -> None:
+    refused = submit(failure=REFUSED)
+
+    assert order_problems([refused], {}, {ALICE.id}) == []
+    assert (
+        "refused for overload and saved"
+        in order_problems([refused], by_key(saved()), {ALICE.id})[0]
+    )
+    refused.is_resent = True
+    assert order_problems([refused], by_key(saved()), {ALICE.id}) == []
 
 
 def test_a_bot_within_its_limit_must_not_be_refused() -> None:

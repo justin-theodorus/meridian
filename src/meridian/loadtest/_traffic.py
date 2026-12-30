@@ -22,6 +22,7 @@ import httpx
 from meridian.loadtest._accounts import BotAccount
 
 SUBMIT_TIMEOUT_SECONDS = 10
+REFUSED = "refused for overload"
 # Less than the 5 seconds after which uvicorn closes an idle connection.
 _KEEPALIVE_SECONDS = 4.5
 _SPARE_FILES = 200
@@ -43,6 +44,11 @@ class Submit:
     failure: str | None = None
     """Why there is no Order that the gateway will send, as far as the Bot was told."""
     is_resent: bool = False
+
+    @property
+    def is_refused(self) -> bool:
+        """Whether the gateway was overloaded and took no Order."""
+        return self.failure == REFUSED
 
 
 @dataclass(frozen=True, slots=True)
@@ -152,6 +158,14 @@ class Bots:
             submit.failure = type(error).__name__
             return
         submit.answered_at = self.clock.now()
+        # Not sent again, because the schedule fixes the rate. Without the header, a 503 means
+        # something else, such as that no Simulator is connected.
+        if (
+            response.status_code == httpx.codes.SERVICE_UNAVAILABLE
+            and "Retry-After" in response.headers
+        ):
+            submit.failure = REFUSED
+            return
         if response.status_code != httpx.codes.CREATED:
             submit.failure = f"HTTP {response.status_code}"
             return
@@ -180,7 +194,12 @@ class Bots:
 
 
 def failures(submits: Sequence[Submit]) -> dict[str, int]:
-    return dict(Counter(each.failure for each in submits if each.failure is not None))
+    """Refusals for overload are not among them."""
+    return dict(
+        Counter(
+            each.failure for each in submits if each.failure is not None and not each.is_refused
+        )
+    )
 
 
 def allow_connections(
