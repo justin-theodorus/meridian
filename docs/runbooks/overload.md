@@ -13,7 +13,9 @@ chaos scenario causes this; the [load test](../../src/meridian/loadtest/README.m
 - `docker stats --no-stream` shows the gateway at about 100% of one CPU. If it is well below that, the
   gateway waits for something: see [Recovery](#recovery).
 
-Refusals are not in the log, and they have no trace.
+Refusals are not in the log, and they have no trace. The exception is a submit that waited 30 seconds
+for the database in vain: it has a trace, and the metrics of requests show it as a 500, although the
+client got the 503.
 
 ## Impact
 

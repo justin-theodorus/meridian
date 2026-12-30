@@ -4,10 +4,10 @@ With far more new Orders than it can handle, the gateway confirmed almost none. 
 
 - **Only new submits are bounded.** They hold at most two of the four connections, and the pool serves waiters in order, so fills, acknowledgements, cancels, Kill switches and send recovery always get through. When these fall behind, the submits wait among them in the pool and keep their turns, which slows new submits down by itself.
 - **The number waiting is bounded, not only their time.** At the capacity of the measured stack, about 63 Orders a second, 8 waiting submits are an eighth of a second. A longer line only makes Orders late.
-- **It decides before anything else.** The API key is not checked and no trace is started, because at hundreds a second the refusals alone would fill the gateway's one CPU. So a caller without a valid key can take turns too, as it could take connections before.
-- **A turn ends with the answer.** The send to the Venue comes afterwards and takes no turn. If it did, one Venue that hangs would block the submits to the other.
+- **It decides before anything else.** The API key is not checked, no trace is started and the gateway writes no access log, because at hundreds a second the refusals alone would fill the gateway's one CPU. So a caller without a valid key can take turns too, as it could take connections before.
+- **A turn ends when the answer starts.** The send to the Venue comes afterwards and takes no turn. If it did, one Venue that hangs would block the submits to the other.
 
-A refusal comes before the first statement of the submit, so it saved nothing, and its Idempotency key can be used again. That also holds for a submit that has its turn but gets no connection from the pool. Every other database error stays a 500, because the Order may have been saved. A refusal speaks for its own request only: if an earlier try with the same key got no answer, there may still be an Order, and only a repeat finds out.
+A refusal comes before the first statement of the submit, so it saved nothing, and its Idempotency key can be used again. That also holds for a submit that has its turn but gets no connection from the pool within the pool's 30 seconds. Every other database error stays a 500, because the Order may have been saved. A refusal speaks for its own request only: if an earlier try with the same key got no answer, there may still be an Order, and only a repeat finds out.
 
 **503 and not 429**, because 429 already says that this Account sends too fast, which its owner can change. Overload is not the caller's fault. Other 503s, such as no Simulator connected, have no `Retry-After`, and that is how a client tells them apart.
 
