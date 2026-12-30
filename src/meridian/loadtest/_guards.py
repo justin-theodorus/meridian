@@ -133,9 +133,15 @@ def order_problems(
     misplaced = sum(
         order.account_id != by_key[key].account_id for key, order in orders.items() if key in by_key
     )
+    # A first try whose connection closed may have been saved all the same.
+    refused = sum(
+        each.is_refused and not each.is_resent and each.idempotency_key in orders
+        for each in submits
+    )
     limited = sum(each.failure == _LIMITED for each in submits if each.account_id in accounts)
     return [
         *([f"{lost} Orders were confirmed to their Bots and are gone"] if lost else []),
+        *([f"{refused} submits were refused for overload and saved"] if refused else []),
         *([f"{misplaced} Orders are in the Account of another Bot"] if misplaced else []),
         *(
             [f"{len(foreign)} Orders were submitted by something other than this run's Bots"]

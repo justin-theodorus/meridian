@@ -1,7 +1,7 @@
 # Runbooks
 
 What to do when a part of the stack breaks: one runbook for each scenario of the
-[chaos harness](../../src/meridian/chaos/README.md). Each says how to detect the fault, what it does
+[chaos harness](../../src/meridian/chaos/README.md), and one for overload. Each says how to detect the fault, what it does
 to Users and the books, and how to recover. [slos.md](../slos.md) has the SLOs they refer to.
 
 | Runbook | The fault |
@@ -13,9 +13,11 @@ to Users and the books, and how to recover. [slos.md](../slos.md) has the SLOs t
 | [restart-redpanda](restart-redpanda.md) | The event bus restarts or is away |
 | [drop-network](drop-network.md) | A connection between two services loses its traffic without closing |
 | [delay-network](delay-network.md) | Every connection is slow |
+| [overload](overload.md) | More new Orders arrive than the gateway can handle |
 
 The steps were checked on a stack with a fake market and a fake testnet, on a laptop, by running each
-scenario and by holding most of the faults for longer than the harness does. Times in the runbooks
+scenario and by holding most of the faults for longer than the harness does. For overload, the signs
+and the return to normal were checked with the load test, but not its recovery steps. Times in the runbooks
 come from there, so expect others elsewhere.
 
 All commands run in the directory of `compose.yaml` on the machine the stack runs on; on the
@@ -36,6 +38,7 @@ shorter outage can leave no `Down` at all; **Failures and restarts** still shows
 | `redpanda` is Down, and **Consumer lag** has no data | [restart-redpanda](restart-redpanda.md) |
 | Everything is Up, but requests get no answer, or one kind of work stands still | [drop-network](drop-network.md) |
 | Everything is Up and works, but every latency rose at once | [delay-network](delay-network.md) |
+| `refused for overload` is above 0 under **Orders sent by outcome** | [overload](overload.md) |
 
 `recorder` shows only if Prometheus was told of one. It runs on an instance of its own, so it can be
 Down without a fault in the stack.

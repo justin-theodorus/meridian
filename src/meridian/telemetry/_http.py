@@ -43,14 +43,15 @@ class HttpTelemetry:
         if scope["type"] != "http" or scope["path"] == "/healthz":
             await self._app(scope, receive, send)
             return
-        started = time.perf_counter()
-        scope.setdefault("state", {})["received_at"] = started
+        started = mark_received(scope)
         method = scope["method"] if scope["method"] in _METHODS else "OTHER"
         status = _FIRST_SERVER_ERROR
         is_finished = False
 
         # Never the current context: uvicorn runs a pipelined request in that of the one before.
-        request_span = start_span(method, kind=SpanKind.SERVER)
+        request_span = start_span(
+            method, kind=SpanKind.SERVER, seconds_ago=time.perf_counter() - started
+        )
 
         def finish() -> None:
             nonlocal is_finished
@@ -58,7 +59,7 @@ class HttpTelemetry:
                 return
             is_finished = True
             route = _route(scope)
-            REQUEST_DURATION.labels(method, route, status).observe(time.perf_counter() - started)
+            measure_request(method, route, status, started)
             request_span.update_name(f"{method} {route}")
             request_span.set_attributes(
                 {
@@ -85,6 +86,17 @@ class HttpTelemetry:
                 await self._app(scope, receive, send_and_measure)
         finally:
             finish()
+
+
+def mark_received(scope: Scope) -> float:
+    """Say that the request has arrived, unless a middleware further out has said so before."""
+    received: float = scope.setdefault("state", {}).setdefault("received_at", time.perf_counter())
+    return received
+
+
+def measure_request(method: str, route: str, status: int, started: float) -> None:
+    """Count a request that ends now. For one that never gets to `HttpTelemetry`."""
+    REQUEST_DURATION.labels(method, route, status).observe(time.perf_counter() - started)
 
 
 def received_at(request: Request) -> float:

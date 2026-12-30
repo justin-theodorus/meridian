@@ -23,4 +23,4 @@ COPY --from=dashboard /dashboard/dist /app/dashboard
 ENV PATH=/app/.venv/bin:$PATH PYTHONUNBUFFERED=1 MERIDIAN_GATEWAY_DASHBOARD_DIR=/app/dashboard
 USER meridian
 EXPOSE 8000
-CMD ["uvicorn", "--factory", "meridian.gateway:create_app", "--host", "0.0.0.0", "--port", "8000"]
+CMD ["uvicorn", "--factory", "meridian.gateway:create_app", "--host", "0.0.0.0", "--port", "8000", "--no-access-log"]

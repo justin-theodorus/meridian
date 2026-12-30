@@ -35,6 +35,7 @@ from meridian.gateway._ledger_client import LedgerClient, LedgerRefusedError, Le
 from meridian.gateway._order_router import OrderRouter, VenueNotConnectedError
 from meridian.gateway._order_status import IllegalTransitionError
 from meridian.gateway._rate_limit import SubmitLimiter, SubmitLimitExceededError
+from meridian.gateway._submit_gate import SubmitGate
 from meridian.gateway._ticks import TickFeed
 from meridian.gateway._vault import CredentialVault
 from meridian.gateway.binance_testnet import (
@@ -157,6 +158,8 @@ def create_app(
     app.add_api_route("/healthz", _health, include_in_schema=False)
     if settings.dashboard_directory is not None:
         serve_dashboard(app, settings.dashboard_directory)
+    # Added last, so that it runs first and a refusal costs as little as possible.
+    app.add_middleware(SubmitGate, submit_path=_orders.router.prefix)
     return app
 
 

@@ -22,6 +22,7 @@ from meridian.bot import gateway as bot_gateway
 from meridian.bus import Tick, TickTrade
 from meridian.engine import OrderFilled, Side, SubmitOrder, TimeInForce, TopOfBookChanged
 from meridian.gateway import GatewaySettings, _ticks
+from meridian.gateway._submit_gate import RETRY_AFTER_SECONDS, SubmitGate
 from meridian.gateway.venue import VenueRejectedError
 from meridian.marketdata import Side as MarketSide
 
@@ -412,6 +413,28 @@ def test_each_order_has_its_own_idempotency_key(bot: Bot, market: Market, networ
     probe, _ = bot
     assert do(probe, market, buy()) != do(probe, market, buy())
     assert len(set(idempotency_keys(network.submits))) == 2
+
+
+def test_a_submit_refused_for_overload_is_repeated_once_the_gateway_wants_it(
+    bot: Bot, market: Market, network: Network, trader: Trader, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    probe, _ = bot
+    has_turn = SubmitGate._has_turn
+    refused_at: list[float] = []
+
+    async def refuse_first(gate: SubmitGate) -> bool:
+        if not refused_at:
+            refused_at.append(time.monotonic())
+            return False
+        assert time.monotonic() - refused_at[0] >= RETRY_AFTER_SECONDS
+        return await has_turn(gate)
+
+    monkeypatch.setattr(SubmitGate, "_has_turn", refuse_first)
+
+    assert do(probe, market, buy()) is not None
+    assert len(network.submits) == 2
+    assert len(set(idempotency_keys(network.submits))) == 1
+    assert len(trader.list()) == 1
 
 
 def test_a_submit_that_is_never_answered_ends_the_bot(

@@ -17,6 +17,13 @@ acceptance of it.
   the transaction that saves the acceptance begins. The end of that transaction, usually a few
   milliseconds, is not in it, so the number is slightly too low.
 
+**Refusals.** Under overload the gateway answers a new submit with 503 and `Retry-After`, and saves
+nothing ([ADR 0023](../../../docs/adr/0023-a-gate-before-the-app-refuses-submits-under-overload.md)).
+A result counts these apart from failures: **Refused/s**, and the time from the send to the refusal.
+The generator does not send such an Order again, as a Bot of the SDK would, because its rate is fixed.
+**p99 of the acknowledged** leaves the refused Orders out, so it says how the Orders that were taken
+fared; the target is still judged on all of them.
+
 An Order that was refused, rejected or never acknowledged counts as infinitely slow. If more than 1%
 are, the 99th percentile is "never".
 
@@ -143,5 +150,5 @@ service and the generator used.
 - **A Bot sends every few seconds.** At 500 Orders per second, 2,000 Bots send one each every 4
   seconds, on a connection that stays open. Below about 440 the connection is idle for too long and
   each Order opens a new one, which is in its latency.
-- **A submit gives up after 10 seconds.** The gateway still saves and sends the Order later, so under
-  overload it does work that no one waits for.
+- **A submit gives up after 10 seconds** and counts as failed. The gateway may still save and send the
+  Order later. This should be rare, because the gateway refuses what it cannot get to within a second.

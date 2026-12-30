@@ -13,7 +13,7 @@ broken link. Look for what stands still:
 | The broken link | What shows it |
 | --- | --- |
 | Client to gateway | Clients time out, while the gateway's panels look normal, with fewer requests |
-| Gateway to `gateway-db` | Every request hangs. They are counted only when they end, so **Gateway request latency, p99** has no data at first and then jumps to the length of the outage, with 500s in **HTTP error rate**. `outbox relay` rises, because the relay uses the same database |
+| Gateway to `gateway-db` | Every request hangs, except most new submits, which are refused with 503 within a second: `refused for overload` rises under **Orders sent by outcome**. The others are counted only when they end, so **Gateway request latency, p99** has no data at first and then jumps to the length of the outage, with 500s in **HTTP error rate**. `outbox relay` rises, because the relay uses the same database |
 | Ledger to `ledger-db` | **Consumer lag** rises while `ledger` is Up. Once the link is back, `restart ledger` rises by 1, because the Ledger stops when it loses its database and Docker starts it again |
 | Relay or Ledger to Redpanda | **Outbox publish delay, p99** jumps after the outage. The Ledger's log says `Consumer group session timed out`. If only the Ledger's link is broken, **Consumer lag** rises |
 | Gateway to the testnet | **Orders sent by outcome**: `unknown binance_testnet` rises. The log says `The Binance testnet is unreachable`. For the stream alone, `binance_testnet stream` rises under **Failures and restarts** |
