@@ -473,6 +473,30 @@ def test_a_reader_resumes_after_what_was_dealt_with(tmp_path: Path) -> None:
     run(scenario)
 
 
+def test_a_cursor_of_another_tape_is_refused_and_forgets_nothing(tmp_path: Path) -> None:
+    async def scenario() -> None:
+        tape_ids = []
+        for _ in range(2):
+            async with running(tmp_path / "tape") as session:
+                await session.venue.submit(limit(ALICE, "buy", Side.BUY, "101"))
+                batch = (await session.http.get("/v1/updates", params={"wait_seconds": 5})).json()
+                tape_ids.append(batch["tape_id"])
+
+                after = {"after": batch["cursor"]}
+                other = {**after, "tape_id": batch["tape_id"] + 1}
+                refused = await session.http.get("/v1/updates", params=other)
+                assert refused.status_code == 409
+                again = await session.http.get("/v1/updates")
+                assert again.json()["updates"] == batch["updates"] != []
+                same = await session.http.get(
+                    "/v1/updates", params={**after, "tape_id": batch["tape_id"]}
+                )
+                assert same.json()["updates"] == []
+        assert tape_ids[0] == tape_ids[1]
+
+    run(scenario)
+
+
 @pytest.mark.parametrize("stop", [signal.SIGTERM, signal.SIGKILL])
 def test_a_restart_replays_the_tape_into_the_same_orders_and_fills(
     tmp_path: Path, stop: signal.Signals

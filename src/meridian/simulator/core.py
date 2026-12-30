@@ -53,7 +53,7 @@ from meridian.simulator.tape_codec import (
     encode_order_command,
     encode_queue_model,
 )
-from meridian.tape import TapeWriter
+from meridian.tape import TapeWriter, tape_segments
 
 QUOTE_ASSET = "USDT"
 
@@ -115,10 +115,18 @@ class Simulator:
     rebuilds the book and the orders and repeats every update with the fill IDs it had before.
     """
 
-    def __init__(self, writer: TapeWriter, engine: LiveEngine, symbols: Collection[str]) -> None:
+    def __init__(
+        self,
+        writer: TapeWriter,
+        engine: LiveEngine,
+        symbols: Collection[str],
+        tape_id: int | None,
+    ) -> None:
         self._writer = writer
         self._engine = engine
         self._symbols = frozenset(symbols)
+        self._tape_id = tape_id
+        """The timestamp of the Tape's first record, or None while it has none."""
         self._synced_symbols: dict[str, int] = {}
         """Those with a current book, and the Tape offset it has been current from."""
         self._new_trades: deque[Trade] = deque(maxlen=_MAX_KEPT_TRADES)
@@ -177,7 +185,9 @@ class Simulator:
                         f"the Tape in {directory} was started with the "
                         f"{engine.queue_model.name.lower()} Queue model"
                     )
-                simulator = cls(writer, engine, symbols)
+                segments = tape_segments(directory)
+                tape_id = segments[0].first_timestamp_ns if segments else None
+                simulator = cls(writer, engine, symbols, tape_id)
                 logger.info(
                     "Replayed the Tape to offset %d in %.3f s: %d orders, %d of them open, "
                     "%s Queue model",
@@ -266,12 +276,16 @@ class Simulator:
         self._lookup_ids[key] = secrets.token_hex(8)
         return self._lookup_ids[key]
 
-    async def updates_after(self, cursor: int | None, wait_seconds: float) -> UpdateBatch:
+    async def updates_after(
+        self, cursor: int | None, wait_seconds: float, tape_id: int | None = None
+    ) -> UpdateBatch:
         """Forget the updates up to `cursor` and return the next ones, waiting for the first.
 
         Without a cursor, start with the oldest one nobody has dealt with.
         """
         if cursor is not None:
+            if tape_id is not None and tape_id != self._tape_id:
+                raise ConflictError("the cursor is of another Tape")
             if cursor >= self._writer.next_offset:
                 raise ConflictError("the cursor is past the end of this Tape")
             while self._updates and self._updates[0][0] <= cursor:
@@ -289,7 +303,7 @@ class Simulator:
                 break
             batch.extend(updates)
             end = offset
-        return UpdateBatch(updates=batch, cursor=end)
+        return UpdateBatch(updates=batch, cursor=end, tape_id=self._tape_id)
 
     def balances(self, account_id: UUID) -> dict[str, Decimal]:
         """What the Account's fills added to and took from each Asset."""
@@ -340,6 +354,8 @@ class Simulator:
         except OSError as error:
             self._fail(error)
             raise SimulatorStoppedError from error
+        if self._tape_id is None:
+            self._tape_id = timestamp_ns
         if not self._unmatched:
             asyncio.get_running_loop().call_soon(self._commit)
         self._unmatched.append((offset, timestamp_ns, int(record_type), payload))
