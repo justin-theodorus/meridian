@@ -233,6 +233,32 @@ def test_sending_to_the_venue_and_slow_clients_hold_up_no_submit() -> None:
     asyncio.run(run())
 
 
+def test_a_client_that_does_not_read_its_answer_holds_up_no_submit() -> None:
+    async def run() -> None:
+        async def app(scope: Scope, receive: Receive, send: Send) -> None:
+            await answer(send)
+
+        async def receive_body() -> Message:
+            return {"type": "http.request", "body": b"{}", "more_body": False}
+
+        async def send_to_full_connection(message: Message) -> None:
+            await asyncio.Event().wait()
+
+        gate = gated(app)
+        unread = [
+            asyncio.ensure_future(gate(dict(SUBMIT), receive_body, send_to_full_connection))
+            for _ in range(SUBMITS_AT_ONCE)
+        ]
+        await settle()
+        client = Client(gate)
+        await settle()
+        assert client.status == 201
+        for request in unread:
+            request.cancel()
+
+    asyncio.run(run())
+
+
 def test_a_submit_that_got_no_connection_is_refused_and_other_errors_are_not_hidden() -> None:
     async def run() -> None:
         failure: Exception = PoolTimeout()

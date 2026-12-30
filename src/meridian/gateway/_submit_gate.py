@@ -75,22 +75,22 @@ class SubmitGate:
         return True
 
     async def _work_on(self, scope: Scope, receive: Receive, send: Send) -> None:
-        is_started = is_answered = False
+        is_answered = False
 
-        async def send_and_release(message: Message) -> None:
-            nonlocal is_started, is_answered
-            is_started = True
-            await send(message)
-            # The app returns only after it has sent the Order to its Venue, which takes no turn.
-            if message["type"] == "http.response.body" and not message.get("more_body", False):
+        async def release_and_send(message: Message) -> None:
+            nonlocal is_answered
+            # Neither a client that reads slowly nor the send to the Venue, which follows the
+            # answer, takes a turn.
+            if not is_answered:
                 is_answered = True
                 self._turns.release()
+            await send(message)
 
         try:
-            await self._app(scope, receive, send_and_release)
+            await self._app(scope, receive, release_and_send)
         except PoolTimeout:
             # It never got a connection, so nothing was saved, unless it was answered before.
-            if is_started:
+            if is_answered:
                 raise
             await self._refuse(scope, receive, send)
         finally:
