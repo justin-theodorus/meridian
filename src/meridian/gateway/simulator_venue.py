@@ -10,6 +10,7 @@ from meridian.gateway.venue import (
     ExpiryReported,
     FillReported,
     Symbol,
+    UnknownOrderError,
     VenueOrder,
     VenueOrderRef,
     VenueRejectedError,
@@ -17,6 +18,7 @@ from meridian.gateway.venue import (
 )
 from meridian.marketdata import Side
 from meridian.simulator.messages import (
+    ORDER_NOT_FOUND,
     ExpireUpdate,
     FillUpdate,
     OrderNotFound,
@@ -92,7 +94,13 @@ class SimulatorVenue:
         return True
 
     async def cancel(self, ref: VenueOrderRef, symbol: Symbol) -> None:
-        (await self._http.delete(_path(ref))).raise_for_status()
+        response = await self._http.delete(_path(ref))
+        if (
+            response.status_code == httpx.codes.NOT_FOUND
+            and response.json().get("detail") == ORDER_NOT_FOUND
+        ):
+            raise UnknownOrderError(ref)
+        response.raise_for_status()
 
     async def updates(self) -> AsyncGenerator[VenueUpdate]:
         timeout = httpx.Timeout(_POLL_SECONDS + _TIMEOUT_SECONDS, connect=_CONNECT_SECONDS)

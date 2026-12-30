@@ -1,4 +1,4 @@
-"""Setting the Kill switches, and canceling the Orders that are open under an engaged one."""
+"""Setting the Kill switches, canceling what is open under one, and repeating every cancel."""
 
 import asyncio
 import logging
@@ -20,13 +20,15 @@ from meridian.gateway._kill_switch_state import (
     read_switch,
     release,
 )
-from meridian.gateway._order_router import OpenOrderRef, OrderRouter, request_cancels
+from meridian.gateway._order_router import OrderRouter, request_cancels
+from meridian.gateway._saved_cancels import OpenOrderRef
 from meridian.gateway._sessions import Role
 from meridian.gateway.database import Connection, GatewayDatabase, SessionPrincipal
 from meridian.gateway.venue import Venue
 
 RETRY_SECONDS = 5.0
-"""How often to ask again for the cancel of an Order that a Kill switch has not ended yet."""
+"""How often to look for Orders that an engaged Kill switch left open, and for cancels that are due
+again."""
 _CANCELS_AT_ONCE_PER_VENUE = 50
 _CANCELS_AT_ONCE_PER_ACCOUNT = 5
 """Keeps an Account with very many open Orders from holding up the others."""
@@ -48,7 +50,8 @@ class KillSwitchRequest(BaseModel):
 
 
 class OpenOrderCanceler:
-    """Cancels what is open under an engaged Kill switch, and asks again until all of it ended."""
+    """Cancels what is open under an engaged Kill switch, and repeats every saved cancel, whoever
+    asked for it, until its Order ended or its Venue does not know the Order."""
 
     def __init__(self, database: GatewayDatabase, order_router: OrderRouter) -> None:
         self._database = database
@@ -58,10 +61,15 @@ class OpenOrderCanceler:
     @asynccontextmanager
     async def running(self) -> AsyncIterator[None]:
         """Finish what an earlier gateway left, and keep asking, until the context ends."""
-        # One task per Venue, so that a Venue that hangs does not hold up the others.
+        # Tasks per Venue, so that a Venue that hangs does not hold up the others, and repeats that
+        # hang do not hold up a Kill switch.
         tasks = [
-            asyncio.create_task(self._keep_canceling(venue), name=f"cancel at {venue}")
+            asyncio.create_task(work, name=f"{purpose} at {venue}")
             for venue in Venue
+            for purpose, work in (
+                ("cancel under Kill switches", self._keep_canceling(venue)),
+                ("repeat cancels", self._keep_repeating(venue)),
+            )
         ]
         try:
             yield
@@ -72,7 +80,11 @@ class OpenOrderCanceler:
 
     async def cancel_all(self) -> None:
         """Cancel the open Orders of every Account that a switch blocks."""
-        await asyncio.gather(*(self._cancel_at(venue) for venue in Venue))
+        await asyncio.gather(*(self._cancel_under_switches(venue) for venue in Venue))
+
+    def expect(self, venue: Venue, orders: list[OpenOrderRef]) -> None:
+        """Have cancels passed on even if their commit loses its answer. Call it before that."""
+        self._order_router.expect_cancels(venue, orders)
 
     async def cancel(self, venue: Venue, orders: list[OpenOrderRef]) -> None:
         """Pass one Account's cancel requests, which are already saved, on to its Venue."""
@@ -84,11 +96,12 @@ class OpenOrderCanceler:
 
         await asyncio.gather(*(cancel_one(order) for order in orders))
 
-    async def _cancel_at(self, venue: Venue) -> None:
+    async def _cancel_under_switches(self, venue: Venue, *, is_repeat: bool = False) -> None:
+        """Cancel every open Order, or with `is_repeat` only those not asked for before."""
         async with asyncio.TaskGroup() as cancels:
             for account_id in await self._accounts_to_halt(venue):
                 try:
-                    orders = await self._request_cancels(account_id)
+                    orders = await self._request_cancels(venue, account_id, is_repeat=is_repeat)
                 except Exception:
                     logger.exception(
                         "Account %s: its Orders could not be canceled; will try again", account_id
@@ -99,10 +112,26 @@ class OpenOrderCanceler:
     async def _keep_canceling(self, venue: Venue) -> None:
         while True:
             try:
-                await self._cancel_at(venue)
+                await self._cancel_under_switches(venue, is_repeat=True)
             except Exception:
                 logger.exception("The Orders under Kill switches at %s are not canceled", venue)
             await asyncio.sleep(RETRY_SECONDS)
+
+    async def _keep_repeating(self, venue: Venue) -> None:
+        is_loaded = False
+        while True:
+            try:
+                if not is_loaded:
+                    await self._order_router.load_saved_cancels(venue)
+                    is_loaded = True
+                await self._repeat_cancels(venue)
+            except Exception:
+                logger.exception("The saved cancels at %s are not repeated", venue)
+            await asyncio.sleep(RETRY_SECONDS)
+
+    async def _repeat_cancels(self, venue: Venue) -> None:
+        accounts = await self._order_router.due_cancels(venue)
+        await asyncio.gather(*(self.cancel(venue, orders) for orders in accounts))
 
     async def _accounts_to_halt(self, venue: Venue) -> list[UUID]:
         async with self._database.transaction() as connection:
@@ -111,12 +140,19 @@ class OpenOrderCanceler:
             )
             return [row["account_id"] for row in await cursor.fetchall()]
 
-    async def _request_cancels(self, account_id: UUID) -> list[OpenOrderRef]:
+    async def _request_cancels(
+        self, venue: Venue, account_id: UUID, *, is_repeat: bool
+    ) -> list[OpenOrderRef]:
         async with self._database.transaction(account_id=account_id) as connection:
             await hold_kill_switches(connection, account_id)
             if not await is_blocked(connection, account_id):
                 return []  # Released since: what is open now may have been placed after that.
-            return await request_cancels(connection, account_id)
+            orders = await request_cancels(connection, account_id)
+            if is_repeat:
+                orders = [each for each in orders if not self._order_router.is_canceling(each.ref)]
+            # Before the commit, whose answer can be lost.
+            self.expect(venue, orders)
+            return orders
 
 
 def _open_order_canceler(request: Request) -> OpenOrderCanceler:
@@ -169,6 +205,8 @@ async def set_kill_switch(
         venue = await _venue_of(connection, account_id)
         orders = await request_cancels(connection, account_id)
         engaged = await read_switch(connection, account_id)
+        # Before the commit, whose answer can be lost.
+        canceler.expect(venue, orders)
     background.add_task(canceler.cancel, venue, orders)
     return engaged
 

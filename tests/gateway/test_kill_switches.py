@@ -384,6 +384,7 @@ def test_cancel_the_venue_did_not_get_is_asked_for_again(
     monkeypatch: pytest.MonkeyPatch, run_gateway: RunGateway, fake_venue: FakeVenue
 ) -> None:
     monkeypatch.setattr("meridian.gateway._kill_switch.RETRY_SECONDS", 0.05)
+    monkeypatch.setattr("meridian.gateway._saved_cancels.FIRST_REPEAT_SECONDS", 0.05)
     with run_gateway() as [trader]:
         ref = trader.place()
         fake_venue.next_cancel_error = ConnectionError("venue unreachable")

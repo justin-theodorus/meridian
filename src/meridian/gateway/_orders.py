@@ -239,8 +239,8 @@ async def cancel_order(
 ) -> Order:
     """Ask the Venue to cancel the Order, which stays PENDING_CANCEL until the Venue confirms.
 
-    An Order whose submit got no answer is looked up first, and ends if the Venue never got it. If
-    the Venue does not answer that either, repeat the request.
+    An Order whose submit got no answer is looked up first, and ends if the Venue never got it. The
+    gateway repeats what the Venue does not answer.
     """
     ref = _venue_ref(account_id, order_id)
     async with (

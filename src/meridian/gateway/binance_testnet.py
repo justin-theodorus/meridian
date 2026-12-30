@@ -44,6 +44,8 @@ _REFUSED_UNREAD = frozenset({403, 418, 429})
 _NEW_ORDER_REJECTED = -2010
 _TOO_MANY_ORDERS = -1015
 _CANCEL_REJECTED = -2011
+# The code also stands for refusals that leave the order open, such as a market that is closed.
+_UNKNOWN_ORDER = "unknown order"
 _NO_SUCH_ORDER = -2013
 
 logger = logging.getLogger(__name__)
@@ -249,7 +251,7 @@ class BinanceTestnet:
         try:
             await self._request("DELETE", "/api/v3/order", parameters, credentials)
         except RequestRefusedError as refusal:
-            if refusal.code == _CANCEL_REJECTED:
+            if refusal.code == _CANCEL_REJECTED and _UNKNOWN_ORDER in refusal.reason.lower():
                 return False
             raise
         return True

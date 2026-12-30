@@ -27,6 +27,7 @@ from meridian.gateway.venue import (
     FillReported,
     Symbol,
     TimeInForce,
+    UnknownOrderError,
     Venue,
     VenueCredentials,
     VenueOrder,
@@ -103,7 +104,7 @@ class BinanceRoute:
     async def cancel(self, ref: VenueOrderRef, symbol: Symbol) -> None:
         credentials = await self._accounts.credentials(ref.account_id)
         if not await self._testnet.cancel_order(credentials, symbol, ref.venue_client_order_id):
-            logger.info("Order %s: not open at the testnet, so there is nothing to cancel", ref)
+            raise UnknownOrderError(ref)
 
     async def updates(self) -> AsyncGenerator[VenueUpdate]:
         """Follow each Account from the first time it has an open Order.
