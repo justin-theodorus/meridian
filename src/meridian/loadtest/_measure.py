@@ -3,7 +3,7 @@
 import math
 from collections.abc import Mapping, Sequence
 
-from meridian.loadtest._records import SavedOrder
+from meridian.loadtest._records import RecordedFill, SavedOrder
 from meridian.loadtest._results import ClockOffset, Spread, Window
 from meridian.loadtest._traffic import Submit
 
@@ -62,6 +62,16 @@ def acknowledged_at(
         else math.inf
         for each in submits
     ]
+
+
+def fill_delays(
+    submits: Sequence[Submit], orders: Mapping[str, SavedOrder], fills: Sequence[RecordedFill]
+) -> list[float]:
+    """How late each fill of these submits' Orders was recorded."""
+    order_ids = {
+        order.id for each in submits if (order := orders.get(each.idempotency_key)) is not None
+    }
+    return [fill.delay_seconds for fill in fills if fill.order_id in order_ids]
 
 
 def windows(

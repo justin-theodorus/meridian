@@ -1,5 +1,6 @@
 """Simulator-routed Orders end to end: a gateway, a live Simulator process and a fake Binance."""
 
+import shutil
 from collections.abc import Iterator, Mapping
 from pathlib import Path
 
@@ -8,10 +9,18 @@ import pytest
 from fake_binance import trade
 
 from meridian.gateway import GatewaySettings
+from meridian.gateway._order_router import OrderRouter
 from meridian.gateway.simulator_venue import SimulatorVenue
-from meridian.gateway.venue import Venue, VenueAdapter, VenueOrder, VenueOrderRef
+from meridian.gateway.venue import (
+    FillReported,
+    Venue,
+    VenueAdapter,
+    VenueOrder,
+    VenueOrderRef,
+    VenueUpdate,
+)
 
-from .binance_trading import exposure, recorded_fills, wait_for
+from .binance_trading import exposure, recorded_fills, wait_for, wait_until
 from .conftest import MASTER_KEY, GatewayDatabaseUrls, RunGateway
 from .killed_gateway import KillPoint, submit_and_kill
 from .live_simulator import LiveSimulator, live_simulator
@@ -151,6 +160,9 @@ def test_fills_repeated_by_a_recovered_simulator_are_recorded_once(
     with simulator.running():
         # The new Simulator does not know what the old one had delivered.
         assert simulator.pending_fill_ids() == [fill["venue_fill_id"] for fill in recorded]
+        # Nor does this gateway, as on a database from before cursors were saved.
+        with psycopg.connect(database.owner) as connection:
+            connection.execute("DELETE FROM venue_cursors")
         with run_gateway() as [trader]:
             # Delivered in order, so once this one fills the repeated fill has been dealt with.
             second = trader.place(limit("BUY", "101", "1"))
@@ -159,6 +171,69 @@ def test_fills_repeated_by_a_recovered_simulator_are_recorded_once(
 
     assert recorded_fills(database, first) == recorded
     assert exposure(database, first) == ("2", "0", "0")
+
+
+@pytest.fixture
+def seen_fills(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """The Venue fill IDs of every fill that a gateway was given, repeats too."""
+    seen: list[str] = []
+    record = OrderRouter._record
+
+    async def note_and_record(router: OrderRouter, venue: Venue, update: VenueUpdate) -> None:
+        if isinstance(update, FillReported):
+            seen.append(update.venue_fill_id)
+        await record(router, venue, update)
+
+    monkeypatch.setattr(OrderRouter, "_record", note_and_record)
+    return seen
+
+
+def saved_cursors(database: GatewayDatabaseUrls) -> list[tuple[object, ...]]:
+    with psycopg.connect(database.owner) as connection:
+        return connection.execute("SELECT venue, position, tape_id FROM venue_cursors").fetchall()
+
+
+def test_gateway_and_simulator_that_restart_together_go_on_where_they_were(
+    run_gateway: RunGateway,
+    simulator: LiveSimulator,
+    database: GatewayDatabaseUrls,
+    seen_fills: list[str],
+) -> None:
+    with simulator.running(), run_gateway() as [trader]:
+        first = trader.place(limit("BUY", "101", "1"))
+        wait_for(trader, first, "FILLED", "1")
+        wait_until(lambda: bool(saved_cursors(database)), "the cursor is saved")
+    seen_fills.clear()
+
+    with simulator.running(), run_gateway() as [trader]:
+        second = trader.place(limit("BUY", "101", "1"))
+        wait_for(trader, second, "FILLED", "1")
+
+    assert seen_fills == [fill["venue_fill_id"] for fill in recorded_fills(database, second)]
+
+
+def test_a_simulator_with_another_tape_is_refused_loudly(
+    run_gateway: RunGateway,
+    simulator: LiveSimulator,
+    database: GatewayDatabaseUrls,
+    seen_fills: list[str],
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    with simulator.running(), run_gateway() as [trader]:
+        wait_for(trader, trader.place(limit("BUY", "101", "1")), "FILLED", "1")
+        wait_until(lambda: bool(saved_cursors(database)), "the cursor is saved")
+    before = saved_cursors(database)
+    seen_fills.clear()
+    shutil.rmtree(tmp_path / "tape")
+
+    with simulator.running(), run_gateway() as [trader]:
+        trader.place(limit("BUY", "101", "1"))
+        wait_until(lambda: "the cursor is of another Tape" in caplog.text, "the mismatch is logged")
+
+    assert "docs/runbooks/README.md" in caplog.text
+    assert not seen_fills
+    assert saved_cursors(database) == before
 
 
 def test_running_gateway_follows_a_simulator_that_was_killed(

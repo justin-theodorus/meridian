@@ -3,6 +3,9 @@
 Only a few submits are worked on at once, each with at most one database connection, so the other
 connections are left to fills, acknowledgements, cancels and Kill switches. A few more may wait for
 their turn. The rest is told to come back.
+
+Fills come before new submits: while the Venues' updates wait for longer than a moment, no submit is
+started.
 """
 
 import asyncio
@@ -24,6 +27,10 @@ WAITING_SUBMITS = 16
 MAX_WAIT_SECONDS = 1.0
 """Reached only when the submits before it are stuck, as when the database hangs."""
 RETRY_AFTER_SECONDS = 1
+MAX_BEHIND_SECONDS = 0.25
+"""How long the oldest update of a Venue may wait before new submits do, so that fills are recorded
+within about a second."""
+_LOOK_AGAIN_SECONDS = 0.02
 
 
 class SubmitGate:
@@ -32,8 +39,11 @@ class SubmitGate:
     A refused submit saved nothing, so its Idempotency key stays unused.
     """
 
-    def __init__(self, app: ASGIApp, submit_path: str) -> None:
+    def __init__(
+        self, app: ASGIApp, submit_path: str, seconds_behind: Callable[[], float] = lambda: 0
+    ) -> None:
         self._app = app
+        self._seconds_behind = seconds_behind
         # Only matched against, never called.
         self._submits = Route(submit_path, app, methods=["POST"])
         self._refusal = JSONResponse(
@@ -65,14 +75,21 @@ class SubmitGate:
         if self._turns.locked() and self._waiting >= WAITING_SUBMITS:
             return False
         self._waiting += 1
+        has_turn = is_current = False
         try:
             async with asyncio.timeout(MAX_WAIT_SECONDS):
-                await self._turns.acquire()
+                has_turn = await self._turns.acquire()
+                # With its turn, so that no more than those look, and in the order they came.
+                while self._seconds_behind() > MAX_BEHIND_SECONDS:
+                    await asyncio.sleep(_LOOK_AGAIN_SECONDS)
+                is_current = True
         except TimeoutError:
-            return False
+            pass
         finally:
             self._waiting -= 1
-        return True
+            if has_turn and not is_current:
+                self._turns.release()
+        return is_current
 
     async def _work_on(self, scope: Scope, receive: Receive, send: Send) -> None:
         is_answered = False

@@ -10,6 +10,12 @@ chaos scenario causes this; the [load test](../../src/meridian/loadtest/README.m
 - **HTTP error rate** of `gateway` rises, and `gateway-requests` on **Meridian SLOs** burns, because
   each refusal is a 503.
 - **Order-to-ack latency** rises to some hundred milliseconds and stays there.
+- `updates behind` under **Outbox publish delay, p99** moves between 0 and some tenths of a second. It
+  says how long the oldest fill or other update of a Venue has waited to be recorded. Above 0.25
+  seconds the gateway starts no new submit until it has caught up, so more is refused than the
+  number of Orders alone explains. **If it keeps rising**, fills are stuck and not just slow: look for
+  `Database unavailable; will save again` in the gateway's log and go on with
+  [Recovery](#recovery). Without overload it is 0, except for a moment after a restart.
 - `docker stats --no-stream` shows the gateway at about 100% of one CPU. If it is well below that, the
   gateway waits for something: see [Recovery](#recovery).
 
@@ -23,9 +29,9 @@ client got the 503.
   SDK do so by themselves, after the time in `Retry-After`, and stop after a minute without success.
 - The Orders that were taken are sent and booked as usual, only later.
 - Cancels, Kill switches and the dashboard keep working, but are slower.
-- **Fills are recorded late**, by up to about two minutes in ten minutes at 500 Orders a second. Until
-  then positions, Exposure and Daily loss do not include them, so the Daily loss limit acts late. Their
-  Orders still count as open, so the position limits stay on the safe side.
+- Fills are recorded within about a second, because new submits wait for them. Until then positions,
+  Exposure and Daily loss do not include them. The [load test](../../src/meridian/loadtest/README.md)
+  reports how late they were.
 - The books are right.
 
 ## Recovery
@@ -46,5 +52,4 @@ client got the 503.
    send at once, and start the gateway again. Read
    [Orders without an answer](README.md#orders-without-an-answer) first.
 4. **Do not restart the gateway** to get rid of the load. The clients come back with it.
-5. Nothing has to be repaired. The gateway is back to normal about a minute after
-   the load ends, once it has recorded the fills that waited.
+5. Nothing has to be repaired. The gateway is back to normal within seconds after the load ends.

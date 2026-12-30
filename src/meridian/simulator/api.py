@@ -119,14 +119,18 @@ async def read_updates(
     simulator: CurrentSimulator,
     after: Annotated[int | None, Query(ge=0)] = None,
     wait_seconds: Annotated[float, Query(ge=0, le=MAX_WAIT_SECONDS)] = 0,
+    tape_id: Annotated[int | None, Query()] = None,
 ) -> UpdateBatch:
     """The fill stream, by long polling: what became of every Account's orders, in Tape order.
 
     `after` is the cursor of the last batch and says that batch is dealt with, so one reader at a
     time. A reader that lost its cursor leaves it out. After a restart of the Simulator every
     update after the cursor comes again, with the fill IDs it had.
+
+    `tape_id` is that of the batch the cursor came with. With another Tape's, or with a cursor past
+    the end of the Tape, the answer is 409 and nothing is forgotten.
     """
-    return await simulator.updates_after(after, wait_seconds)
+    return await simulator.updates_after(after, wait_seconds, tape_id)
 
 
 @router.get("/accounts/{account_id}/balances")

@@ -188,3 +188,7 @@ class VenueAdapter(Protocol):
         This includes what happened while no gateway was listening, such as a fill during a restart.
         An update may be delivered again. Asking for the next one means the last one is dealt with.
         """
+
+    def waiting_since(self) -> float | None:
+        """Since when, by `time.monotonic`, the oldest update that `updates` has not been asked past
+        may have been waiting. None if there is none, also while the Venue is away."""

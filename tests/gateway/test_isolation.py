@@ -174,6 +174,17 @@ def test_every_account_scoped_table_has_row_level_security(
     assert all(tables.values()), tables
 
 
+def test_gateway_role_can_move_a_venues_cursor_but_not_remove_it(
+    database: GatewayDatabaseUrls,
+) -> None:
+    with closing(psycopg.connect(database.app, autocommit=True)) as connection:
+        connection.execute("INSERT INTO venue_cursors (venue, position) VALUES ('simulator', 1)")
+        connection.execute("UPDATE venue_cursors SET position = 2")
+        for statement in (b"DELETE FROM venue_cursors", b"UPDATE venue_cursors SET venue = 'x'"):
+            with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                connection.execute(statement)
+
+
 def test_gateway_refuses_to_start_with_a_role_that_escapes_row_level_security(
     database: GatewayDatabaseUrls,
 ) -> None:

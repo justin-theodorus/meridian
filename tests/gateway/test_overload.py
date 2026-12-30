@@ -17,6 +17,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from meridian.gateway._kill_switch_state import _ACCOUNT_SWITCH_LOCK
 from meridian.gateway._submit_gate import (
+    MAX_BEHIND_SECONDS,
     MAX_WAIT_SECONDS,
     SUBMITS_AT_ONCE,
     WAITING_SUBMITS,
@@ -122,6 +123,24 @@ def test_everything_but_new_submits_goes_on(
         assert other.submit().status_code == 503
 
 
+def test_submits_wait_while_fills_do_and_everything_else_goes_on(
+    trader: Trader, fake_venue: FakeVenue
+) -> None:
+    resting = trader.place()
+    fake_venue.updates_wait_since = time.monotonic() - 60
+    behind = {"venue": "simulator"}
+    assert (REGISTRY.get_sample_value("meridian_venue_updates_behind_seconds", behind) or 0) >= 60
+
+    refusal = trader.submit(key="again")
+    assert (refusal.status_code, refusal.headers["Retry-After"]) == (503, "1")
+    fake_venue.fill(resting, "0.5")
+    assert trader.cancel(resting).status_code == 202
+
+    fake_venue.updates_wait_since = None
+    assert trader.submit(key="again").status_code == 201
+    assert REGISTRY.get_sample_value("meridian_venue_updates_behind_seconds", behind) == 0
+
+
 SUBMIT: Scope = {"type": "http", "method": "POST", "path": "/v1/submits"}
 
 
@@ -156,8 +175,11 @@ async def settle() -> None:
         await asyncio.sleep(0)
 
 
-def gated(app: Callable[[Scope, Receive, Send], Awaitable[None]]) -> SubmitGate:
-    return SubmitGate(app, "/v1/submits")
+def gated(
+    app: Callable[[Scope, Receive, Send], Awaitable[None]],
+    seconds_behind: Callable[[], float] = lambda: 0,
+) -> SubmitGate:
+    return SubmitGate(app, "/v1/submits", seconds_behind)
 
 
 def test_only_as_many_submits_as_fit_are_worked_on_and_the_next_ones_wait() -> None:
@@ -206,6 +228,55 @@ def test_a_submit_that_waits_too_long_is_refused(monkeypatch: pytest.MonkeyPatch
         assert not any(client.request.done() for client in stuck)
         for client in stuck:
             client.request.cancel()
+
+    asyncio.run(run())
+
+
+def test_a_submit_goes_on_once_the_updates_are_current() -> None:
+    async def run() -> None:
+        behind = MAX_BEHIND_SECONDS * 2
+
+        async def app(scope: Scope, receive: Receive, send: Send) -> None:
+            await answer(send)
+
+        gate = gated(app, lambda: behind)
+        # Those that have a turn wait too.
+        gone, *kept = [Client(gate) for _ in range(WAITING_SUBMITS)]
+        await settle()
+        assert {client.status for client in [gone, *kept]} == {None}
+        turned_away = Client(gate)
+        await turned_away.request
+        assert turned_away.status == 503
+        # Its turn has to go to another.
+        gone.request.cancel()
+
+        behind = MAX_BEHIND_SECONDS
+        await asyncio.gather(*(client.request for client in kept))
+        assert {client.status for client in kept} == {201}
+
+    asyncio.run(run())
+
+
+def test_submits_refused_because_updates_wait_give_their_turns_back(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("meridian.gateway._submit_gate.MAX_WAIT_SECONDS", 0.05)
+
+    async def run() -> None:
+        behind = MAX_BEHIND_SECONDS * 2
+
+        async def app(scope: Scope, receive: Receive, send: Send) -> None:
+            await answer(send)
+
+        gate = gated(app, lambda: behind)
+        refused = [Client(gate) for _ in range(SUBMITS_AT_ONCE * 2)]
+        await asyncio.gather(*(client.request for client in refused))
+        assert {client.status for client in refused} == {503}
+
+        behind = 0
+        clients = [Client(gate) for _ in range(SUBMITS_AT_ONCE * 2)]
+        await asyncio.gather(*(client.request for client in clients))
+        assert {client.status for client in clients} == {201}
 
     asyncio.run(run())
 

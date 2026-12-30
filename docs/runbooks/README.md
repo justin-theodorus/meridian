@@ -37,6 +37,7 @@ shorter outage can leave no `Down` at all; **Failures and restarts** still shows
 | `simulator` is Down although its container runs, or it is Up but `unknown simulator` rises under **Orders sent by outcome** | [freeze-simulator](freeze-simulator.md) |
 | `redpanda` is Down, and **Consumer lag** has no data | [restart-redpanda](restart-redpanda.md) |
 | Everything is Up, but requests get no answer, or one kind of work stands still | [drop-network](drop-network.md) |
+| `simulator stream` rises, and the gateway's log says `the cursor is` of another Tape or past its end | [The Simulator's Tape does not match](#the-simulators-tape-does-not-match) |
 | Everything is Up and works, but every latency rose at once | [delay-network](delay-network.md) |
 | `refused for overload` is above 0 under **Orders sent by outcome** | [overload](overload.md) |
 
@@ -112,6 +113,37 @@ has no price to protect it, so an old one is not sent: it ends with the reason
 `market Order too old to send`. On the testnet that is every market Order whose send was interrupted,
 because the gateway can only be sure after 16 seconds that the testnet never got it.
 
+## The Simulator's Tape does not match
+
+The gateway's log says every second `the cursor is of another Tape` or `the cursor is past the end of
+this Tape`, and `simulator stream` rises under **Failures and restarts**. The volumes `gateway-db` and
+`simulator` are of different moments: one was removed, replaced or restored without the other. The
+gateway then records no fills of the Simulator, although it goes on sending Orders there. The testnet
+is not affected.
+
+1. Engage the global Kill switch, so that nothing more trades on the Simulator.
+2. **Put both volumes back from the same moment**, and start both services. The gateway goes on by
+   itself. If `gateway-db` is the older one of a pair with the same Tape, there is no such error: the
+   gateway reads the updates since then again.
+3. If there is no such copy and the stack holds nothing worth keeping, remove both volumes and the
+   Ledger's, and start anew.
+4. If the gateway's data has to stay and its old Tape is lost, make it read the new Tape from the
+   start:
+
+   ```sh
+   docker compose stop gateway simulator
+   docker compose exec gateway-db psql -U gateway_owner -d gateway -c \
+     "DELETE FROM venue_cursors WHERE venue = 'simulator'"
+   docker compose start simulator gateway
+   ```
+
+   **This can lose fills.** The new Tape repeats fill IDs of the old one, and the gateway drops such a
+   fill. Its log then says `Fill dropped, its ID belongs to another Order's fill`. Orders that were
+   open on the old Tape never end there.
+
+An older copy of the same Tape is not noticed once it has grown past where the gateway was. That is
+one more reason never to restore only one of the two.
+
 ## Check the books afterwards
 
 After every incident, once **Consumer lag** is back at 0:
@@ -139,7 +171,7 @@ After every incident, once **Consumer lag** is back at 0:
   under way look interrupted and can be placed twice.
 - **Keep the volumes `gateway-db` and `simulator` together.** Remove or restore both or neither. A
   new Simulator gives out fill IDs that the gateway already has, and the gateway would drop the new
-  fills as repeats.
+  fills as repeats. If they no longer match, see [below](#the-simulators-tape-does-not-match).
 - **Never `docker compose down --volumes`** to repair something. It deletes the books and the Tape.
 - **Restart the Ledger and the relay whenever you like.** Both go on where they were, and events that
   come twice are booked once.

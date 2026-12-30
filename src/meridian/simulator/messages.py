@@ -96,6 +96,8 @@ class UpdateBatch(BaseModel):
     cursor: int | None
     """Asking for the updates after it says that these are dealt with. None if there never were
     any."""
+    tape_id: int | None = None
+    """Tells this Tape from others, whose offsets mean something else. None while it is empty."""
 
 
 class SymbolProgress(BaseModel):

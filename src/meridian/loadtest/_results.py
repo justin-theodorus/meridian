@@ -86,6 +86,8 @@ class Step(BaseModel):
     refused_per_second: float | None = None
     """What the overloaded gateway answered with 503 and Retry-After. Not among the failures."""
     send_to_refusal: Spread | None = None
+    fill_delay: Spread | None = None
+    """From each fill's match until the gateway began to save it. None in older results."""
     failures: dict[str, int]
     resent: int
     orders_by_status: dict[str, int]
@@ -191,6 +193,7 @@ def _render(run: LoadResult) -> str:
     header = (
         *("Orders/s due", "Seconds", "Acks/s", "Order-to-ack p50", "p99", "p99 from send"),
         *("p99 of the acknowledged", "Refused/s", "Send to refusal p99"),
+        *("Fills recorded late p50", "p99", "longest"),
         *("Order-to-answer p99", "Sent late p99", "Failed", "Settled after", "Gateway CPUs"),
         "Result",
     )
@@ -205,6 +208,7 @@ def _render(run: LoadResult) -> str:
             _p99_or_blank(step.order_to_ack_of_acknowledged),
             "" if step.refused_per_second is None else step.refused_per_second,
             _p99_or_blank(step.send_to_refusal) if step.refused_per_second else "",
+            *_fill_delay(step.fill_delay),
             _ms(step.order_to_answer.p99_ms),
             _ms(step.send_delay.p99_ms),
             sum(step.failures.values()),
@@ -292,6 +296,14 @@ def _guards(run: LoadResult) -> list[str]:
 
 def _p99_or_blank(latency: Spread | None) -> str:
     return "" if latency is None else _ms(latency.p99_ms)
+
+
+def _fill_delay(late: Spread | None) -> tuple[str, str, str]:
+    """In seconds, because under overload it was minutes."""
+    if late is None or late.p50_ms is None or late.p99_ms is None or late.max_ms is None:
+        return "", "", ""
+    p50, p99, longest = (f"{ms / 1000:.2f} s" for ms in (late.p50_ms, late.p99_ms, late.max_ms))
+    return p50, p99, longest
 
 
 def _ms(value: float | None) -> str:

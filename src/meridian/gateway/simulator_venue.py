@@ -1,7 +1,9 @@
 """The live Simulator as a Venue, spoken to over HTTP."""
 
+import time
 from collections.abc import AsyncGenerator
-from typing import Self
+from dataclasses import dataclass
+from typing import Protocol, Self
 
 import httpx
 
@@ -36,6 +38,28 @@ _CONNECT_SECONDS = 2
 # Less than the 5 seconds after which uvicorn closes an idle connection, so that no submit is sent
 # on one that is closing.
 _KEEPALIVE_SECONDS = 2
+_SAVE_SECONDS = 1.0
+"""Between two saves of the cursor. A restart repeats what came after the last one."""
+
+
+@dataclass(frozen=True, slots=True)
+class TapePosition:
+    cursor: int
+    """Every update up to this Tape offset is dealt with."""
+    tape_id: int | None
+    """None if the Simulator did not say."""
+
+
+class CursorStore(Protocol):
+    """Where the cursor survives a restart of the gateway."""
+
+    async def load(self) -> TapePosition | None: ...
+
+    async def save(self, position: TapePosition) -> None: ...
+
+
+class WrongTapeError(Exception):
+    """The Simulator's Tape is not the one the cursor is of, so updates may be missing."""
 
 
 class SimulatorVenue:
@@ -45,7 +69,7 @@ class SimulatorVenue:
     twice. A lookup that finds nothing also shuts out every submit sent before it.
     """
 
-    def __init__(self, base_url: str) -> None:
+    def __init__(self, base_url: str, cursors: CursorStore | None = None) -> None:
         # Open polls and submits would otherwise share httpx's limit of 100 connections.
         limits = httpx.Limits(
             max_connections=None,
@@ -58,7 +82,11 @@ class SimulatorVenue:
         )
         self._lookup_ids: dict[VenueOrderRef, str] = {}
         """Orders the Simulator said it lacks, with what a submit of them now has to carry."""
-        self._cursor: int | None = None
+        self._cursors = cursors
+        self._position: TapePosition | None = None
+        self._saved: TapePosition | None = None
+        self._saved_at = float("-inf")
+        self._waiting_since: float | None = None
 
     async def __aenter__(self) -> Self:
         return self
@@ -104,16 +132,55 @@ class SimulatorVenue:
 
     async def updates(self) -> AsyncGenerator[VenueUpdate]:
         timeout = httpx.Timeout(_POLL_SECONDS + _TIMEOUT_SECONDS, connect=_CONNECT_SECONDS)
+        if self._position is None and self._cursors is not None:
+            self._position = self._saved = await self._cursors.load()
+        handling_seconds = 0.0
         while True:
-            parameters = {"wait_seconds": _POLL_SECONDS}
-            if self._cursor is not None:
-                parameters["after"] = self._cursor
-            response = await self._http.get("/v1/updates", params=parameters, timeout=timeout)
+            response = await self._http.get(
+                "/v1/updates", params=self._poll_parameters(), timeout=timeout
+            )
+            if response.status_code == httpx.codes.CONFLICT:
+                raise WrongTapeError(
+                    f"{response.json().get('detail')}: the gateway is at {self._position}, and "
+                    "records no fills of the Simulator until their data is of the same moment; "
+                    "see docs/runbooks/README.md"
+                )
             response.raise_for_status()
             batch = UpdateBatch.model_validate_json(response.content)
-            for update in batch.updates:
-                yield _reported(update)
-            self._cursor = batch.cursor
+            answered_at = time.monotonic()
+            # They came after the last answer, but the poll itself may have been a wait for them. So
+            # this is up to one batch's work too early, and never too early by an idle wait.
+            self._waiting_since = answered_at - handling_seconds if batch.updates else None
+            try:
+                for update in batch.updates:
+                    yield _reported(update)
+                if batch.cursor is not None:
+                    self._position = TapePosition(batch.cursor, batch.tape_id)
+                    await self._save_position(self._position)
+            finally:
+                self._waiting_since = None
+            handling_seconds = time.monotonic() - answered_at
+
+    def waiting_since(self) -> float | None:
+        return self._waiting_since
+
+    def _poll_parameters(self) -> dict[str, int]:
+        parameters = {"wait_seconds": _POLL_SECONDS}
+        if self._position is not None:
+            parameters["after"] = self._position.cursor
+            if self._position.tape_id is not None:
+                parameters["tape_id"] = self._position.tape_id
+        return parameters
+
+    async def _save_position(self, position: TapePosition) -> None:
+        if (
+            self._cursors is None
+            or position == self._saved
+            or time.monotonic() - self._saved_at < _SAVE_SECONDS
+        ):
+            return
+        await self._cursors.save(position)
+        self._saved, self._saved_at = position, time.monotonic()
 
 
 def _path(ref: VenueOrderRef) -> str:

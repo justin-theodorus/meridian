@@ -27,6 +27,14 @@ fared; the target is still judged on all of them.
 An Order that was refused, rejected or never acknowledged counts as infinitely slow. If more than 1%
 are, the 99th percentile is "never".
 
+**Fills recorded late** is `fills.recorded_at - filled_at`, for the measured Orders: from the match
+in the Simulator until the gateway began to save the fill. Until then positions, Exposure and Daily
+loss do not include it, so this says how late the Daily loss limit acts. Order-to-ack does not show
+it, because an Order can be acknowledged long before its fill is recorded. The first time is by the
+Simulator's clock and the second by the gateway database's. On one machine that is the same clock; on
+two, their difference is in the number. The aim is about a second at p99, however long the load lasts.
+If the stack did not settle, the fills that were still missing are not in it.
+
 **The schedule never waits.** Orders are due evenly spaced, by one Bot after another, and each is
 sent on time however many are still unanswered. A generator that waits for answers sends less just
 when the gateway is slow, and leaves the waiting out of its numbers (coordinated omission).

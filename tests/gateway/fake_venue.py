@@ -10,6 +10,7 @@ from threading import Event
 from anyio.from_thread import BlockingPortal
 
 from meridian.gateway.venue import (
+    AcceptanceReported,
     CancelReported,
     ExpiryReported,
     FillReported,
@@ -41,6 +42,9 @@ class FakeVenue:
         self.next_lookup_error: Exception | None = None
         self.next_cancel_error: Exception | None = None
         self.next_updates_error: Exception | None = None
+        self.is_next_cancel_unanswered = False
+        self.updates_wait_since: float | None = None
+        """What the gateway is told about how far behind it is."""
         self.submit_arrived = Event()
         self.cancel_arrived = Event()
         self._may_acknowledge = asyncio.Event()
@@ -71,6 +75,9 @@ class FakeVenue:
     async def cancel(self, ref: VenueOrderRef, symbol: Symbol) -> None:
         self.cancel_requests.append(ref)
         self.cancel_arrived.set()
+        if self.is_next_cancel_unanswered:
+            self.is_next_cancel_unanswered = False
+            await asyncio.Event().wait()
         error, self.next_cancel_error = self.next_cancel_error, None
         if error is not None:
             raise error
@@ -83,6 +90,9 @@ class FakeVenue:
             error, self.next_updates_error = self.next_updates_error, None
             if error is not None:
                 raise error
+
+    def waiting_since(self) -> float | None:
+        return self.updates_wait_since
 
     # The script, called by the test.
 
@@ -140,6 +150,9 @@ class FakeVenue:
             )
         )
         return venue_fill_id
+
+    def accept(self, ref: VenueOrderRef) -> None:
+        self._report(AcceptanceReported(ref))
 
     def confirm_cancel(self, ref: VenueOrderRef, *, reason: str | None = None) -> None:
         self._open_quantities.pop(ref, None)

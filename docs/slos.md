@@ -57,6 +57,9 @@ lasts the whole window, and at 10 a tenth of it.
 
 - **A request that got no answer at all.** The gateway counts only what it answered. While it is
   down, `gateway-availability` falls and the other gateway SLOs stand still.
+- **How late fills are recorded in the gateway.** It has no objective. `updates behind` on the panel
+  **Outbox publish delay, p99** shows it, and new submits are [refused](runbooks/overload.md) while it
+  is above 0.25 seconds, which `gateway-requests` counts.
 - **A gateway that hangs.** The metrics have a thread of their own, so `up` can be 1 while the
   gateway answers nothing.
 - **Outages shorter than a scrape.** Prometheus looks every 5 seconds and the rules run every 15.
