@@ -38,6 +38,7 @@ from meridian.gateway._rate_limit import SubmitLimiter, SubmitLimitExceededError
 from meridian.gateway._submit_gate import SubmitGate
 from meridian.gateway._ticks import TickFeed
 from meridian.gateway._vault import CredentialVault
+from meridian.gateway._venue_cursors import SavedCursor
 from meridian.gateway.binance_testnet import (
     BinanceTestnet,
     CredentialsRefusedError,
@@ -72,7 +73,11 @@ def create_app(
     vault = CredentialVault(settings.master_key)
     binance_testnet = binance_testnet or BinanceTestnet()
     binance_route = BinanceRoute(binance_testnet, AccountReader(database, vault))
-    simulator = SimulatorVenue(settings.simulator_url) if settings.simulator_url else None
+    simulator = (
+        SimulatorVenue(settings.simulator_url, SavedCursor(database, Venue.SIMULATOR))
+        if settings.simulator_url
+        else None
+    )
     adapters: dict[Venue, VenueAdapter] = {Venue.BINANCE_TESTNET: binance_route}
     if simulator is not None:
         adapters[Venue.SIMULATOR] = simulator
@@ -159,7 +164,11 @@ def create_app(
     if settings.dashboard_directory is not None:
         serve_dashboard(app, settings.dashboard_directory)
     # Added last, so that it runs first and a refusal costs as little as possible.
-    app.add_middleware(SubmitGate, submit_path=_orders.router.prefix)
+    app.add_middleware(
+        SubmitGate,
+        submit_path=_orders.router.prefix,
+        seconds_behind=order_router.seconds_behind,
+    )
     return app
 
 

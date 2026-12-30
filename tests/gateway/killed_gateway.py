@@ -55,6 +55,9 @@ class _LethalVenue:
         await Event().wait()
         yield  # type: ignore[misc]  # Never reached; makes this a generator.
 
+    def waiting_since(self) -> None:
+        return None
+
 
 class _LethalTestnet(BinanceTestnet):
     """Kills the gateway that places an order on the testnet at these URLs, or on a fake there."""

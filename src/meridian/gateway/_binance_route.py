@@ -3,6 +3,7 @@
 import asyncio
 import logging
 import time
+from collections import deque
 from collections.abc import AsyncGenerator
 from dataclasses import dataclass
 from decimal import Decimal
@@ -56,11 +57,40 @@ MAX_RECONNECT_SECONDS = 60.0
 logger = logging.getLogger(__name__)
 
 
+class _UpdateQueue:
+    """The updates in the order they arrived, and since when the oldest has been waiting."""
+
+    def __init__(self) -> None:
+        self._waiting: deque[tuple[float, VenueUpdate]] = deque()
+        self._has_any = asyncio.Event()
+
+    def put_nowait(self, update: VenueUpdate) -> None:
+        self._waiting.append((time.monotonic(), update))
+        self._has_any.set()
+
+    async def first(self) -> VenueUpdate:
+        """The oldest, which stays until `drop_first`."""
+        while not self._waiting:
+            self._has_any.clear()
+            await self._has_any.wait()
+        return self._waiting[0][1]
+
+    def drop_first(self) -> None:
+        self._waiting.popleft()
+
+    def waiting_since(self) -> float | None:
+        # Not looked at first, because the metrics are read from another thread.
+        try:
+            return self._waiting[0][0]
+        except IndexError:
+            return None
+
+
 @dataclass(frozen=True, slots=True)
 class _Feed:
     """The running update stream, with one task per Account that it follows."""
 
-    updates: asyncio.Queue[VenueUpdate]
+    updates: _UpdateQueue
     tasks: dict[UUID, asyncio.Task[None]]
 
 
@@ -112,7 +142,7 @@ class BinanceRoute:
         Whatever a stream missed is looked up when it starts, for the Orders that the gateway's
         database still has as open.
         """
-        feed = _Feed(asyncio.Queue(), {})
+        feed = _Feed(_UpdateQueue(), {})
         self._feed = feed
         reset_watch = asyncio.create_task(
             self._watch_for_resets(feed.updates), name="watch the testnet for Venue resets"
@@ -121,13 +151,17 @@ class BinanceRoute:
             for account_id in await self._accounts.with_open_orders(Venue.BINANCE_TESTNET):
                 self._follow(account_id)
             while True:
-                yield await feed.updates.get()
+                yield await feed.updates.first()
+                feed.updates.drop_first()
         finally:
             self._feed = None
             tasks = [reset_watch, *feed.tasks.values()]
             for task in tasks:
                 task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
+
+    def waiting_since(self) -> float | None:
+        return None if self._feed is None else self._feed.updates.waiting_since()
 
     async def balances(self, account_id: UUID) -> dict[str, Decimal]:
         """Everything the Account holds at the testnet per Asset, free or locked."""
@@ -179,7 +213,7 @@ class BinanceRoute:
         credentials = await self._accounts.credentials(account_id)
         return oldest is None or await self._is_placed(credentials, oldest)
 
-    async def _watch_for_resets(self, updates: asyncio.Queue[VenueUpdate]) -> None:
+    async def _watch_for_resets(self, updates: _UpdateQueue) -> None:
         """The testnet announces no reset, and an Account without open Orders has no stream."""
         while True:
             await asyncio.sleep(RESET_CHECK_SECONDS)
@@ -191,7 +225,7 @@ class BinanceRoute:
             except Exception:
                 logger.exception("Looking for Venue resets failed; will look again")
 
-    async def _report_reset(self, account_id: UUID, updates: asyncio.Queue[VenueUpdate]) -> None:
+    async def _report_reset(self, account_id: UUID, updates: _UpdateQueue) -> None:
         try:
             reset = await find_reset(
                 self._testnet, self._accounts, account_id, is_settled=self._is_settled
@@ -227,7 +261,7 @@ class BinanceRoute:
                 name=f"follow Account {account_id} at the testnet",
             )
 
-    async def _follow_account(self, account_id: UUID, updates: asyncio.Queue[VenueUpdate]) -> None:
+    async def _follow_account(self, account_id: UUID, updates: _UpdateQueue) -> None:
         delay = RECONNECT_SECONDS
         while True:
             started_at = time.monotonic()
@@ -247,7 +281,7 @@ class BinanceRoute:
             await asyncio.sleep(delay)
             delay = min(delay * 2, MAX_RECONNECT_SECONDS)
 
-    async def _follow_stream(self, account_id: UUID, updates: asyncio.Queue[VenueUpdate]) -> None:
+    async def _follow_stream(self, account_id: UUID, updates: _UpdateQueue) -> None:
         credentials = await self._accounts.credentials(account_id)
         async with self._testnet.execution_reports(credentials) as reports:
             # In this order, so that nothing falls between the two. What both report is recorded
@@ -266,7 +300,7 @@ class BinanceRoute:
                 second_look.cancel()
 
     async def _look_again(
-        self, account_id: UUID, credentials: VenueCredentials, updates: asyncio.Queue[VenueUpdate]
+        self, account_id: UUID, credentials: VenueCredentials, updates: _UpdateQueue
     ) -> None:
         while True:
             await asyncio.sleep(SECOND_LOOK_SECONDS)
@@ -278,7 +312,7 @@ class BinanceRoute:
                 return
 
     async def _catch_up(
-        self, account_id: UUID, credentials: VenueCredentials, updates: asyncio.Queue[VenueUpdate]
+        self, account_id: UUID, credentials: VenueCredentials, updates: _UpdateQueue
     ) -> None:
         """Report where each of the Account's open Orders is now, with every fill it has had."""
         for order in await self._accounts.open_orders(account_id):

@@ -7,13 +7,14 @@ import time
 from collections.abc import Callable
 from decimal import Decimal
 from threading import Event, Timer
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import psycopg
 import pytest
 from fastapi.testclient import TestClient
 from prometheus_client import REGISTRY
 
+from meridian.gateway._binance_route import _UpdateQueue
 from meridian.gateway._order_router import OrderRouter
 from meridian.gateway.binance_testnet import (
     BinanceTestnet,
@@ -22,6 +23,7 @@ from meridian.gateway.binance_testnet import (
 )
 from meridian.gateway.database import GatewayDatabase
 from meridian.gateway.venue import (
+    AcceptanceReported,
     OrderType,
     Side,
     Symbol,
@@ -647,3 +649,23 @@ def test_venue_credentials_are_never_logged_by_the_order_route(
     assert "testnet" in ours
     assert API_KEY not in ours
     assert API_SECRET not in ours
+
+
+def test_the_oldest_update_waits_until_the_next_one_is_asked_for() -> None:
+    queue = _UpdateQueue()
+    older, newer = (AcceptanceReported(VenueOrderRef(uuid4(), each)) for each in "ab")
+
+    async def take() -> None:
+        assert queue.waiting_since() is None
+        queue.put_nowait(older)
+        since = queue.waiting_since()
+        assert since is not None
+        queue.put_nowait(newer)
+        assert await queue.first() is older
+        assert queue.waiting_since() == since
+        queue.drop_first()
+        assert await queue.first() is newer
+        queue.drop_first()
+        assert queue.waiting_since() is None
+
+    asyncio.run(asyncio.wait_for(take(), 10))

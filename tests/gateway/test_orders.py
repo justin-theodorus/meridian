@@ -1,3 +1,4 @@
+import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from decimal import Decimal
@@ -550,6 +551,28 @@ def test_updates_that_make_no_sense_are_logged_and_do_not_stop_later_ones(
     assert "unknown Order" in caplog.text
     fake_venue.fill(ref, "1.5")
     assert trader.progress(ref) == ("FILLED", "1.5")
+
+
+def test_a_venue_that_does_not_answer_a_cancel_holds_up_none_of_its_updates(
+    trader: Trader, fake_venue: FakeVenue, database: GatewayDatabaseUrls
+) -> None:
+    canceling, other = trader.place(), trader.place()
+    # As left by a cancel during a send whose answer was lost.
+    with psycopg.connect(database.owner) as connection:
+        connection.execute(
+            "UPDATE orders SET status = 'PENDING_CANCEL', acknowledged_at = NULL WHERE id = %s",
+            (canceling.venue_client_order_id,),
+        )
+    fake_venue.is_next_cancel_unanswered = True
+    started = time.monotonic()
+
+    fake_venue.accept(canceling)
+    fake_venue.fill(other, "1.5")
+
+    assert time.monotonic() - started < 5
+    assert trader.progress(other) == ("FILLED", "1.5")
+    fake_venue.wait_for_cancel()
+    assert fake_venue.cancel_requests == [canceling]
 
 
 def test_gateway_reconnects_to_a_broken_update_stream(

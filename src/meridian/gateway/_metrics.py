@@ -2,7 +2,7 @@
 
 from enum import StrEnum
 
-from prometheus_client import Counter, Histogram
+from prometheus_client import Counter, Gauge, Histogram
 
 from meridian.bus import Topic
 from meridian.gateway.venue import Venue
@@ -33,6 +33,11 @@ ORDER_SENDS = Counter(
 VENUE_STREAM_FAILURES = Counter(
     "meridian_venue_stream_failures", "Times a Venue's update stream failed", ["venue"]
 )
+UPDATES_BEHIND = Gauge(
+    "meridian_venue_updates_behind_seconds",
+    "How long the oldest update of a Venue that is not recorded yet has been waiting",
+    ["venue"],
+)
 SUBMITS_REFUSED = Counter(
     "meridian_submits_refused", "New submits refused because the gateway is overloaded"
 )
@@ -50,6 +55,7 @@ RELAY_FAILURES = Counter(
 for _venue in Venue:
     ORDER_TO_ACK.labels(_venue.value)
     VENUE_STREAM_FAILURES.labels(_venue.value)
+    UPDATES_BEHIND.labels(_venue.value)
     for _outcome in SendOutcome:
         ORDER_SENDS.labels(_venue.value, _outcome)
 for _topic in (Topic.ORDERS, Topic.FILLS):

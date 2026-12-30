@@ -18,7 +18,13 @@ from psycopg.rows import DictRow
 from meridian.gateway._account_reader import VENUE_ORDER_COLUMNS, venue_order
 from meridian.gateway._exposure import lock_exposure, lock_exposures, save_exposure, trading_day_of
 from meridian.gateway._kill_switch_state import hold_kill_switches, is_blocked
-from meridian.gateway._metrics import ORDER_SENDS, ORDER_TO_ACK, VENUE_STREAM_FAILURES, SendOutcome
+from meridian.gateway._metrics import (
+    ORDER_SENDS,
+    ORDER_TO_ACK,
+    UPDATES_BEHIND,
+    VENUE_STREAM_FAILURES,
+    SendOutcome,
+)
 from meridian.gateway._order_status import (
     FINAL_STATUSES,
     OrderStatus,
@@ -93,7 +99,7 @@ class OrderRouter:
         """The sends that ended without an answer, so that nothing here still submits them."""
         self._recovering: set[VenueOrderRef] = set()
         """Orders that a task is recovering. A cancel leaves that to it."""
-        self._after_lost_commits: set[asyncio.Task[None]] = set()
+        self._background: set[asyncio.Task[None]] = set()
         self._saved_cancels = SavedCancels()
 
     @asynccontextmanager
@@ -113,10 +119,14 @@ class OrderRouter:
                 ("recover sends to", self._recover_sends(venue, unacknowledged.get(venue, []))),
             )
         ]
+        for venue in self._adapters:
+            UPDATES_BEHIND.labels(venue.value).set_function(partial(self._seconds_behind, venue))
         try:
             yield
         finally:
-            tasks += self._after_lost_commits
+            for venue in self._adapters:
+                UPDATES_BEHIND.labels(venue.value).set_function(lambda: 0)
+            tasks += self._background
             for task in tasks:
                 task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
@@ -135,10 +145,13 @@ class OrderRouter:
             if follow_ups:
                 logger.warning("A commit failed; will find out whether it went through")
             for follow_up in follow_ups:
-                task = asyncio.ensure_future(follow_up())
-                self._after_lost_commits.add(task)
-                task.add_done_callback(self._after_lost_commits.discard)
+                self._run_in_background(follow_up())
             raise
+
+    def _run_in_background(self, work: Awaitable[None]) -> None:
+        task = asyncio.ensure_future(work)
+        self._background.add(task)
+        task.add_done_callback(self._background.discard)
 
     async def recover_submit(self, venue: Venue, order: VenueOrder) -> None:
         """Send an Order whose submit lost its commit's answer, if it was saved."""
@@ -407,6 +420,14 @@ class OrderRouter:
                 await _save(connection, ref, order, OrderStatus.REJECTED, reason=reason)
         self._saved_cancels.forget(ref)
 
+    def seconds_behind(self) -> float:
+        """How long the oldest update that is not recorded yet has been waiting, at any Venue."""
+        return max(map(self._seconds_behind, self._adapters), default=0)
+
+    def _seconds_behind(self, venue: Venue) -> float:
+        since = self._adapters[venue].waiting_since()
+        return 0 if since is None else max(0, time.monotonic() - since)
+
     async def _follow(self, venue: Venue, adapter: VenueAdapter) -> None:
         while True:
             try:
@@ -480,10 +501,15 @@ class OrderRouter:
         )
 
     async def _record_acceptance(self, venue: Venue, ref: VenueOrderRef) -> None:
-        async with self._database.transaction(account_id=ref.account_id) as connection:
-            order = await _lock_order(connection, ref)
-        if order is not None and not order.is_acknowledged:
-            await self._finish_send(venue, ref, is_acknowledged=True)
+        order = await self._save_send(ref, is_acknowledged=True)
+        if (
+            order is not None
+            and not order.is_acknowledged
+            and order.status is OrderStatus.PENDING_CANCEL
+        ):
+            # Not awaited, because a Venue that hangs would hold up its updates, and those would
+            # hold up the submits to every Venue.
+            self._run_in_background(self.cancel(venue, ref, order.symbol))
 
 
 async def request_cancels(connection: Connection, account_id: UUID) -> list[OpenOrderRef]:
