@@ -6,7 +6,7 @@ Send recovery may resend an Order only if the earlier submit can no longer arriv
 
 Fills, cancels and expiries are read by long polling. The cursor is the Tape offset of the last command dealt with, so it stays valid across a restart of the Simulator, and asking for the next batch acknowledges the last one.
 
-The gateway saves the cursor in its database, at most once a second and only after everything up to it is saved. When both restart together, it goes on there instead of reading the whole Tape again. A cursor that is a little old only repeats updates, which the unique fill IDs make harmless, while one that ran ahead would lose fills.
+The gateway saves the cursor in its database, at most once a second and only after everything up to it is saved. When both restart together, it goes on there instead of reading the whole Tape again. A cursor that is a little old only repeats updates, which the unique fill IDs make harmless, while one that ran ahead would lose fills. A gateway without a saved cursor, such as on a database from before there was one, reads everything once if the Simulator restarted too, and refuses most new submits meanwhile (ADR 0023).
 
 A saved cursor is only good for the Tape it came from. Each batch therefore names its Tape by the timestamp of its first record, and the gateway sends that back with the cursor. For another Tape, or a cursor past the end of this one, the Simulator answers 409 and forgets nothing, and the gateway logs an error every second and records no fills of the Simulator until someone acts. An older copy of the same Tape that has since grown past the cursor is not noticed.
 
