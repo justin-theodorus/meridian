@@ -3,6 +3,7 @@
 import asyncio
 import json
 import logging
+import re
 from collections.abc import AsyncGenerator, Callable, Collection
 from contextlib import aclosing
 from types import TracebackType
@@ -100,6 +101,7 @@ class GatewayClient:
                 )
             except httpx.TransportError as error:
                 problem = repr(error)
+                least_delay = 0
             except asyncio.CancelledError:
                 logger.warning("Stopped during submit %s, which may be placed", idempotency_key)
                 raise
@@ -107,7 +109,9 @@ class GatewayClient:
                 if not response.is_server_error:
                     return _placed_order(response)
                 problem = f"HTTP {response.status_code}: {response.text}"
-            delay = backoff.next_delay()
+                least_delay = _retry_after_seconds(response)
+            # On top of what the gateway asks for, so that a refused Bot comes back ever less often.
+            delay = least_delay + backoff.next_delay()
             if clock() + delay > deadline:
                 raise SubmitUnansweredError(
                     f"no answer to the submit with Idempotency key {idempotency_key} "
@@ -198,6 +202,12 @@ class GatewayClient:
             delay = backoff.next_delay()
             logger.warning("Stream lost (%s); reconnecting in %.1f s", problem, delay)
             await asyncio.sleep(delay)
+
+
+def _retry_after_seconds(response: httpx.Response) -> int:
+    """How long an overloaded gateway wants to be left alone. It never answers with a date."""
+    text = response.headers.get("Retry-After", "")
+    return int(text) if re.fullmatch(r"[0-9]{1,9}", text) else 0
 
 
 def _placed_order(response: httpx.Response) -> UUID | None:
